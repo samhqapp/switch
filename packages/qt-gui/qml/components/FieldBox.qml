@@ -17,7 +17,7 @@ Rectangle {
 
   Rectangle {
     anchors.fill: parent
-    radius: 6
+    radius: f.radius
     color: Theme.focusTint
     opacity: input.activeFocus ? 1 : 0
     Behavior on opacity { NumberAnimation { duration: Theme.dHover } }
