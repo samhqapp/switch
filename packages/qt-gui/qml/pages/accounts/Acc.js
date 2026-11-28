@@ -193,23 +193,13 @@ function dateTime(iso, h24) {
 }
 function dayLabel(iso) { var d = new Date(Date.parse(iso)); return MONTHS[d.getUTCMonth()] + " " + d.getUTCDate() }
 
-// realAccountLabel: no privacy, full domains (8.2). From accounts.status identity.
-function realLabel(acc, pname) {
-  if (!acc || !acc.identity) return ""
-  var id = acc.identity
-  if (acc.identity.providerID === "droid" && id.accountID) return id.accountID + (id.email ? " · " + id.email : "")
-  if (id.email) return id.email
-  if (id.accountID) return id.accountID
-  if (id.userID && id.providerID !== "codex") return pname + " ···" + id.userID.slice(-4)
-  return "Unresolved account"
-}
-
 // Search (WIN:247-262): every whitespace term must appear in the real label, email, ids, provider name.
+// row.realLabel is the app model's unmasked label, so the owner's name matches even in Privacy mode.
 function matches(row, acc, pname, query) {
   var terms = query.toLowerCase().split(/\s+/).filter(function (t) { return t !== "" })
   if (!terms.length) return true
   var id = acc && acc.identity ? acc.identity : {}
-  var hay = [row.label, id.email, id.accountID, id.userID, pname, id.workspaceID].join(" ").toLowerCase()
+  var hay = [row.realLabel, id.email, id.accountID, id.userID, pname, id.workspaceID].join(" ").toLowerCase()
   for (var i = 0; i < terms.length; ++i) if (hay.indexOf(terms[i]) < 0) return false
   return true
 }

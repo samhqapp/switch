@@ -205,17 +205,20 @@ Item {
   function signIn(row) { sheet.openSignIn(row) }
   function openAccount(row) { act("accounts.open", { accountID: row.id }) }
   function copy(t) { App.copy(t) }
-  function copyName(row) { copy(row.realLabel || A.realLabel(statusOf(row.id), pname(row.providerID)) || row.label) }
+  function copyName(row) { copy(row.realLabel || row.label) }
   function copyAuthPath(row) {
     var fallbackPath = statusOf(row.id) ? statusOf(row.id).credentialFile : ""
     Helper.call("accounts.savedAuthPath", { accountID: row.id }, function (r, e) { var p = !e && r ? r.path : fallbackPath; if (p) page.copy(p) })
   }
   function rename(row) {
-    // Prefilled with the name shown now: the owner's name when set, else the automatic name.
-    var s = statusOf(row.id), cur = (s && s.identity && s.identity.label) || row.label || ""
-    Theme.alert.open({ title: "Rename " + (cur || "account"), message: "Leave it empty to use the automatic name. Its sign-in and default stay the same.",
-                       action: "Rename", field: cur, fieldLabel: "Account name",
-                       onAccept: function (name) { page.act("accounts.rename", { accountID: row.id, name: String(name || "").trim() }) } })
+    // Starts with renameDraft (never an email or a made-up name); an unchanged Return saves nothing.
+    var draft = row.renameDraft || ""
+    Theme.alert.open({ title: "Rename " + (row.label || "account"), message: "Leave it empty to use the automatic name. Its sign-in and default stay the same.",
+                       action: "Rename", field: draft, fieldLabel: "Account name", placeholder: "Automatic name",
+                       onAccept: function (name) {
+                         name = String(name || "").trim()
+                         if (name !== draft) page.act("accounts.rename", { accountID: row.id, name: name })
+                       } })
   }
   function del(row) {
     if (!A.canDelete(row, allRows)) { fail("No saved account is available as a replacement."); return }

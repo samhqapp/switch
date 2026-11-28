@@ -968,12 +968,18 @@ struct ProductionAccountViewModelCheck {
                    && model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid duplicate",
                    "An empty name did not go back to the automatic name")
         // Done on the last add step: a bad name keeps the sheet open with the error; a good one saves, then closes.
+        let draft = try expect(model.status?.accounts.first { $0.id == duplicateID }, "No duplicate").identity.renameDraft
+        try expect(draft == "Droid duplicate", "The Rename field did not start with the plain automatic name")
         model.showImport = true
-        await model.finishAddedAccount(duplicateID, name: "two\nlines", automaticName: "Droid duplicate")
+        await model.finishAddedAccount(duplicateID, name: draft, draft: draft)
+        try expect(!model.showImport && model.status?.accounts.first { $0.id == duplicateID }?.identity.label == nil,
+                   "An unchanged Done saved the automatic name as the owner's name")
+        model.showImport = true
+        await model.finishAddedAccount(duplicateID, name: "two\nlines", draft: draft)
         try expect(model.showImport && model.errorMessage?.contains("1 to 100 characters") == true,
                    "A refused name closed the add sheet")
         model.errorMessage = nil
-        await model.finishAddedAccount(duplicateID, name: "Spare", automaticName: "Droid duplicate")
+        await model.finishAddedAccount(duplicateID, name: "Spare", draft: draft)
         try expect(!model.showImport && model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Spare",
                    "Done did not save the name and close")
         await model.renameAccount(duplicateID, to: "")

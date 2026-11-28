@@ -24,6 +24,8 @@ public struct AccountRow: Codable, Equatable, Sendable {
     public var availability: String?
     /// The unmasked label, only for Copy Name and the account search (the Mac `realAccountLabel`). Never show it.
     public var realLabel: String
+    /// The Rename field's start text (`PrivacyText.renameDraft`); never an email or a made-up name.
+    public var renameDraft: String
     /// Droid rows only: a usage key is saved (`droid.setUsageKey`). Never the key itself.
     public var hasUsageKey: Bool?
 }
@@ -150,6 +152,7 @@ extension AppEngine {
                 checkedAt: isCodex ? codex?.lastAttemptAt : provider?.checkedAt,
                 availability: isCodex ? nil : provider?.usage?.availability?.rawValue,
                 realLabel: AccountPresentation.label(account.identity),
+                renameDraft: PrivacyText.renameDraft(account.identity, privacy),
                 hasUsageKey: account.identity.providerID == .droid ? manager?.hasDroidUsageAPIKey(accountID: account.id) : nil)
         }
         let pending = status.pendingRecovery.map {

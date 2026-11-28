@@ -928,9 +928,9 @@ struct AddAccountFlow: View {
   @State private var grokAuthorizationCode = ""
   /// The generic provider whose credentials page is open, before any sign-in session exists.
   @State private var genericProviderID: ProviderID?
-  /// The Done step's Name field, and the name it started with.
+  /// The Done step's Name field, and the text it started with.
   @State private var accountName = ""
-  @State private var automaticName = ""
+  @State private var draftName = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var step: Int {
@@ -1083,6 +1083,7 @@ struct AddAccountFlow: View {
               prompt: Text("Paste from the Grok browser page")
             )
             .privacySensitive()
+            .focusedOnAppear()
             .onSubmit(submitGrokAuthorizationCode)
             .accessibilityHint(
               "Use this when the browser displays a code instead of returning to Switch.")
@@ -1159,11 +1160,12 @@ struct AddAccountFlow: View {
         Section("Ready") {
           HStack(spacing: AIMTheme.rowSpacing) {
             AIMIcon(name: .success).aimFont(.section).foregroundStyle(AIMTheme.green)
-            Text(model.selectedAccount?.identity.accountLabel ?? "\(selectedProviderName) account")
+            Text(model.addedAccount?.identity.accountLabel ?? "\(selectedProviderName) account")
               .aimText(.section)
           }
-          if let account = model.selectedAccount {
+          if let account = model.addedAccount {
             TextField("Name", text: $accountName, prompt: Text("Automatic name"))
+              .focusedOnAppear()
               .onSubmit(finish)
               .disabled(!model.canRename(account))
               .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
@@ -1207,16 +1209,16 @@ struct AddAccountFlow: View {
       .padding(AIMTheme.pageMargin)
     }
     .frame(maxHeight: .infinity, alignment: .top)
-    .onChange(of: model.selectedAccountID, initial: true) {
-      automaticName = model.selectedAccount?.identity.accountLabel ?? ""
-      accountName = automaticName
+    .onChange(of: model.addedAccountID, initial: true) {
+      draftName = model.addedAccount?.identity.renameDraft ?? ""
+      accountName = draftName
     }
   }
 
   private func finish() {
-    guard let id = model.selectedAccountID else { return model.closeAccountModal() }
-    let (name, automatic) = (accountName, automaticName)
-    Task { await model.finishAddedAccount(id, name: name, automaticName: automatic) }
+    guard let id = model.addedAccountID else { return model.closeAccountModal() }
+    let (name, draft) = (accountName, draftName)
+    Task { await model.finishAddedAccount(id, name: name, draft: draft) }
   }
 }
 
@@ -1494,7 +1496,7 @@ private struct ImportResultPage: View {
   let result: ImportResult
   @ObservedObject var model: AccountViewModel
   @State private var accountName = ""
-  @State private var automaticName = ""
+  @State private var draftName = ""
   var body: some View {
     VStack(spacing: 0) {
       AIMSheetForm {
@@ -1509,6 +1511,7 @@ private struct ImportResultPage: View {
             Spacer()
           }
           TextField("Name", text: $accountName, prompt: Text("Automatic name"))
+            .focusedOnAppear()
             .onSubmit(finish)
             .disabled(!model.canRename(result.account))
             .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
@@ -1542,14 +1545,14 @@ private struct ImportResultPage: View {
       .padding(AIMTheme.pageMargin)
     }
     .onChange(of: result.account.id, initial: true) {
-      automaticName = result.account.identity.accountLabel
-      accountName = automaticName
+      draftName = result.account.identity.renameDraft
+      accountName = draftName
     }
   }
 
   private func finish() {
-    let (name, automatic) = (accountName, automaticName)
-    Task { await model.finishAddedAccount(result.account.id, name: name, automaticName: automatic) }
+    let (name, draft) = (accountName, draftName)
+    Task { await model.finishAddedAccount(result.account.id, name: name, draft: draft) }
   }
 }
 

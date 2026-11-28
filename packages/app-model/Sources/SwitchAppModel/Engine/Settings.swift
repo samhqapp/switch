@@ -82,17 +82,15 @@ extension AppEngine {
     /// `privacyDescription` does.
     public nonisolated func describe(_ error: Error) -> String {
         let privacy = PrivacySettings(settings)
+        // The owner's own name sits in this text; masking the whole of it would hide a custom name like
+        // "team@example.com".
+        if let error = error as? DroidAccountError { return PrivacyText.describe(error, privacy) }
         var text = error.localizedDescription
         if privacy.privacyMode {
             func label(_ value: String) -> String {
                 value.contains("@") ? PrivacyText.display(value, privacy) : PrivacyText.fakeName(seed: value)
             }
             switch error {
-            case DroidAccountError.confirmSignIn(let name):
-                text = DroidAccountError.confirmSignIn(PrivacyText.fakeName(seed: name)).localizedDescription
-            case DroidAccountError.duplicateIdentity(let name, let hint):
-                text = DroidAccountError.duplicateIdentity(name: PrivacyText.fakeName(seed: name),
-                                                           hint: PrivacyText.display(hint, privacy)).localizedDescription
             case AIManagerError.signInIdentityMismatch(let signedIn, let target):
                 text = AIManagerError.signInIdentityMismatch(signedIn: label(signedIn), target: label(target))
                     .localizedDescription

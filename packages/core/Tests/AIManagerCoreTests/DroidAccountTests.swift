@@ -344,7 +344,7 @@ final class DroidAccountTests: XCTestCase {
         XCTAssertEqual(status.accounts.map(\.id), before.accounts.map(\.id))
         // 100 characters, but each one is a 25-byte family emoji: too big for the names file.
         let heavy = String(repeating: "👨‍👩‍👧‍👦", count: 100)
-        for bad in ["two\nlines", String(repeating: "x", count: 101), heavy] {
+        for bad in ["two\nlines", String(repeating: "x", count: 101), heavy, "line\u{2028}break", "para\u{2029}break"] {
             do { _ = try await manager.renameAccount(first.id, to: bad); XCTFail("Accepted the name \(bad.debugDescription)") }
             catch { guard case AIManagerError.invalidSource = error else { return XCTFail("Wrong error \(error)") } }
         }
@@ -378,10 +378,49 @@ final class DroidAccountTests: XCTestCase {
         let legacy = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
         let before = try await legacy.status()
         XCTAssertEqual(before.accounts.first { $0.id == first.id }?.identity.label, "Legacy name")
+        // The first read moves them into the names file, before anything rewrites accounts.json.
+        XCTAssertTrue(try String(contentsOf: labelsURL, encoding: .utf8).contains("Legacy name"))
         _ = try await legacy.reorderAccounts(before.accounts.map(\.id).reversed())
         XCTAssertFalse(try String(contentsOf: registryURL, encoding: .utf8).contains("Legacy name"))
         let after = try await legacy.status()
         XCTAssertEqual(after.accounts.first { $0.id == first.id }?.identity.label, "Legacy name")
+    }
+
+    /// A broken names file never breaks the account list; the next rename writes a good one.
+    func testABrokenNamesFileIsSkipped() async throws {
+        let manager = try manager()
+        let (first, _) = try await accounts(manager)
+        let labelsURL = paths.applicationSupport.appending(path: "account-labels.json")
+        for broken in [Data("not json".utf8), Data(repeating: 0x20, count: 1_024 * 1_024 + 1)] {
+            try broken.write(to: labelsURL)
+            let status = try await manager.status()
+            XCTAssertNil(status.accounts.first { $0.id == first.id }?.identity.label)
+        }
+        let renamed = try await manager.renameAccount(first.id, to: "Fixed")
+        XCTAssertEqual(renamed.accounts.first { $0.id == first.id }?.identity.label, "Fixed")
+        // A name left by a delete that could not clear it is dropped on the next write.
+        try JSONSerialization.data(withJSONObject: [UUID().uuidString.lowercased(): "Gone"]).write(to: labelsURL)
+        _ = try await manager.renameAccount(first.id, to: "Again")
+        XCTAssertFalse(try String(contentsOf: labelsURL, encoding: .utf8).contains("Gone"))
+    }
+
+    /// Signing in again keeps working for a Droid name that today's name rules refuse.
+    func testSignInAgainKeepsAnOldLongDroidName() async throws {
+        let manager = try manager()
+        let (first, _) = try await accounts(manager)
+        let registryURL = paths.applicationSupport.appending(path: "accounts.json")
+        let long = String(repeating: "👨‍👩‍👧‍👦", count: 30)
+        let text = try String(contentsOf: registryURL, encoding: .utf8).replacingOccurrences(of: "\"Personal\"", with: "\"\(long)\"")
+        try Data(text.utf8).write(to: registryURL)
+        XCTAssertThrowsError(try AccountManager.accountName(long), "the test name must break today's rules")
+        let reloaded = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
+        do { _ = try await reloaded.startAccountLogin(accountID: first.id); XCTFail("Signed in without asking") }
+        catch DroidAccountError.confirmSignIn(let name) { XCTAssertEqual(name, long) }
+        let start = try await reloaded.startAccountLogin(accountID: first.id, confirmDroidAccount: true)
+        _ = try await reloaded.run(start.launchSpec)
+        let check = try await reloaded.checkAccountLogin(id: start.session.id)
+        XCTAssertEqual(check.state, .completed, check.message)
+        XCTAssertEqual(check.account?.identity.accountID, long)
     }
 
     func testImportOpaqueLoginAndPrivateCopiesWithoutChangingLiveFiles() async throws {

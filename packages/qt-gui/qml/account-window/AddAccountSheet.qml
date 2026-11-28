@@ -31,7 +31,8 @@ Window {
   property string doneID: ""           // the saved account on step 3
   property string doneMessage: ""
   property string doneName: ""         // the Name field on step 3
-  property string doneAuto: ""         // the automatic name it was prefilled with
+  property string doneAuto: ""         // the text it started with (renameDraft)
+  property bool donePrefilled: false
   property var login: null            // { sessionID, providerID, state, message }
   property string err: ""
   property bool working: false
@@ -81,7 +82,7 @@ Window {
     else if (saved) { Theme.menu = saved.m; Theme.tooltip = saved.t; Theme.alert = saved.a; saved = null }
   }
 
-  function reset() { step = 1; kind = ""; providerID = ""; boundID = ""; doneID = ""; doneMessage = ""; doneName = ""; doneAuto = ""; login = null; err = ""; working = false
+  function reset() { step = 1; kind = ""; providerID = ""; boundID = ""; doneID = ""; doneMessage = ""; doneName = ""; doneAuto = ""; donePrefilled = false; login = null; err = ""; working = false
                      query = ""; fields = ({}); plan = null; decisions = ({}); result = null; sourceID = "" }
   function openAdd() {
     if (ctl.busy) return
@@ -324,7 +325,7 @@ Window {
   }
   onShownChanged: if (!selProvider) { var ok = shown.filter(usable); if (ok.length) selID = ok[0].id }
   function primaryAction() {
-    if (mode === "import") { if (step === 1) review(); else if (step === 2) commit(); else hide(); return }
+    if (mode === "import") { if (step === 1) review(); else if (step === 2) commit(); else saveName(); return }
     if (step === 1) cont()
     else if (step === 3) saveName()
     else if (kind === "signin") checkNow("")
@@ -465,7 +466,10 @@ Window {
         width: parent.width
         spacing: 8
         FieldBox { id: code; width: parent.width; secure: true; placeholder: "Paste from the Grok browser page"
-                   Accessible.name: "Authorization code or callback URL"; Keys.onReturnPressed: if (submit.enabled) submit.clicked() }
+                   Accessible.name: "Authorization code or callback URL"; Keys.onReturnPressed: if (submit.enabled) submit.clicked()
+                   // The page's one field: focused when it shows, so the code can be pasted at once.
+                   onVisibleChanged: if (visible) input.forceActiveFocus()
+                   Component.onCompleted: if (visible) input.forceActiveFocus() }
         Item {
           width: parent.width
           height: 28
@@ -529,7 +533,9 @@ Window {
           FieldBox { width: parent.width; secure: !!modelData.secure
                      placeholder: modelData.placeholder || (modelData.secure ? "Paste the " + modelData.title.toLowerCase() : "")
                      Accessible.name: modelData.title + (modelData.optional ? ", optional" : "")
-                     onTextChanged: sh.setField(modelData.key, text); Keys.onReturnPressed: if (sh.complete) sh.save() }
+                     onTextChanged: sh.setField(modelData.key, text); Keys.onReturnPressed: if (sh.complete) sh.save()
+                     // The first field (often the only one, the API key) takes focus, so a key can be pasted at once.
+                     Component.onCompleted: if (index === 0) input.forceActiveFocus() }
           Txt { visible: !!modelData.optional; role: "secondary"; color: Theme.secondary; text: "Optional" }
         }
       }
@@ -581,16 +587,12 @@ Window {
       heading: "Ready"
       spacing: 12
       readonly property var row: sh.ctl.find(sh.doneID)
-      // Prefill once, when the saved row first shows up (the list reloads after the sheet reaches step 3).
-      onRowChanged: if (row && sh.doneAuto === "") { sh.doneAuto = row.label; nameField.text = row.label }
-      Component.onCompleted: rowChanged()
       Row {
         spacing: 8
         Icon { name: "checkCircle"; size: 16; color: Theme.green; anchors.verticalCenter: parent.verticalCenter }
         Txt { role: "section"; text: parent.parent.row ? parent.parent.row.label : sh.pname + " account" }
       }
-      FieldBox { id: nameField; visible: !!parent.row; width: parent.width; name: "Name"; placeholder: "Automatic name"
-                 enabled: !sh.ctl.pref("privacyMode", false); onTextChanged: sh.doneName = text }
+      DoneName { width: parent.width }
       Txt { role: "secondary"; color: Theme.secondary; text: sh.doneMessage || "The account is saved and ready to use." }
       Txt {
         role: "secondary"; color: Theme.secondary; width: parent.width; wrapMode: Text.Wrap; height: implicitHeight
@@ -720,8 +722,29 @@ Window {
     SheetSection {
       heading: "Import complete"
       Row { spacing: 8; Icon { name: "checkCircle"; size: 16; color: Theme.green } Txt { text: sh.result && sh.result.notice ? sh.result.notice : "" } }
+      DoneName { width: parent.width }
       Notice { text: "The imported account is ready. Choose Use for new Codex sessions when you want to switch." }
     }
+  }
+
+  // The Name field on the last step of adding or importing. Once the saved row shows up (the list reloads after
+  // step 3), it starts with renameDraft, never an email, and takes focus with the text selected.
+  component DoneName: FieldBox {
+    readonly property var row: sh.ctl.find(sh.doneID)
+    visible: !!row
+    name: "Name"
+    placeholder: "Automatic name"
+    enabled: !sh.ctl.pref("privacyMode", false)
+    onTextChanged: sh.doneName = text
+    function prefill() {
+      if (!row || sh.donePrefilled) return
+      sh.donePrefilled = true
+      sh.doneAuto = row.renameDraft || ""
+      text = sh.doneAuto
+      if (enabled) { input.forceActiveFocus(); input.selectAll() }
+    }
+    onRowChanged: prefill()
+    Component.onCompleted: prefill()
   }
 
   function bytes(n) {

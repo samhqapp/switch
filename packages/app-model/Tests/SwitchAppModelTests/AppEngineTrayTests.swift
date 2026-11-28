@@ -115,15 +115,29 @@ extension AppEngineAccountsTests {
     /// The owner's own name shows as typed when emails are hidden; the automatic email name is still masked.
     func testOwnerNameIsNotMasked() {
         var named = AccountIdentity(providerID: .codex, email: "ada.lovelace@example.com", authMode: .chatGPT)
-        named.label = "Work"
+        // An email-shaped name, so the test fails if the masking ever reaches the owner's name.
+        named.label = "team@example.com"
         let automatic = named.login
         for hide in [PrivacySettings(hideEmails: true), PrivacySettings(hideEmails: true, showDomains: true)] {
-            XCTAssertEqual(PrivacyText.label(named, hide), "Work")
-            XCTAssertEqual(AppEngine.trayLabel(named, hide), "Work")
+            XCTAssertEqual(PrivacyText.label(named, hide), "team@example.com")
+            XCTAssertEqual(AppEngine.trayLabel(named, hide), "team@example.com")
             XCTAssertEqual(PrivacyText.label(automatic, hide), PrivacyText.display("ada.lovelace@example.com", hide))
             XCTAssertTrue(PrivacyText.label(automatic, hide).contains("••••"))
+            // The Rename field starts with the owner's name, never with the (masked) email.
+            XCTAssertEqual(PrivacyText.renameDraft(named, hide), "team@example.com")
+            XCTAssertEqual(PrivacyText.renameDraft(automatic, hide), "")
         }
         // Privacy mode, for screenshots, still swaps every name for a made-up one.
-        XCTAssertEqual(PrivacyText.label(named, PrivacySettings(privacyMode: true)), PrivacyText.fakeName(seed: "Work"))
+        XCTAssertEqual(PrivacyText.label(named, PrivacySettings(privacyMode: true)),
+                       PrivacyText.fakeName(seed: "team@example.com"))
+        XCTAssertEqual(PrivacyText.renameDraft(named, PrivacySettings(privacyMode: true)), "")
+    }
+
+    /// Non-ASCII emails are hidden too.
+    func testUnicodeEmailsAreMasked() {
+        let hide = PrivacySettings(hideEmails: true, showDomains: true)
+        XCTAssertEqual(PrivacyText.display("josé@example.com", hide), "j••••@example.com")
+        XCTAssertEqual(PrivacyText.display("Signed in as ada@exämple.de.", hide), "Signed in as a••••@exämple.de.")
+        XCTAssertFalse(PrivacyText.display("josé@example.com", PrivacySettings(privacyMode: true)).contains("josé"))
     }
 }

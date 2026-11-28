@@ -633,7 +633,8 @@ final class AccountViewModel: ObservableObject {
         showImport = true
         signInAccountID = accountID
         selectedProviderID = account.identity.providerID
-        if selectedProviderID == .droid { droidAccountName = account.identity.accountID ?? "Droid 1" }
+        // The locked Name field shows the name the account is shown under; core keeps the saved Droid name.
+        if selectedProviderID == .droid { droidAccountName = account.identity.label ?? account.identity.accountID ?? "Droid 1" }
         if let pending = pendingLoginSessions.first(where: { $0.accountID == accountID }) {
             accountLoginSession = pending
             accountLoginState = .waitingForLogin
@@ -765,6 +766,8 @@ final class AccountViewModel: ObservableObject {
                 }
                 accountLoginState = check.state
                 accountLoginMessage = check.message
+                // Set first: if the usage key below fails, Done still names this account, not the one selected before.
+                if let account = check.account { addedAccountID = account.id }
                 if session.providerID == .droid, let account = check.account, !droidAPIKey.isEmpty {
                     try await manager.setDroidUsageAPIKey(accountID: account.id, apiKey: droidAPIKey)
                     droidAPIKey = ""
@@ -804,6 +807,7 @@ final class AccountViewModel: ObservableObject {
             } else if let account = status?.accounts.first {
                 selectedAccountID = account.id
             }
+            addedAccountID = selectedAccountID
         }
         #else
         reportUnavailable()
@@ -856,6 +860,9 @@ final class AccountViewModel: ObservableObject {
     // MARK: Generic provider accounts
 
     @Published var droidAccountName = "Droid 1"
+    /// The account the add or sign-in sheet saved; its Done step names this one.
+    @Published private(set) var addedAccountID: UUID?
+    var addedAccount: AccountRecord? { status?.accounts.first { $0.id == addedAccountID } }
     @Published var droidAPIKey = ""
     @Published private(set) var droidUsageKeySaved: Set<UUID> = []
     var droidConfirmation: ((String, String) -> Bool)?
@@ -1118,6 +1125,7 @@ final class AccountViewModel: ObservableObject {
 
     private func finishProviderAccount(_ record: AccountRecord) {
         selectedAccountID = record.id
+        addedAccountID = record.id
         accountLoginState = .completed
         accountLoginMessage = "\(record.identity.providerID.guiName) account was saved."
         notice = nil
@@ -2726,8 +2734,10 @@ final class AccountViewModel: ObservableObject {
 
     /// Done on the last add or import step: saves a changed name first. A refused name keeps the sheet open
     /// with the error, so the typed name is not lost.
-    func finishAddedAccount(_ accountID: UUID, name: String, automaticName: String) async {
-        if name != automaticName {
+    func finishAddedAccount(_ accountID: UUID, name: String, draft: String) async {
+        // A second Done while the rename runs must not close the sheet before the rename answers.
+        guard !isBusy else { return }
+        if name.trimmingCharacters(in: .whitespacesAndNewlines) != draft {
             await renameAccount(accountID, to: name)
             guard errorMessage == nil else { return }
         }
@@ -2756,6 +2766,7 @@ final class AccountViewModel: ObservableObject {
 
     private func resetAccountLogin() {
         signInAccountID = nil
+        addedAccountID = nil
         accountLoginSession = nil
         accountLoginState = nil
         accountLoginMessage = nil

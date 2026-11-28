@@ -1376,8 +1376,10 @@ struct AccountRenameAlert: ViewModifier {
     model.status?.accounts.first { $0.id == model.renamingAccountID }
   }
 
-  /// The name as shown now. An unchanged field saves nothing, so a masked email never becomes a name.
+  /// The name as shown now, for the title.
   private var shownName: String { account?.identity.accountLabel ?? "" }
+  /// The field's start text; never an email, so an unchanged Return saves nothing.
+  private var draft: String { account?.identity.renameDraft ?? "" }
 
   func body(content: Content) -> some View {
     content.alert(
@@ -1385,12 +1387,12 @@ struct AccountRenameAlert: ViewModifier {
       isPresented: Binding(get: { account != nil }, set: { if !$0 { model.renamingAccountID = nil } }),
       presenting: account
     ) { account in
-      TextField("Account name", text: $name)
+      TextField("Account name", text: $name, prompt: Text("Automatic name"))
       Button("Rename") {
         // Closing the alert clears `renamingAccountID`, and the onChange below then empties `name`
         // before a task would read it: read it now.
         let next = name
-        guard next != shownName else { return }
+        guard next.trimmingCharacters(in: .whitespacesAndNewlines) != draft else { return }
         Task { await model.renameAccount(account.id, to: next) }
       }
       Button("Cancel", role: .cancel) {}
@@ -1398,7 +1400,8 @@ struct AccountRenameAlert: ViewModifier {
       Text("Leave it empty to use the automatic name. Its sign-in and default stay the same.")
     }
     .onChange(of: model.renamingAccountID, initial: true) {
-      name = shownName
+      name = draft
+      if model.renamingAccountID != nil { AIMFocus.focusAlertField() }
     }
   }
 }

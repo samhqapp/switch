@@ -12,9 +12,14 @@ Item {
   anchors.fill: parent
   z: 110
 
-  function open(s) { spec = s; visible = true; panel.forceActiveFocus() }
+  // A field alert opens with the field focused and its text selected, so typing replaces it at once.
+  function open(s) {
+    spec = s; visible = true
+    if (field.visible) { field.input.forceActiveFocus(); field.input.selectAll() } else panel.forceActiveFocus()
+  }
   function close() { visible = false }
-  // spec.field (a string) adds one text field, pre-filled; onAccept then gets its text (Rename).
+  // spec.field (a string) adds one text field, pre-filled; onAccept then gets its text (Rename). spec.placeholder
+  // shows in the empty field (default spec.fieldLabel).
   function accept() { var f = spec.onAccept; close(); if (f) f(field.text) }
 
   MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: function (w) { w.accepted = true }; Accessible.ignored: true }
@@ -63,7 +68,7 @@ Item {
       Item { width: 1; height: 6 }
       Txt { width: parent.width; visible: text !== ""; role: "secondary"; text: root.spec.message || ""; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap }
       Item { width: 1; height: root.spec.field !== undefined ? 12 : 0 }
-      FieldBox { id: field; visible: root.spec.field !== undefined; width: parent.width; placeholder: root.spec.fieldLabel || ""
+      FieldBox { id: field; visible: root.spec.field !== undefined; width: parent.width; placeholder: root.spec.placeholder || root.spec.fieldLabel || ""
                  name: root.spec.fieldLabel || root.spec.title || ""
                  text: root.spec.field !== undefined ? root.spec.field : "" }
       Item { width: 1; height: 16 }

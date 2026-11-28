@@ -8,9 +8,7 @@ import CRT
 #else
 import Glibc
 #endif
-#if !os(macOS)
 import SwitchAppModel
-#endif
 
 private enum TerminalKey {
     case up
@@ -1351,17 +1349,24 @@ private struct TerminalMenu {
     private let clearsScreen: Bool
     private let animatesLoader: Bool
     private let showsUsed: Bool
+    private let privacy: PrivacySettings
     private let width = 72
     private let reset = "\u{1B}[0m"
 
     init(paths: ManagerPaths, environment: [String: String] = ProcessInfo.processInfo.environment) {
         #if os(macOS)
-        let storedUsed = UserDefaults(suiteName: "com.mandalsuraj.ai-manager")?.bool(forKey: "showUsageAsUsed")
+        let defaults = UserDefaults(suiteName: "com.mandalsuraj.ai-manager")
+        let storedUsed = defaults?.bool(forKey: "showUsageAsUsed")
+        func on(_ key: String) -> Bool { defaults?.bool(forKey: key) ?? false }
         #else
         // Linux and Windows keep the app's settings in the JSON settings store, not UserDefaults.
-        let storedUsed: Bool? = JSONFileSettingsStore.open(paths: paths, environment: environment)
-            .effective("showUsageAsUsed") == .bool(true)
+        let store = JSONFileSettingsStore.open(paths: paths, environment: environment)
+        let storedUsed: Bool? = store.effective("showUsageAsUsed") == .bool(true)
+        func on(_ key: String) -> Bool { store.effective(key) == .bool(true) }
         #endif
+        // The terminal shows names the way the app does, so Privacy mode hides them here too.
+        privacy = PrivacySettings(privacyMode: on("privacyMode"), hideEmails: on("hideEmailAddresses"),
+                                  showDomains: on("showEmailDomains"))
         let attached = isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0
         usesStyles = environment["AI_MANAGER_TUI_STYLE"] == "always"
             || (attached && environment["NO_COLOR"] == nil && environment["TERM"] != "dumb")
@@ -1435,7 +1440,7 @@ private struct TerminalMenu {
                         ? (amount.map { "\($0)% \(scope) \(showsUsed ? "used" : "left")" }
                             ?? "usage unavailable")
                         : genericSummary(genericUsage[account.id])
-                    let row = "  \(padded(Self.accountName(account.identity), to: 32))"
+                    let row = "  \(padded(accountName(account.identity), to: 32))"
                         + "\(padded(marker, to: 10))\(label)"
                     lines.append(accountIndex == mainFocus ? selectedLine(row) : fitted(row))
                     accountIndex += 1
@@ -1461,7 +1466,7 @@ private struct TerminalMenu {
         case .accountActions:
             guard let account = status.accounts.first(where: { $0.id == selectedAccountID }) else { break }
             lines.append("Account")
-            lines.append(accent(Self.accountName(account.identity)))
+            lines.append(accent(accountName(account.identity)))
             lines.append("")
             lines.append(contentsOf: detailLines(
                 account: account, usage: usage[account.id],
@@ -1692,12 +1697,7 @@ private struct TerminalMenu {
         return .init(session: bucket.primary, weekly: bucket.secondary)
     }
 
-    private static func accountName(_ identity: AccountIdentity) -> String {
-        // Saved API keys have no email; their index key is a hash, so a short prefix tells them apart.
-        identity.label ?? identity.email ?? identity.accountID
-            ?? (identity.providerID.isGenericProvider ? identity.userID.map { "account \($0.prefix(8))" } : nil)
-            ?? "Unresolved account"
-    }
+    private func accountName(_ identity: AccountIdentity) -> String { PrivacyText.label(identity, privacy) }
 
     private static func timestamp(now: Date = Date()) -> String {
         let formatter = DateFormatter()
