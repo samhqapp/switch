@@ -179,18 +179,29 @@ struct CleanupPage: View {
     .onChange(of: projectsData) { _, _ in resetSelection() }
     .onChange(of: titleQuery) { _, _ in resetSelection() }
     .onChange(of: clearIndex) { _, _ in review = nil }
-    .alert("Move \(review?.itemCount.formatted() ?? "0") items to the trash?", isPresented: $confirming) {
-      Button("Cancel", role: .cancel) {}
-      Button("Move to trash") { Task { await apply() } }
-    } message: {
-      Text("\(MaintenanceStore.size(review?.bytes ?? 0)) (\((review?.bytes ?? 0).formatted()) bytes) move to Switch's recoverable trash. Restore brings them back. Nothing is deleted for good.")
+    .sheet(isPresented: $confirming) {
+      AIMAppSheet(
+        icon: .app, title: "Move \(review?.itemCount.formatted() ?? "0") items to the trash?", actionTitle: "Move to trash",
+        action: {
+          confirming = false
+          Task { await apply() }
+        },
+        cancel: { confirming = false }
+      ) {
+        AIMSheetMessage(text: "\(MaintenanceStore.size(review?.bytes ?? 0)) (\((review?.bytes ?? 0).formatted()) bytes) move to Switch's recoverable trash. Restore brings them back. Nothing is deleted for good.")
+      }
     }
-    .alert("Remove these items for good?", isPresented: Binding(
-      get: { removingBatch != nil }, set: { if !$0 { removingBatch = nil } }), presenting: removingBatch) { batch in
-      Button("Cancel", role: .cancel) { removingBatch = nil }
-      Button("Remove for good", role: .destructive) { Task { await remove(batch) } }
-    } message: { batch in
-      Text("\(batch.items.count.formatted()) items (\(MaintenanceStore.size(batch.bytes))) leave the trash. This cannot be undone.")
+    .sheet(item: $removingBatch) { batch in
+      AIMAppSheet(
+        icon: .app, title: "Remove these items for good?", actionTitle: "Remove for good", tone: .danger,
+        action: {
+          removingBatch = nil
+          Task { await remove(batch) }
+        },
+        cancel: { removingBatch = nil }
+      ) {
+        AIMSheetMessage(text: "\(batch.items.count.formatted()) items (\(MaintenanceStore.size(batch.bytes))) leave the trash. This cannot be undone.")
+      }
     }
   }
 

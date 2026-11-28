@@ -109,6 +109,9 @@ final class AIManagerWindowController<Content: View>: NSWindowController, NSWind
 
   init(title: String, rootView: Content, placementDefaults: UserDefaults = .standard) {
     self.placementDefaults = placementDefaults
+    AccountViewModel.presentDroidConfirm = { message, action in
+      await AIMAppSheetPresenter.confirm(message: message, action: action, providerID: .droid)
+    }
     let defaultSize = AIManagerWindow.defaultSize
     let window = AIManagerWindow(
       contentRect: NSRect(origin: .zero, size: defaultSize),
@@ -758,7 +761,7 @@ struct AIMButton: View {
         Text(title)
       }
     }
-    .modifier(AIMButtonStyle(prominent: tone == .primary))
+    .modifier(AIMButtonStyle(prominent: tone == .primary, danger: tone == .danger))
     .disabled(disabled)
     .help(title)
     .accessibilityAddTraits(active ? .isSelected : [])
@@ -768,8 +771,9 @@ struct AIMButton: View {
 /// The accent-filled prominent style for a primary action, else the bordered style.
 struct AIMButtonStyle: ViewModifier {
   let prominent: Bool
+  var danger = false
   func body(content: Content) -> some View {
-    content.buttonStyle(AIMPushButtonStyle(prominent: prominent))
+    content.buttonStyle(AIMPushButtonStyle(prominent: prominent, danger: danger))
   }
 }
 

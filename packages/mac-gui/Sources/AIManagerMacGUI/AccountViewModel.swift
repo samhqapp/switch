@@ -672,7 +672,7 @@ final class AccountViewModel: ObservableObject {
                     if providerID == .droid {
                         let identity = status?.accounts.first { $0.id == accountID }?.identity
                         let name = identity?.label ?? identity?.accountID ?? "Droid"
-                        guard confirmDroidAction(DroidAccountError.confirmSignIn(name).privacyDescription, action: "Sign in") else { return }
+                        guard await confirmDroidAction(DroidAccountError.confirmSignIn(name).privacyDescription, action: "Sign in") else { return }
                         confirmed = true
                     }
                     start = try await manager.startAccountLogin(accountID: accountID, confirmDroidAccount: confirmed)
@@ -745,10 +745,10 @@ final class AccountViewModel: ObservableObject {
                         } catch let error as DroidAccountError {
                             switch error {
                             case .running where !allowRunning:
-                                guard confirmDroidAction(error.localizedDescription, action: "Switch") else { return }
+                                guard await confirmDroidAction(error.localizedDescription, action: "Switch") else { return }
                                 allowRunning = true
                             case .duplicateIdentity where !allowDuplicate:
-                                guard confirmDroidAction(error.privacyDescription, action: "Add anyway") else { return }
+                                guard await confirmDroidAction(error.privacyDescription, action: "Add anyway") else { return }
                                 allowDuplicate = true
                             default: throw error
                             }
@@ -876,7 +876,7 @@ final class AccountViewModel: ObservableObject {
                     apiKey: droidAPIKey.isEmpty ? nil : droidAPIKey)
             } catch let error as DroidAccountError {
                 guard case .duplicateIdentity = error else { throw error }
-                guard confirmDroidAction(error.privacyDescription, action: "Add anyway") else { return }
+                guard await confirmDroidAction(error.privacyDescription, action: "Add anyway") else { return }
                 account = try await manager.importDroidAccount(name: droidAccountName,
                     apiKey: droidAPIKey.isEmpty ? nil : droidAPIKey, allowDuplicate: true)
             }
@@ -906,9 +906,14 @@ final class AccountViewModel: ObservableObject {
         }
     }
 
-    private func confirmDroidAction(_ message: String, action: String) -> Bool {
+    /// Shows a Droid confirm as the app's sheet on the main window; nil when no main window is open.
+    /// The window code sets it, so this file builds without the views.
+    static var presentDroidConfirm: (@MainActor (String, String) async -> Bool?)?
+
+    private func confirmDroidAction(_ message: String, action: String) async -> Bool {
         if let droidConfirmation { return droidConfirmation(message, action) }
         guard paths.isolationRoot == nil else { return false }
+        if let present = Self.presentDroidConfirm, let answer = await present(message, action) { return answer }
         let alert = NSAlert()
         alert.messageText = message
         alert.addButton(withTitle: "Cancel")
@@ -923,7 +928,7 @@ final class AccountViewModel: ObservableObject {
         do { result = try await manager.switchDefault(to: id) }
         catch let error as DroidAccountError {
             guard case .running = error else { throw error }
-            guard confirmDroidAction(error.localizedDescription, action: "Switch") else { return nil }
+            guard await confirmDroidAction(error.localizedDescription, action: "Switch") else { return nil }
             result = try await manager.switchDefault(to: id, allowRunningDroid: true)
         }
         if let result, status?.accounts.first(where: { $0.id == id })?.identity.providerID == .droid {
@@ -974,7 +979,7 @@ final class AccountViewModel: ObservableObject {
         await perform(failure: "Couldn’t resume the mission.", recovery: "Check the mission folder, then try again.") {
             if let owner = mission.owner, owner != status?.defaultAccountID(for: .droid),
                let account = status?.accounts.first(where: { $0.id == owner }) {
-                guard confirmDroidAction("Switch Droid to \(account.identity.accountLabel) and resume this mission?", action: "Switch and Resume"),
+                guard await confirmDroidAction("Switch Droid to \(account.identity.accountLabel) and resume this mission?", action: "Switch and Resume"),
                       try await switchWithDroidConfirmation(manager, to: owner) != nil else { return }
                 try await reloadStatus(using: manager)
             }
@@ -992,7 +997,7 @@ final class AccountViewModel: ObservableObject {
             guard let id = status?.defaultAccountID(for: .droid),
                   let account = status?.accounts.first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
             let name = account.identity.accountLabel
-            guard confirmDroidAction(
+            guard await confirmDroidAction(
                 "Start a new mission on \(name) from this plan? It skips \(mission.completed) done \(mission.completed == 1 ? "feature" : "features") and uses \(name)’s credit.",
                 action: "Start") else { return }
             let plan = try await manager.writeDroidMissionPlan(folder: mission.id)
@@ -1723,7 +1728,7 @@ final class AccountViewModel: ObservableObject {
                 do { results = try await manager.recover() }
                 catch let error as DroidAccountError {
                     guard case .running = error else { throw error }
-                    guard confirmDroidAction(error.localizedDescription, action: "Recover") else { return }
+                    guard await confirmDroidAction(error.localizedDescription, action: "Recover") else { return }
                     results = try await manager.recover(allowRunningDroid: true)
                 }
                 notice = results.isEmpty ? "No backup work was needed."
@@ -1757,7 +1762,7 @@ final class AccountViewModel: ObservableObject {
                     _ = try await manager.resolveRecoveryConflict(operationID: operation.id, choice: choice)
                 } catch let error as DroidAccountError {
                     guard case .running = error else { throw error }
-                    guard confirmDroidAction(error.localizedDescription, action: "Recover") else { return }
+                    guard await confirmDroidAction(error.localizedDescription, action: "Recover") else { return }
                     _ = try await manager.resolveRecoveryConflict(operationID: operation.id, choice: choice, allowRunningDroid: true)
                 }
                 notice = choice == .preserveCurrent ? "Current files kept." : "Protected backup restored."

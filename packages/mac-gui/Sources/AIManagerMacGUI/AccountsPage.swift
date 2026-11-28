@@ -1332,17 +1332,18 @@ struct AccountDeletionAlert: ViewModifier {
   @Binding var pending: AccountRecord?
 
   func body(content: Content) -> some View {
-    content.alert(
-      "Delete \(pending?.identity.accountLabel ?? "account")?",
-      isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-      presenting: pending
-    ) { account in
-      Button("Delete account", role: .destructive) {
-        Task { await model.deleteAccount(account.id) }
+    content.sheet(item: $pending) { account in
+      AIMAppSheet(
+        icon: .provider(account.identity.providerID), title: "Delete \(account.identity.accountLabel)?",
+        subtitle: account.identity.providerID.guiName, actionTitle: "Delete account", tone: .danger,
+        action: {
+          pending = nil
+          Task { await model.deleteAccount(account.id) }
+        },
+        cancel: { pending = nil }
+      ) {
+        AIMSheetMessage(text: Self.message(for: account, model: model))
       }
-      Button("Cancel", role: .cancel) {}
-    } message: { account in
-      Text(Self.message(for: account, model: model))
     }
   }
 
@@ -1382,27 +1383,27 @@ struct AccountRenameAlert: ViewModifier {
   private var draft: String { account?.identity.renameDraft ?? "" }
 
   func body(content: Content) -> some View {
-    content.alert(
-      "Rename \(shownName.isEmpty ? "account" : shownName)",
-      isPresented: Binding(get: { account != nil }, set: { if !$0 { model.renamingAccountID = nil } }),
-      presenting: account
-    ) { account in
-      TextField("Account name", text: $name, prompt: Text("Automatic name"))
-      Button("Rename") {
-        // Closing the alert clears `renamingAccountID`, and the onChange below then empties `name`
-        // before a task would read it: read it now.
-        let next = name
-        guard next.trimmingCharacters(in: .whitespacesAndNewlines) != draft else { return }
-        Task { await model.renameAccount(account.id, to: next) }
+    content.sheet(isPresented: Binding(get: { account != nil }, set: { if !$0 { model.renamingAccountID = nil } })) {
+      if let account {
+        AIMAppSheet(
+          icon: .provider(account.identity.providerID), title: "Rename \(shownName.isEmpty ? "account" : shownName)",
+          subtitle: account.identity.providerID.guiName, actionTitle: "Rename",
+          action: { save(account) }, cancel: { model.renamingAccountID = nil }
+        ) {
+          AIMSheetField(title: "Account name", text: $name, prompt: "Automatic name") { save(account) }
+          AIMSheetHelp(text: "Leave it empty to use the automatic name. Its sign-in and default stay the same.")
+        }
       }
-      Button("Cancel", role: .cancel) {}
-    } message: { _ in
-      Text("Leave it empty to use the automatic name. Its sign-in and default stay the same.")
     }
-    .onChange(of: model.renamingAccountID, initial: true) {
-      name = draft
-      if model.renamingAccountID != nil { AIMFocus.focusAlertField() }
-    }
+    .onChange(of: model.renamingAccountID, initial: true) { name = draft }
+  }
+
+  private func save(_ account: AccountRecord) {
+    // Closing the sheet clears `renamingAccountID`, and the onChange above then resets `name`: read it first.
+    let next = name, unchanged = draft
+    model.renamingAccountID = nil
+    guard next.trimmingCharacters(in: .whitespacesAndNewlines) != unchanged else { return }
+    Task { await model.renameAccount(account.id, to: next) }
   }
 }
 
