@@ -144,6 +144,9 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(engine.describe(DroidAccountError.confirmSignIn("ada@mail.co.uk")).contains("ada@"))
         XCTAssertFalse(engine.describe(DroidAccountError.duplicateIdentity(name: "ada@mail.co.uk", hint: "a***@mail"))
             .contains("ada@"))
+        // Droid's own hint is hidden by the same masker as every other email.
+        XCTAssertTrue(engine.describe(DroidAccountError.duplicateIdentity(name: "Work", hint: "al***@example.com"))
+            .contains("a••••@example"))
         XCTAssertTrue(engine.describe(DroidAccountError.confirmSignIn("Team@HQ")).contains("Team@HQ"))
     }
 

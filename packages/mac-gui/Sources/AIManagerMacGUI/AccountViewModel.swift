@@ -1259,7 +1259,7 @@ final class AccountViewModel: ObservableObject {
         await perform {
             var result = DemoData.importResult(plan: plan)
             if var current = status {
-                if let index = current.accounts.firstIndex(where: { $0.identity == result.account.identity }) {
+                if let index = current.accounts.firstIndex(where: { $0.identity.login == result.account.identity.login }) {
                     result.account.id = current.accounts[index].id
                     current.accounts[index] = result.account
                 } else {

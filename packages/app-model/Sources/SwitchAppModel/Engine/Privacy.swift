@@ -67,8 +67,8 @@ public enum PrivacyText {
     }
 
     private static let pattern = try? NSRegularExpression(
-        // Unicode letters and digits, so `josé@exämple.com` is hidden too.
-        pattern: #"[\p{L}\p{M}\p{N}\p{S}.!#$%&'*+/=?^_`{|}~•\-]+@[\p{L}\p{M}\p{N}\-]+(?:\.[\p{L}\p{M}\p{N}\-]+)+"#)
+        // Any non-space local part, so `josé@`, `ada😀@`, and a quoted `"jane.doe"@` are hidden too.
+        pattern: #"[^\s@]+@[\p{L}\p{M}\p{N}\-]+(?:\.[\p{L}\p{M}\p{N}\-]+)+"#)
 
     /// Every email inside `text`, rewritten by the settings. Privacy mode wins over the other two.
     public static func display(_ text: String, _ settings: PrivacySettings) -> String {
@@ -93,8 +93,8 @@ public enum PrivacyText {
         switch error {
         case .confirmSignIn(let text): return DroidAccountError.confirmSignIn(name(text)).localizedDescription
         case .duplicateIdentity(let text, let hint):
-            // The hint is Droid's own masked email, so only Privacy mode rewrites it.
-            let hint = settings.privacyMode ? display(hint, settings) : hint
+            // The hint is Droid's own masked email: hidden like any email when hiding is on, else left as Droid wrote it.
+            let hint = settings.privacyMode || settings.hideEmails ? display(hint, settings) : hint
             return DroidAccountError.duplicateIdentity(name: name(text), hint: hint).localizedDescription
         default: return error.localizedDescription
         }

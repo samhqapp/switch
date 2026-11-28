@@ -140,6 +140,7 @@ extension AppEngineAccountsTests {
         XCTAssertEqual(PrivacyText.display("Signed in as ada@exämple.de.", hide), "Signed in as a••••@exämple.de.")
         XCTAssertFalse(PrivacyText.display("josé@example.com", PrivacySettings(privacyMode: true)).contains("josé"))
         XCTAssertEqual(PrivacyText.display("ada😀@example.com", hide), "a••••@example.com")
+        XCTAssertEqual(PrivacyText.display(#"Signed in as "jane.doe"@example.com."#, hide), #"Signed in as "••••@example.com."#)
     }
 
     /// A Droid name the owner typed starts the Rename field, unless it is a full email.

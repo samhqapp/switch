@@ -498,7 +498,8 @@ struct AIManagerCLI {
                                 action,
                                 manager: manager,
                                 terminal: terminal,
-                                pendingSessions: pendingSessions)
+                                pendingSessions: pendingSessions,
+                                menu: menu)
                             pendingSessions = result.pendingSessions
                             message = result.message
                             if result.shouldQuit { return }
@@ -564,14 +565,15 @@ struct AIManagerCLI {
         _ action: TerminalMainAction,
         manager: AccountManager,
         terminal: TerminalInput,
-        pendingSessions: [AccountLoginSession]
+        pendingSessions: [AccountLoginSession],
+        menu: TerminalMenu
     ) async throws -> TerminalMainActionResult {
         var sessions = pendingSessions
         var message: String?
         switch action {
         case .addAccount:
             let added = try await terminal.withCookedInput {
-                try await interactiveAddAccount(manager, terminal: terminal)
+                try await interactiveAddAccount(manager, terminal: terminal, menu: menu)
             }
             if let session = added.session { sessions.append(session) }
             message = added.message
@@ -821,7 +823,8 @@ struct AIManagerCLI {
 
     private static func interactiveAddAccount(
         _ manager: AccountManager,
-        terminal: TerminalInput
+        terminal: TerminalInput,
+        menu: TerminalMenu
     ) async throws -> (session: AccountLoginSession?, message: String?) {
         print("Add Account")
         // Built-in providers first, then every generic provider by name.
@@ -864,12 +867,14 @@ struct AIManagerCLI {
             return (started.session, nil)
         }
         return spec.style == .secret
-            ? (nil, try await addSecretAccount(spec, manager: manager))
-            : try await addFileAccount(spec, manager: manager, terminal: terminal)
+            ? (nil, try await addSecretAccount(spec, manager: manager, menu: menu))
+            : try await addFileAccount(spec, manager: manager, terminal: terminal, menu: menu)
     }
 
     /// Prompts for each credential field; secure fields do not echo.
-    private static func addSecretAccount(_ spec: ProviderSpec, manager: AccountManager) async throws -> String {
+    private static func addSecretAccount(_ spec: ProviderSpec, manager: AccountManager, menu: TerminalMenu) async throws -> String {
+        // The terminal menu shows names the way the app does, Privacy mode included.
+        func displayName(_ identity: AccountIdentity) -> String { menu.accountName(identity) }
         print("\(spec.name) takes typed credentials. Press Return on an optional field to skip it.")
         var values: [String: String] = [:]
         for field in spec.fields {
@@ -887,8 +892,9 @@ struct AIManagerCLI {
 
     /// Shows the live sign-in first, then offers import and, when the provider has one, a new sign-in.
     private static func addFileAccount(
-        _ spec: ProviderSpec, manager: AccountManager, terminal: TerminalInput
+        _ spec: ProviderSpec, manager: AccountManager, terminal: TerminalInput, menu: TerminalMenu
     ) async throws -> (session: AccountLoginSession?, message: String?) {
+        func displayName(_ identity: AccountIdentity) -> String { menu.accountName(identity) }
         let live = await manager.liveProviderIdentity(providerID: spec.id)
         print(live.map { "Current \(spec.name) sign-in: \(LimitsCommands.describe($0))" }
             ?? "No current \(spec.name) sign-in was found on this Mac.")
