@@ -83,8 +83,11 @@ extension EnvironmentValues {
 /// section titles. Body: row labels, values, and buttons. Secondary: providers, descriptions,
 /// reset text, and meta (secondary color). Caption: badges only. Numbers keep their role and add
 /// `monospacedDigit()`; only file paths and IDs use the monospaced design, at the Secondary size.
+/// Three larger roles serve the owner-picked Settings rows and app sheets only: Heading (15 semibold,
+/// the sheet title), Label (14, a Settings row label or a sheet field), and Help (12, darker than
+/// Secondary: Settings row help and sheet help).
 enum AIMTextRole: CaseIterable {
-  case title, section, body, secondary, caption
+  case title, section, body, secondary, caption, heading, label, help
 
   var font: Font {
     switch self {
@@ -93,8 +96,15 @@ enum AIMTextRole: CaseIterable {
     case .body: .body
     case .secondary: .subheadline
     case .caption: .caption
+    case .heading: .title3.weight(.semibold)
+    case .label: Font(NSFont.systemFont(ofSize: Self.labelSize))
+    case .help: .callout
     }
   }
+
+  static let labelSize: CGFloat = 14
+  /// Help text ink: the label color at 72%, darker than the system secondary color.
+  static let helpInk = Color.primary.opacity(0.72)
 }
 
 private struct AIMTextModifier: ViewModifier {
@@ -106,6 +116,8 @@ private struct AIMTextModifier: ViewModifier {
     if role == .secondary {
       content.font(monospaced ? role.font.monospaced() : role.font)
         .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+    } else if role == .help {
+      content.font(role.font).foregroundStyle(tint ?? AIMTextRole.helpInk)
     } else {
       content.font(role.font)
     }
@@ -491,23 +503,6 @@ enum AIMFocus {
   }
 
   @MainActor static var ringType: NSFocusRingType { showsSystemRings ? .default : .none }
-
-  /// SwiftUI gives an alert's text field no focus on macOS. Once the alert's sheet is up, this makes its field first
-  /// responder (which selects the text) with no ring. It retries briefly while the sheet animates in.
-  @MainActor static func focusAlertField(tries: Int = 20) {
-    func editableField(in view: NSView) -> NSTextField? {
-      if let field = view as? NSTextField, field.isEditable { return field }
-      return view.subviews.lazy.compactMap(editableField).first
-    }
-    let sheet = NSApp.windows.first { $0.isSheet && $0.isVisible && $0.sheetParent != nil }
-    if let sheet, let content = sheet.contentView, let field = editableField(in: content) {
-      field.focusRingType = ringType
-      sheet.makeFirstResponder(field)
-      return
-    }
-    guard tries > 0 else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusAlertField(tries: tries - 1) }
-  }
 }
 
 /// A dialog's one text field takes focus when it shows, so the owner can type at once. The window root turns the
@@ -688,6 +683,7 @@ struct AIMIcon: View {
     case chevron, check, circle, square, checkSquare, folder, play, copy, trash, warning, info, success, terminal, openApp, menuBar
     case link
     case ellipsis, chart, clock, calendar, database, arrowRight
+    case gear, people, bell, sliders
 
     var symbol: String {
       switch self {
@@ -726,6 +722,10 @@ struct AIMIcon: View {
       case .warning: "exclamationmark.triangle"
       case .info: "info.circle"
       case .success: "checkmark.circle"
+      case .gear: "gearshape"
+      case .people: "person.2"
+      case .bell: "bell.badge"
+      case .sliders: "slider.horizontal.3"
       }
     }
   }

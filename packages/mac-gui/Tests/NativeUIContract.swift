@@ -2903,7 +2903,13 @@ enum AIManagerNativeContract {
     }
     func fit(_ view: some View) -> NSSize { NSHostingView(rootView: view).fittingSize }
     let word = "Switch usage"
-    expect(AIMTextRole.allCases.count == 5, "The type ramp does not have exactly five roles")
+    expect(AIMTextRole.allCases.count == 8, "The type ramp does not have exactly eight roles")
+    // The owner-picked Settings and sheet roles: Heading 15 semibold, Label 14, Help 12.
+    expect(fit(Text(word).aimText(.heading)) == fit(Text(word).font(.title3.weight(.semibold))), "Heading is not Title 3 semibold")
+    expect(fit(Text(word).aimText(.help)) == fit(Text(word).font(.callout)), "Help is not Callout")
+    expect(fit(Text(word).aimText(.label)).height > fit(Text(word).aimText(.body)).height
+      && fit(Text(word).aimText(.label)).height < fit(Text(word).aimText(.heading)).height,
+      "Label is not between Body and Heading")
     let title = fit(Text(word).aimText(.title)), section = fit(Text(word).aimText(.section))
     let body = fit(Text(word).aimText(.body)), secondary = fit(Text(word).aimText(.secondary))
     let caption = fit(Text(word).aimText(.caption))
@@ -2918,6 +2924,26 @@ enum AIManagerNativeContract {
     expect(fit(Text("iiii").aimText(.secondary, monospaced: true)).width
       > fit(Text("iiii").aimText(.secondary)).width,
       "Paths and IDs do not use the monospaced design")
+    // A danger button paints its text red in the shared style; a normal button has no red.
+    func hasRedText(_ tone: ButtonTone) -> Bool {
+      let host = NSHostingView(rootView: AIMButton(title: "Delete account", tone: tone) {}.padding(4).background(Color.white))
+      let size = host.fittingSize
+      let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+      window.appearance = NSAppearance(named: .aqua)
+      window.contentView = host
+      host.frame = NSRect(origin: .zero, size: size)
+      host.layoutSubtreeIfNeeded()
+      guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+      host.cacheDisplay(in: host.bounds, to: rep)
+      return (0..<rep.pixelsWide).contains { x in
+        (0..<rep.pixelsHigh).contains { y in
+          guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+          return c.redComponent > 0.7 && c.greenComponent < 0.45 && c.blueComponent < 0.45
+        }
+      }
+    }
+    expect(hasRedText(.danger), "A danger AIMButton's text is not red: set it in AIMPushButtonStyle(danger:), not per call site")
+    expect(!hasRedText(.normal), "A normal AIMButton draws red text")
     return failures
   }
 

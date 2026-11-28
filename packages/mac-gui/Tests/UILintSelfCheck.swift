@@ -3,7 +3,10 @@ import SwiftUI
 
 #if UI_LINT_SELF_CHECK
 // The standalone geometry fixture does not load the app's design components.
-enum AIMTextRole { case title, section, body, secondary, caption }
+enum AIMTextRole {
+  case title, section, body, secondary, caption, heading, label, help
+  static let labelSize: CGFloat = 14
+}
 #endif
 
 // This harness uses the same recorder as the window, with no ordered-in window.
