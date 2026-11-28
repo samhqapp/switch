@@ -1037,7 +1037,9 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
             let wanted = width - AIMTheme.pageMargin
-            for (name, row) in [("top bar", CGFloat(26)), ("first card", CGFloat(100))] {
+            // Settings has its tab row (56 pt, a hairline under it) above the first card.
+            let cardRow: CGFloat = page == .settings ? 180 : 100
+            for (name, row) in [("top bar", CGFloat(26)), ("first card", cardRow)] {
                 if let edge = rightEdge(row: row) {
                     if abs(edge - wanted) > 1.5 {
                         failures.append("\(page.rawValue): the \(name) ends at \(edge) pt, not \(wanted) pt")
