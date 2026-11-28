@@ -342,15 +342,46 @@ final class DroidAccountTests: XCTestCase {
         XCTAssertEqual(status.defaultAccountID(for: .droid), before.defaultAccountID(for: .droid))
         XCTAssertNil(status.accounts.first { $0.id == second.id }?.identity.label)
         XCTAssertEqual(status.accounts.map(\.id), before.accounts.map(\.id))
-        for bad in ["two\nlines", String(repeating: "x", count: 101)] {
+        // 100 characters, but each one is a 25-byte family emoji: too big for the names file.
+        let heavy = String(repeating: "👨‍👩‍👧‍👦", count: 100)
+        for bad in ["two\nlines", String(repeating: "x", count: 101), heavy] {
             do { _ = try await manager.renameAccount(first.id, to: bad); XCTFail("Accepted the name \(bad.debugDescription)") }
             catch { guard case AIManagerError.invalidSource = error else { return XCTFail("Wrong error \(error)") } }
         }
+        let coder = try await manager.renameAccount(second.id, to: "Coder 👩‍💻")
+        XCTAssertEqual(coder.accounts.first { $0.id == second.id }?.identity.label, "Coder 👩‍💻", "emoji joiners are allowed")
+        do { _ = try await manager.startAccountLogin(accountID: second.id); XCTFail("Signed in without asking") }
+        catch DroidAccountError.confirmSignIn(let name) { XCTAssertEqual(name, "Coder 👩‍💻", "the question names the owner's name") }
+
         let reloaded = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
         let saved = try await reloaded.status().accounts.first { $0.id == first.id }
         XCTAssertEqual(saved?.identity.label, "Home laptop")
         let reset = try await reloaded.renameAccount(first.id, to: "")
         XCTAssertNil(reset.accounts.first { $0.id == first.id }?.identity.label)
+    }
+
+    /// An older Switch rewrites accounts.json without names, so the names live in their own file. Names that the
+    /// first rename build kept inside accounts.json move out on the next write.
+    func testNamesSurviveAnOldRegistryWriterAndMoveOutOfTheRegistry() async throws {
+        let manager = try manager()
+        let (first, _) = try await accounts(manager)
+        _ = try await manager.renameAccount(first.id, to: "Home laptop")
+        let registryURL = paths.applicationSupport.appending(path: "accounts.json")
+        let labelsURL = paths.applicationSupport.appending(path: "account-labels.json")
+        XCTAssertFalse(try String(contentsOf: registryURL, encoding: .utf8).contains("Home laptop"))
+
+        // The first rename build: names inside accounts.json and no names file.
+        try fm.removeItem(at: labelsURL)
+        var registry = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: registryURL)) as? [String: Any])
+        registry["labels"] = [first.id.uuidString.lowercased(): "Legacy name"]
+        try JSONSerialization.data(withJSONObject: registry).write(to: registryURL)
+        let legacy = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
+        let before = try await legacy.status()
+        XCTAssertEqual(before.accounts.first { $0.id == first.id }?.identity.label, "Legacy name")
+        _ = try await legacy.reorderAccounts(before.accounts.map(\.id).reversed())
+        XCTAssertFalse(try String(contentsOf: registryURL, encoding: .utf8).contains("Legacy name"))
+        let after = try await legacy.status()
+        XCTAssertEqual(after.accounts.first { $0.id == first.id }?.identity.label, "Legacy name")
     }
 
     func testImportOpaqueLoginAndPrivateCopiesWithoutChangingLiveFiles() async throws {

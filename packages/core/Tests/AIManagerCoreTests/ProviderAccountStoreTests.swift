@@ -196,6 +196,8 @@ final class ProviderAccountStoreTests: XCTestCase {
         let index = try String(contentsOf: paths.applicationSupport.appending(path: "provider-accounts/accounts.json"),
                                encoding: .utf8)
         XCTAssertFalse(index.contains("Work key"), "the provider store must not hold the owner's name")
+        let credential = try Data(contentsOf: account.credentialFile)
+        XCTAssertNil(credential.range(of: Data("Work key".utf8)), "the provider's credential file must not hold the owner's name")
 
         let reloaded = try await makeManager([secretSpec]).status()
         XCTAssertEqual(reloaded.accounts.first { $0.id == account.id }?.identity.label, "Work key")
@@ -204,6 +206,16 @@ final class ProviderAccountStoreTests: XCTestCase {
         XCTAssertNil(reset.accounts.first { $0.id == account.id }?.identity.label)
         do { _ = try await manager.renameAccount(UUID(), to: "Nobody"); XCTFail("Renamed a missing account") }
         catch { guard case AIManagerError.accountNotFound = error else { return XCTFail("Wrong error \(error)") } }
+    }
+
+    func testDeleteForgetsTheOwnersName() async throws {
+        let store = try makeStore([secretSpec])
+        let account = try store.addSecret(ProviderID(rawValue: "test-secret"), fields: ["apiKey": "sk-1"])
+        let manager = try makeManager([secretSpec])
+        _ = try await manager.renameAccount(account.id, to: "Old key")
+        _ = try await manager.deleteAccount(accountID: account.id)
+        let names = try String(contentsOf: paths.applicationSupport.appending(path: "account-labels.json"), encoding: .utf8)
+        XCTAssertFalse(names.contains("Old key"), "a deleted account's name must not stay behind")
     }
 
     func testDeleteSecretDefaultPicksAnotherAccount() throws {

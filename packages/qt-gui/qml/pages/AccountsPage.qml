@@ -211,8 +211,9 @@ Item {
     Helper.call("accounts.savedAuthPath", { accountID: row.id }, function (r, e) { var p = !e && r ? r.path : fallbackPath; if (p) page.copy(p) })
   }
   function rename(row) {
-    var cur = statusOf(row.id) && statusOf(row.id).identity ? statusOf(row.id).identity.accountID || "" : ""
-    Theme.alert.open({ title: "Rename " + (cur || "account"), message: "Its sign-in, default, and missions stay the same.",
+    // Prefilled with the name shown now: the owner's name when set, else the automatic name.
+    var s = statusOf(row.id), cur = (s && s.identity && s.identity.label) || row.label || ""
+    Theme.alert.open({ title: "Rename " + (cur || "account"), message: "Leave it empty to use the automatic name. Its sign-in and default stay the same.",
                        action: "Rename", field: cur, fieldLabel: "Account name",
                        onAccept: function (name) { page.act("accounts.rename", { accountID: row.id, name: String(name || "").trim() }) } })
   }
@@ -234,7 +235,7 @@ Item {
     var on = ovr !== null ? ovr === true : pref("showAccountUsageInMenuBar", true) === true
     openMenu(anchor, [
       { text: "Copy Name", a: function () { copyName(row) } },
-      p === "droid" ? { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } } : null,
+      { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } },
       b ? { text: p === "claude-code" ? "Copy Config Path" : "Copy auth path", a: function () { copyAuthPath(row) } } : null,
       "-",
       { text: "Show in " + Theme.trayTitle, checked: on, a: function () { Prefs.set(menubarKey(row.id), !on) } },
@@ -256,7 +257,7 @@ Item {
       b ? { text: (row.isDefault ? "Open " : "Use & Open ") + tool, enabled: !busy, a: function () { openAccount(row) } } : null,
       b ? { text: "Check account files", enabled: !busy, a: function () { check(row) } } : null,
       b ? { text: p === "claude-code" ? "Copy config path" : "Copy auth path", a: function () { copyAuthPath(row) } } : null,
-      p === "droid" ? { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } } : null,
+      { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } },
       "-",
       { text: "Move up", enabled: !busy && neighbor(row.id, -1) !== "", a: function () { moveAccount(row.id, neighbor(row.id, -1)) } },
       { text: "Move down", enabled: !busy && neighbor(row.id, 1) !== "", a: function () { moveAccount(row.id, neighbor(row.id, 1)) } },

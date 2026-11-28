@@ -199,8 +199,8 @@ public struct AccountIdentity: Codable, Hashable, Sendable {
     public var accountID: String?
     public var workspaceID: String?
     public var authMode: AuthMode
-    /// The name the owner gave this account. `AccountManager.status()` fills it from the registry's
-    /// `labels`; it never comes from the provider's own files.
+    /// The name the owner gave this account. `AccountManager.status()` fills it from Switch's
+    /// account-labels.json; it never comes from the provider's own files.
     public var label: String?
 
     /// The identity without the owner's name, for checks that the sign-in itself did not change.

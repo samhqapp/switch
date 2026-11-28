@@ -294,7 +294,9 @@ extension AppEngine {
                 try await manager.setDroidUsageAPIKey(accountID: account.id, apiKey: droidAPIKey)
             }
             await self.reloadAccounts()
-            let name = self.label(account.identity)
+            // The saved record carries the owner's name; the sign-in result does not.
+            let saved = await self.status?.accounts.first { $0.id == account.id } ?? account
+            let name = self.label(saved.identity)
             let provider = account.identity.providerID
             let providerName = AccountPresentation.providerName(provider)
             let isDefault = await self.status?.isDefault(account) == true

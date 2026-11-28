@@ -30,7 +30,9 @@ Window {
   property string boundID: ""          // account-bound sign-in (Sign in again)
   property string doneID: ""           // the saved account on step 3
   property string doneMessage: ""
-  property var login: null             // { sessionID, providerID, state, message }
+  property string doneName: ""         // the Name field on step 3
+  property string doneAuto: ""         // the automatic name it was prefilled with
+  property var login: null            // { sessionID, providerID, state, message }
   property string err: ""
   property bool working: false
   property string query: ""
@@ -79,7 +81,7 @@ Window {
     else if (saved) { Theme.menu = saved.m; Theme.tooltip = saved.t; Theme.alert = saved.a; saved = null }
   }
 
-  function reset() { step = 1; kind = ""; providerID = ""; boundID = ""; doneID = ""; doneMessage = ""; login = null; err = ""; working = false
+  function reset() { step = 1; kind = ""; providerID = ""; boundID = ""; doneID = ""; doneMessage = ""; doneName = ""; doneAuto = ""; login = null; err = ""; working = false
                      query = ""; fields = ({}); plan = null; decisions = ({}); result = null; sourceID = "" }
   function openAdd() {
     if (ctl.busy) return
@@ -132,6 +134,12 @@ Window {
          function (r) { if (r.login) sh.login = r.login; if (r.login && r.login.state === "completed") sh.finish(r.accountID || sh.boundID, r.login.message || "") })
   }
   function finish(id, message) { login = null; doneID = id || ""; doneMessage = message; step = 3; if (doneID) ctl.select(doneID) }
+  // Done on step 3: saves a changed name first; a refused name keeps the sheet open with the error.
+  function saveName() {
+    var name = String(doneName).trim()
+    if (!doneID || name === String(doneAuto).trim()) { hide(); return }
+    call("accounts.rename", { accountID: doneID, name: name }, function (d) { return "Couldn’t rename the account. " + d }, function () { sh.hide() })
+  }
   function cont() {
     var p = selProvider
     if (!usable(p) || working) return
@@ -318,7 +326,7 @@ Window {
   function primaryAction() {
     if (mode === "import") { if (step === 1) review(); else if (step === 2) commit(); else hide(); return }
     if (step === 1) cont()
-    else if (step === 3) hide()
+    else if (step === 3) saveName()
     else if (kind === "signin") checkNow("")
     else save()
   }
@@ -573,11 +581,16 @@ Window {
       heading: "Ready"
       spacing: 12
       readonly property var row: sh.ctl.find(sh.doneID)
+      // Prefill once, when the saved row first shows up (the list reloads after the sheet reaches step 3).
+      onRowChanged: if (row && sh.doneAuto === "") { sh.doneAuto = row.label; nameField.text = row.label }
+      Component.onCompleted: rowChanged()
       Row {
         spacing: 8
         Icon { name: "checkCircle"; size: 16; color: Theme.green; anchors.verticalCenter: parent.verticalCenter }
         Txt { role: "section"; text: parent.parent.row ? parent.parent.row.label : sh.pname + " account" }
       }
+      FieldBox { id: nameField; visible: !!parent.row; width: parent.width; name: "Name"; placeholder: "Automatic name"
+                 enabled: !sh.ctl.pref("privacyMode", false); onTextChanged: sh.doneName = text }
       Txt { role: "secondary"; color: Theme.secondary; text: sh.doneMessage || "The account is saved and ready to use." }
       Txt {
         role: "secondary"; color: Theme.secondary; width: parent.width; wrapMode: Text.Wrap; height: implicitHeight

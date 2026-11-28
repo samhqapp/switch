@@ -26,7 +26,7 @@ public actor AccountManager {
     private struct Registry: Codable {
         var accounts: [AccountRecord] = []
         var defaultAccountIDs: [String: UUID] = [:]
-        /// The owner's account names by account id (lowercased UUID), for every provider's accounts.
+        /// Read only: names that the first rename build kept here. They now live in account-labels.json.
         var labels: [String: String] = [:]
         var needsDefaultMigration = false
 
@@ -73,7 +73,6 @@ public actor AccountManager {
             try values.encode(accounts, forKey: .accounts)
             try values.encodeIfPresent(defaultAccountID, forKey: .defaultAccountID)
             try values.encode(defaultAccountIDs, forKey: .defaultAccountIDs)
-            if !labels.isEmpty { try values.encode(labels, forKey: .labels) }
         }
     }
 
@@ -165,12 +164,15 @@ public actor AccountManager {
     }
 
     public func status() throws -> ManagerStatus {
-        let registry = try loadRegistry()
+        let (registry, labels) = try lock.withLock {
+            let registry = try loadRegistryLocked()
+            return (registry, try loadLabelsLocked(registry))
+        }
         let codexAccounts = registry.accounts.filter { $0.identity.providerID == provider.id }
         let claudeAccounts = try claudeProfiles.accounts()
         let allAccounts = (registry.accounts + claudeAccounts + (try providerStore.accounts())).map { account in
             var named = account
-            named.identity.label = registry.labels[account.id.uuidString.lowercased()]
+            named.identity.label = labels[account.id.uuidString.lowercased()]
             return named
         }
         let savedOrder = try claudeProfiles.accountOrder()
@@ -213,26 +215,32 @@ public actor AccountManager {
         return try status()
     }
 
-    /// Names any account with the owner's own name, stored in Switch's registry and never in the provider's
-    /// files. An empty name goes back to the automatic name. The login, default, and missions stay keyed by id.
+    /// Names any account with the owner's own name, stored in Switch's account-labels.json and never in the
+    /// provider's files. An empty name goes back to the automatic name. The login, default, and missions stay keyed by id.
     public func renameAccount(_ accountID: UUID, to name: String) throws -> ManagerStatus {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let label = trimmed.isEmpty ? nil : try Self.accountName(trimmed)
-        guard try status().accounts.contains(where: { $0.id == accountID }) else { throw AIManagerError.accountNotFound }
         try lock.withLock {
             try ensureNoRecovery()
-            var registry = try loadRegistryLocked()
+            let registry = try loadRegistryLocked()
+            guard try registry.accounts.contains(where: { $0.id == accountID })
+                    || claudeProfiles.accounts().contains(where: { $0.id == accountID })
+                    || providerStore.contains(accountID) else { throw AIManagerError.accountNotFound }
+            var labels = try loadLabelsLocked(registry)
             let key = accountID.uuidString.lowercased()
-            guard registry.labels[key] != label else { return }
-            registry.labels[key] = label
-            try saveRegistry(registry)
+            guard labels[key] != label else { return }
+            labels[key] = label
+            try saveLabels(labels)
         }
         return try status()
     }
 
     public static func accountName(_ name: String) throws -> String {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, label.count <= 100, !label.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+        // Zero-width joiners are format characters, but emoji such as 👩‍💻 need them.
+        let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
+        guard !label.isEmpty, label.count <= 100, label.utf8.count <= 400,
+              !label.unicodeScalars.contains(where: { !joiners.contains($0) && CharacterSet.controlCharacters.contains($0) }) else {
             throw AIManagerError.invalidSource("Enter an account name with 1 to 100 characters.")
         }
         return label
@@ -401,7 +409,7 @@ public actor AccountManager {
             throw AIManagerError.accountNotFound
         }
         if account.identity.providerID == .droid, !confirmDroidAccount {
-            throw DroidAccountError.confirmSignIn(account.identity.accountID ?? "Droid")
+            throw DroidAccountError.confirmSignIn(try savedLabel(accountID) ?? account.identity.accountID ?? "Droid")
         }
         return try await startAccountLogin(providerID: account.identity.providerID, accountID: accountID)
     }
@@ -871,6 +879,7 @@ public actor AccountManager {
         try await retainUsageBeforeDeletion(accountID)
         let keys = try removalKeys(of: accountID)
         let result = try await removeAccount(accountID: accountID, replacementDefaultAccountID: replacementDefaultAccountID)
+        try forgetLabel(accountID)
         forgetLogins(keys)
         droidProbe = nil
         return result
@@ -2227,7 +2236,7 @@ extension AccountManager {
         }
         if targetID == nil, !allowDuplicate, let hint,
            let existing = droidMaskTwin(of: files, hint: hint, in: registry.accounts) {
-            throw DroidAccountError.duplicateIdentity(name: existing.identity.accountID ?? "Droid", hint: hint)
+            throw DroidAccountError.duplicateIdentity(name: try savedLabel(existing.id) ?? existing.identity.accountID ?? "Droid", hint: hint)
         }
         if adoptLive || refreshLive { try markDroidBindingPending() }
         let id = targetID ?? UUID(), operationID = UUID()
@@ -2807,7 +2816,39 @@ extension AccountManager {
     }
 
     private func saveRegistry(_ registry: Registry) throws {
+        // The registry no longer writes names; move the first rename build's names out before they are dropped.
+        if !registry.labels.isEmpty, !CoreSupport.entryExists(labelsURL) { try saveLabels(registry.labels) }
         try CoreSupport.atomicWrite(try encoder.encode(registry), to: registryURL, fileManager: fileManager)
+    }
+
+    /// The owner's account names by lowercased account id. Its own file, so an older Switch that rewrites
+    /// accounts.json cannot drop them.
+    private var labelsURL: URL { paths.applicationSupport.appending(path: "account-labels.json") }
+
+    private func loadLabelsLocked(_ registry: Registry) throws -> [String: String] {
+        guard CoreSupport.entryExists(labelsURL) else { return registry.labels }
+        let values = try labelsURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size <= 1_024 * 1_024 else {
+            throw AIManagerError.unsafePath("account names file is not a bounded regular file")
+        }
+        return try decoder.decode([String: String].self, from: Data(contentsOf: labelsURL))
+    }
+
+    private func saveLabels(_ labels: [String: String]) throws {
+        try CoreSupport.atomicWrite(try encoder.encode(labels), to: labelsURL, fileManager: fileManager)
+    }
+
+    private func savedLabel(_ accountID: UUID) throws -> String? {
+        try lock.withLock { try loadLabelsLocked(loadRegistryLocked()) }[accountID.uuidString.lowercased()]
+    }
+
+    private func forgetLabel(_ accountID: UUID) throws {
+        try lock.withLock {
+            var labels = try loadLabelsLocked(loadRegistryLocked())
+            guard labels.removeValue(forKey: accountID.uuidString.lowercased()) != nil else { return }
+            try saveLabels(labels)
+        }
     }
 
     private func recordAccountCheck(

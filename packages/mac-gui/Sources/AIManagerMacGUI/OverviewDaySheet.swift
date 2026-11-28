@@ -95,7 +95,8 @@ struct OverviewDayDetail: Equatable {
       let label: String
       if let record = named[key] {
         let text = record.identity.accountLabel
-        label = EmailPrivacy.isPrivacyMode() ? text : EmailPrivacy.display(text, hide: hideEmails, privacy: false)
+        label = EmailPrivacy.isPrivacyMode() || record.identity.label != nil
+          ? text : EmailPrivacy.display(text, hide: hideEmails, privacy: false)
       } else if key.hasPrefix("service:") {
         label = providerName(sum.service)
       } else if let shared = sharedName(key) {

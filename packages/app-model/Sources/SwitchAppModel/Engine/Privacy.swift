@@ -92,9 +92,10 @@ public enum PrivacyText {
         if identity.providerID == .droid, let accountID = identity.accountID {
             // One seed for both parts, so the made-up name and email name the same person.
             if privacy { return fakeName(seed: accountID) + (identity.email == nil ? "" : " · \(fakeEmail(seed: accountID))") }
-            let name = settings.hideEmails ? mask(accountID) : accountID
             var plain = settings
             plain.privacyMode = false
+            // The owner typed this name, so only a full email inside it is hidden, never a name like "Team@HQ".
+            let name = display(accountID, plain)
             return identity.email.map { "\(name) · \(display($0, plain))" } ?? name
         }
         if let email = identity.email, !email.isEmpty { return display(email, settings) }

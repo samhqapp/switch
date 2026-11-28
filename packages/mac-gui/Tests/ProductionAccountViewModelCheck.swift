@@ -967,6 +967,16 @@ struct ProductionAccountViewModelCheck {
         try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.label == nil
                    && model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid duplicate",
                    "An empty name did not go back to the automatic name")
+        // Done on the last add step: a bad name keeps the sheet open with the error; a good one saves, then closes.
+        model.showImport = true
+        await model.finishAddedAccount(duplicateID, name: "two\nlines", automaticName: "Droid duplicate")
+        try expect(model.showImport && model.errorMessage?.contains("1 to 100 characters") == true,
+                   "A refused name closed the add sheet")
+        model.errorMessage = nil
+        await model.finishAddedAccount(duplicateID, name: "Spare", automaticName: "Droid duplicate")
+        try expect(!model.showImport && model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Spare",
+                   "Done did not save the name and close")
+        await model.renameAccount(duplicateID, to: "")
         // Missions: listed under the default account's name, Resume and Start here write launch files.
         let project = droidRoot.appending(path: "project", directoryHint: .isDirectory)
         let mission = paths.droidHome.appending(path: "missions/abcd1234-synthetic", directoryHint: .isDirectory)

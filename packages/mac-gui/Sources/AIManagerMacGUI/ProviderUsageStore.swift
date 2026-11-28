@@ -103,7 +103,8 @@ extension AccountIdentity {
     if providerID == .droid, let accountID {
       // One seed for both parts, so the made-up name and email name the same person.
       if privacy { return EmailPrivacy.fakeName(seed: accountID) + (email == nil ? "" : " · \(EmailPrivacy.fakeEmail(seed: accountID))") }
-      let name = hide ? EmailPrivacy.mask(accountID) : accountID
+      // The owner typed this name, so only a full email inside it is hidden, never a name like "Team@HQ".
+      let name = EmailPrivacy.display(accountID, hide: hide, showDomains: showDomains, privacy: false)
       return email.map { "\(name) · \(EmailPrivacy.display($0, hide: hide, showDomains: showDomains, privacy: false))" } ?? name
     }
     if let email, !email.isEmpty { return EmailPrivacy.display(email, hide: hide, showDomains: showDomains, privacy: privacy) }

@@ -669,7 +669,8 @@ final class AccountViewModel: ObservableObject {
                 if let accountID = signInAccountID {
                     var confirmed = false
                     if providerID == .droid {
-                        let name = status?.accounts.first { $0.id == accountID }?.identity.accountID ?? "Droid"
+                        let identity = status?.accounts.first { $0.id == accountID }?.identity
+                        let name = identity?.label ?? identity?.accountID ?? "Droid"
                         guard confirmDroidAction(DroidAccountError.confirmSignIn(name).privacyDescription, action: "Sign in") else { return }
                         confirmed = true
                     }
@@ -772,7 +773,8 @@ final class AccountViewModel: ObservableObject {
                     try await reloadStatus(using: manager)
                     selectedAccountID = account.id
                     pendingLoginSessions.removeAll { $0.id == session.id }
-                    let name = account.identity.accountLabel
+                    // The saved record carries the owner's name; the sign-in result does not.
+                    let name = (status?.accounts.first { $0.id == account.id } ?? account).identity.accountLabel
                     let providerName = account.identity.providerID.guiName
                     if status?.isDefault(account) != true {
                         notice = "\(name) saved."
@@ -2720,6 +2722,16 @@ final class AccountViewModel: ObservableObject {
         importPlan = nil
         importResult = nil
         conflictChoices = [:]
+    }
+
+    /// Done on the last add or import step: saves a changed name first. A refused name keeps the sheet open
+    /// with the error, so the typed name is not lost.
+    func finishAddedAccount(_ accountID: UUID, name: String, automaticName: String) async {
+        if name != automaticName {
+            await renameAccount(accountID, to: name)
+            guard errorMessage == nil else { return }
+        }
+        closeAccountModal()
     }
 
     func closeAccountModal() {

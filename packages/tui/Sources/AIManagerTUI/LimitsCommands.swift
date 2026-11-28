@@ -265,7 +265,7 @@ enum LimitsCommands {
     private static func plainBlock(_ account: AccountRecord, usage: ProviderUsage, isDefault: Bool) -> String {
         var lines: [String] = []
         var header = AIManagerCLI.providerName(account.identity.providerID)
-        if let email = usage.email ?? account.identity.email { header += "  \(email)" }
+        if let name = account.identity.label ?? usage.email ?? account.identity.email { header += "  \(name)" }
         if let plan = usage.plan { header += "  \(plan)" }
         if isDefault { header += "  DEFAULT" }
         lines.append(header)

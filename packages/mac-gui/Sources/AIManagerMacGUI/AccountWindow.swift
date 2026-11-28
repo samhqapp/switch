@@ -1213,13 +1213,10 @@ struct AddAccountFlow: View {
     }
   }
 
-  /// Saves a changed name, then closes. An unchanged field keeps the automatic name.
   private func finish() {
-    if let id = model.selectedAccountID, accountName != automaticName {
-      let name = accountName
-      Task { await model.renameAccount(id, to: name) }
-    }
-    model.closeAccountModal()
+    guard let id = model.selectedAccountID else { return model.closeAccountModal() }
+    let (name, automatic) = (accountName, automaticName)
+    Task { await model.finishAddedAccount(id, name: name, automaticName: automatic) }
   }
 }
 
@@ -1496,6 +1493,8 @@ private struct ImportReviewPage: View {
 private struct ImportResultPage: View {
   let result: ImportResult
   @ObservedObject var model: AccountViewModel
+  @State private var accountName = ""
+  @State private var automaticName = ""
   var body: some View {
     VStack(spacing: 0) {
       AIMSheetForm {
@@ -1509,6 +1508,10 @@ private struct ImportResultPage: View {
             }
             Spacer()
           }
+          TextField("Name", text: $accountName, prompt: Text("Automatic name"))
+            .onSubmit(finish)
+            .disabled(!model.canRename(result.account))
+            .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
         }
         Section("Result") {
           DetailRow(label: "Saved auth", value: result.account.credentialFile.path)
@@ -1534,12 +1537,19 @@ private struct ImportResultPage: View {
           Task { await model.refreshUsage(accountID: result.account.id) }
         }
       } trailing: {
-        AIMButton(title: "Done", tone: .primary) {
-          model.closeAccountModal()
-        }
+        AIMButton(title: "Done", tone: .primary, action: finish)
       }
       .padding(AIMTheme.pageMargin)
     }
+    .onChange(of: result.account.id, initial: true) {
+      automaticName = result.account.identity.accountLabel
+      accountName = automaticName
+    }
+  }
+
+  private func finish() {
+    let (name, automatic) = (accountName, automaticName)
+    Task { await model.finishAddedAccount(result.account.id, name: name, automaticName: automatic) }
   }
 }
 
