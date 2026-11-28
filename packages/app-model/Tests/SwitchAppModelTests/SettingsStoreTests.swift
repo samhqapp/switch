@@ -140,6 +140,14 @@ final class SettingsStoreTests: XCTestCase {
         try store.set("privacyMode", .bool(false))
         try store.set("hideEmailAddresses", .bool(true))
         XCTAssertTrue(engine.describe(mismatch).contains("a••••@mail"))
+        // A Droid question hides a full email in its name, as the Droid row does; a plain name stays.
+        XCTAssertFalse(engine.describe(DroidAccountError.confirmSignIn("ada@mail.co.uk")).contains("ada@"))
+        XCTAssertFalse(engine.describe(DroidAccountError.duplicateIdentity(name: "ada@mail.co.uk", hint: "a***@mail"))
+            .contains("ada@"))
+        // Droid's own hint is hidden by the same masker as every other email.
+        XCTAssertTrue(engine.describe(DroidAccountError.duplicateIdentity(name: "Work", hint: "al***@example.com"))
+            .contains("a••••@example"))
+        XCTAssertTrue(engine.describe(DroidAccountError.confirmSignIn("Team@HQ")).contains("Team@HQ"))
     }
 
     func testEngineTopicFollowsWrites() async throws {

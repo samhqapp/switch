@@ -11,7 +11,7 @@ public struct PrivacySettings: Equatable, Sendable {
     /// P off, H off, D on: the real text, for search and sign-in (`realAccountLabel`).
     public static let real = PrivacySettings(showDomains: true)
 
-    init(privacyMode: Bool = false, hideEmails: Bool = false, showDomains: Bool = false) {
+    public init(privacyMode: Bool = false, hideEmails: Bool = false, showDomains: Bool = false) {
         self.privacyMode = privacyMode
         self.hideEmails = hideEmails
         self.showDomains = showDomains
@@ -23,9 +23,8 @@ public struct PrivacySettings: Equatable, Sendable {
     }
 }
 
-// shortcut: written from settings.md 5.2-5.5 beside the Mac EmailPrivacy (ProviderUsageStore.swift); delete that
-// copy when the Mac app adopts SwitchAppModel.
-/// Email abbreviation, masking, and made-up names, exactly as the Mac `EmailPrivacy` and `displayLabel`.
+/// Email abbreviation, masking, made-up names, and the account label (settings.md 5.2-5.5). The one copy: the Mac
+/// `EmailPrivacy` and `displayLabel`, Qt, the tray, and the CLI all call it.
 public enum PrivacyText {
     private static let firstNames = [
         "Jon", "Jane", "Alex", "Sam", "Max", "Mia", "Ben", "Ava", "Leo", "Eva", "Tom", "Zoe",
@@ -68,7 +67,8 @@ public enum PrivacyText {
     }
 
     private static let pattern = try? NSRegularExpression(
-        pattern: #"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~•\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#)
+        // Any non-space local part, so `josé@`, `ada😀@`, and a quoted `"jane.doe"@` are hidden too.
+        pattern: #"[^\s@]+@[\p{L}\p{M}\p{N}\-]+(?:\.[\p{L}\p{M}\p{N}\-]+)+"#)
 
     /// Every email inside `text`, rewritten by the settings. Privacy mode wins over the other two.
     public static func display(_ text: String, _ settings: PrivacySettings) -> String {
@@ -84,15 +84,46 @@ public enum PrivacyText {
         return result
     }
 
+    /// A Droid question's text. Its name is shown as a Droid row shows its name: only a full email inside it is
+    /// hidden, and Privacy mode swaps it for a made-up name.
+    public static func describe(_ error: DroidAccountError, _ settings: PrivacySettings) -> String {
+        var plain = settings
+        plain.privacyMode = false
+        func name(_ text: String) -> String { settings.privacyMode ? fakeName(seed: text) : display(text, plain) }
+        switch error {
+        case .confirmSignIn(let text): return DroidAccountError.confirmSignIn(name(text)).localizedDescription
+        case .duplicateIdentity(let text, let hint):
+            // The hint is Droid's own masked email: hidden like any email when hiding is on, else left as Droid wrote it.
+            let hint = settings.privacyMode || settings.hideEmails ? display(hint, settings) : hint
+            return DroidAccountError.duplicateIdentity(name: name(text), hint: hint).localizedDescription
+        default: return error.localizedDescription
+        }
+    }
+
+    /// The Rename field's start text: the owner's name, or a plain automatic name such as "Droid 1". Never an email
+    /// or a made-up Privacy name, so an unchanged Return can never save one as the owner's name.
+    public static func renameDraft(_ identity: AccountIdentity, _ settings: PrivacySettings) -> String {
+        guard !settings.privacyMode else { return "" }
+        if let label = identity.label { return label }
+        // A Droid row shows "name · email"; the name part is what the owner typed.
+        let shown = identity.providerID == .droid ? identity.accountID ?? ""
+            : identity.email == nil ? label(identity, settings) : ""
+        // A full email never starts the field; a Droid name such as "Team@HQ" does.
+        return pattern?.firstMatch(in: shown, range: NSRange(shown.startIndex..., in: shown)) == nil ? shown : ""
+    }
+
     /// The account label (settings.md 5.5).
     public static func label(_ identity: AccountIdentity, _ settings: PrivacySettings) -> String {
         let privacy = settings.privacyMode
+        // The owner's own name is never masked; Privacy mode still swaps it for a made-up name.
+        if let label = identity.label { return privacy ? fakeName(seed: label) : label }
         if identity.providerID == .droid, let accountID = identity.accountID {
             // One seed for both parts, so the made-up name and email name the same person.
             if privacy { return fakeName(seed: accountID) + (identity.email == nil ? "" : " · \(fakeEmail(seed: accountID))") }
-            let name = settings.hideEmails ? mask(accountID) : accountID
             var plain = settings
             plain.privacyMode = false
+            // The owner typed this name, so only a full email inside it is hidden, never a name like "Team@HQ".
+            let name = display(accountID, plain)
             return identity.email.map { "\(name) · \(display($0, plain))" } ?? name
         }
         if let email = identity.email, !email.isEmpty { return display(email, settings) }

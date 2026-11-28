@@ -205,16 +205,20 @@ Item {
   function signIn(row) { sheet.openSignIn(row) }
   function openAccount(row) { act("accounts.open", { accountID: row.id }) }
   function copy(t) { App.copy(t) }
-  function copyName(row) { copy(row.realLabel || A.realLabel(statusOf(row.id), pname(row.providerID)) || row.label) }
+  function copyName(row) { copy(row.realLabel || row.label) }
   function copyAuthPath(row) {
     var fallbackPath = statusOf(row.id) ? statusOf(row.id).credentialFile : ""
     Helper.call("accounts.savedAuthPath", { accountID: row.id }, function (r, e) { var p = !e && r ? r.path : fallbackPath; if (p) page.copy(p) })
   }
   function rename(row) {
-    var cur = statusOf(row.id) && statusOf(row.id).identity ? statusOf(row.id).identity.accountID || "" : ""
-    Theme.alert.open({ title: "Rename " + (cur || "account"), message: "Its sign-in, default, and missions stay the same.",
-                       action: "Rename", field: cur, fieldLabel: "Account name",
-                       onAccept: function (name) { page.act("accounts.rename", { accountID: row.id, name: String(name || "").trim() }) } })
+    // Starts with renameDraft (never an email or a made-up name); an unchanged Return saves nothing.
+    var draft = row.renameDraft || ""
+    Theme.alert.open({ title: "Rename " + (row.label || "account"), message: "Leave it empty to use the automatic name. Its sign-in and default stay the same.",
+                       action: "Rename", field: draft, fieldLabel: "Account name", placeholder: "Automatic name",
+                       onAccept: function (name) {
+                         name = String(name || "").trim()
+                         if (name !== draft) page.act("accounts.rename", { accountID: row.id, name: name })
+                       } })
   }
   function del(row) {
     if (!A.canDelete(row, allRows)) { fail("No saved account is available as a replacement."); return }
@@ -234,7 +238,7 @@ Item {
     var on = ovr !== null ? ovr === true : pref("showAccountUsageInMenuBar", true) === true
     openMenu(anchor, [
       { text: "Copy Name", a: function () { copyName(row) } },
-      p === "droid" ? { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } } : null,
+      { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } },
       b ? { text: p === "claude-code" ? "Copy Config Path" : "Copy auth path", a: function () { copyAuthPath(row) } } : null,
       "-",
       { text: "Show in " + Theme.trayTitle, checked: on, a: function () { Prefs.set(menubarKey(row.id), !on) } },
@@ -256,7 +260,7 @@ Item {
       b ? { text: (row.isDefault ? "Open " : "Use & Open ") + tool, enabled: !busy, a: function () { openAccount(row) } } : null,
       b ? { text: "Check account files", enabled: !busy, a: function () { check(row) } } : null,
       b ? { text: p === "claude-code" ? "Copy config path" : "Copy auth path", a: function () { copyAuthPath(row) } } : null,
-      p === "droid" ? { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } } : null,
+      { text: "Rename…", enabled: !busy && !pref("privacyMode", false), a: function () { rename(row) } },
       "-",
       { text: "Move up", enabled: !busy && neighbor(row.id, -1) !== "", a: function () { moveAccount(row.id, neighbor(row.id, -1)) } },
       { text: "Move down", enabled: !busy && neighbor(row.id, 1) !== "", a: function () { moveAccount(row.id, neighbor(row.id, 1)) } },

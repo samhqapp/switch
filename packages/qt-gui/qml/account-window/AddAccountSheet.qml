@@ -30,7 +30,10 @@ Window {
   property string boundID: ""          // account-bound sign-in (Sign in again)
   property string doneID: ""           // the saved account on step 3
   property string doneMessage: ""
-  property var login: null             // { sessionID, providerID, state, message }
+  property string doneName: ""         // the Name field on step 3
+  property string doneAuto: ""         // the text it started with (renameDraft)
+  property bool donePrefilled: false
+  property var login: null            // { sessionID, providerID, state, message }
   property string err: ""
   property bool working: false
   property string query: ""
@@ -79,7 +82,7 @@ Window {
     else if (saved) { Theme.menu = saved.m; Theme.tooltip = saved.t; Theme.alert = saved.a; saved = null }
   }
 
-  function reset() { step = 1; kind = ""; providerID = ""; boundID = ""; doneID = ""; doneMessage = ""; login = null; err = ""; working = false
+  function reset() { step = 1; kind = ""; providerID = ""; boundID = ""; doneID = ""; doneMessage = ""; doneName = ""; doneAuto = ""; donePrefilled = false; login = null; err = ""; working = false
                      query = ""; fields = ({}); plan = null; decisions = ({}); result = null; sourceID = "" }
   function openAdd() {
     if (ctl.busy) return
@@ -129,9 +132,15 @@ Window {
     if (choice) p.credentialChoice = choice
     if (providerID === "droid") { if (fields.name) p.droidName = String(fields.name).trim(); if (fields.key) p.droidAPIKey = fields.key }
     call("login.check", p, function (d) { return "Couldn’t complete sign-in. " + d + " Finish the " + name + " sign-in and choose Check Now again." },
-         function (r) { if (r.login) sh.login = r.login; if (r.login && r.login.state === "completed") sh.finish(r.accountID || sh.boundID, r.login.message || "") })
+         function (r) { if (r.login) sh.login = r.login; if (r.login && r.login.state === "completed") sh.finish(r.accountID || sh.boundID, r.login.message || ""); sh.err = r.error || "" })   // error: a refused usage key; the account is saved
   }
   function finish(id, message) { login = null; doneID = id || ""; doneMessage = message; step = 3; if (doneID) ctl.select(doneID) }
+  // Done on step 3: saves a changed name first; a refused name keeps the sheet open with the error.
+  function saveName() {
+    var name = String(doneName).trim()
+    if (!doneID || name === String(doneAuto).trim()) { hide(); return }
+    call("accounts.rename", { accountID: doneID, name: name }, function (d) { return "Couldn’t rename the account. " + d }, function () { sh.hide() })
+  }
   function cont() {
     var p = selProvider
     if (!usable(p) || working) return
@@ -316,9 +325,9 @@ Window {
   }
   onShownChanged: if (!selProvider) { var ok = shown.filter(usable); if (ok.length) selID = ok[0].id }
   function primaryAction() {
-    if (mode === "import") { if (step === 1) review(); else if (step === 2) commit(); else hide(); return }
+    if (mode === "import") { if (step === 1) review(); else if (step === 2) commit(); else saveName(); return }
     if (step === 1) cont()
-    else if (step === 3) hide()
+    else if (step === 3) saveName()
     else if (kind === "signin") checkNow("")
     else save()
   }
@@ -457,7 +466,10 @@ Window {
         width: parent.width
         spacing: 8
         FieldBox { id: code; width: parent.width; secure: true; placeholder: "Paste from the Grok browser page"
-                   Accessible.name: "Authorization code or callback URL"; Keys.onReturnPressed: if (submit.enabled) submit.clicked() }
+                   Accessible.name: "Authorization code or callback URL"; Keys.onReturnPressed: if (submit.enabled) submit.clicked()
+                   // The page's one field: focused when it shows, so the code can be pasted at once.
+                   onVisibleChanged: if (visible) input.forceActiveFocus()
+                   Component.onCompleted: if (visible) input.forceActiveFocus() }
         Item {
           width: parent.width
           height: 28
@@ -521,7 +533,9 @@ Window {
           FieldBox { width: parent.width; secure: !!modelData.secure
                      placeholder: modelData.placeholder || (modelData.secure ? "Paste the " + modelData.title.toLowerCase() : "")
                      Accessible.name: modelData.title + (modelData.optional ? ", optional" : "")
-                     onTextChanged: sh.setField(modelData.key, text); Keys.onReturnPressed: if (sh.complete) sh.save() }
+                     onTextChanged: sh.setField(modelData.key, text); Keys.onReturnPressed: if (sh.complete) sh.save()
+                     // The first field (often the only one, the API key) takes focus, so a key can be pasted at once.
+                     Component.onCompleted: if (index === 0) input.forceActiveFocus() }
           Txt { visible: !!modelData.optional; role: "secondary"; color: Theme.secondary; text: "Optional" }
         }
       }
@@ -578,6 +592,7 @@ Window {
         Icon { name: "checkCircle"; size: 16; color: Theme.green; anchors.verticalCenter: parent.verticalCenter }
         Txt { role: "section"; text: parent.parent.row ? parent.parent.row.label : sh.pname + " account" }
       }
+      DoneName { width: parent.width }
       Txt { role: "secondary"; color: Theme.secondary; text: sh.doneMessage || "The account is saved and ready to use." }
       Txt {
         role: "secondary"; color: Theme.secondary; width: parent.width; wrapMode: Text.Wrap; height: implicitHeight
@@ -707,8 +722,29 @@ Window {
     SheetSection {
       heading: "Import complete"
       Row { spacing: 8; Icon { name: "checkCircle"; size: 16; color: Theme.green } Txt { text: sh.result && sh.result.notice ? sh.result.notice : "" } }
+      DoneName { width: parent.width }
       Notice { text: "The imported account is ready. Choose Use for new Codex sessions when you want to switch." }
     }
+  }
+
+  // The Name field on the last step of adding or importing. Once the saved row shows up (the list reloads after
+  // step 3), it starts with renameDraft, never an email, and takes focus with the text selected.
+  component DoneName: FieldBox {
+    readonly property var row: sh.ctl.find(sh.doneID)
+    visible: !!row
+    name: "Name"
+    placeholder: "Automatic name"
+    enabled: !sh.ctl.pref("privacyMode", false)
+    onTextChanged: sh.doneName = text
+    function prefill() {
+      if (!row || sh.donePrefilled) return
+      sh.donePrefilled = true
+      sh.doneAuto = row.renameDraft || ""
+      text = sh.doneAuto
+      if (enabled) { input.forceActiveFocus(); input.selectAll() }
+    }
+    onRowChanged: prefill()
+    Component.onCompleted: prefill()
   }
 
   function bytes(n) {

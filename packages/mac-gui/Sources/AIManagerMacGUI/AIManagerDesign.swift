@@ -491,6 +491,36 @@ enum AIMFocus {
   }
 
   @MainActor static var ringType: NSFocusRingType { showsSystemRings ? .default : .none }
+
+  /// SwiftUI gives an alert's text field no focus on macOS. Once the alert's sheet is up, this makes its field first
+  /// responder (which selects the text) with no ring. It retries briefly while the sheet animates in.
+  @MainActor static func focusAlertField(tries: Int = 20) {
+    func editableField(in view: NSView) -> NSTextField? {
+      if let field = view as? NSTextField, field.isEditable { return field }
+      return view.subviews.lazy.compactMap(editableField).first
+    }
+    let sheet = NSApp.windows.first { $0.isSheet && $0.isVisible && $0.sheetParent != nil }
+    if let sheet, let content = sheet.contentView, let field = editableField(in: content) {
+      field.focusRingType = ringType
+      sheet.makeFirstResponder(field)
+      return
+    }
+    guard tries > 0 else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusAlertField(tries: tries - 1) }
+  }
+}
+
+/// A dialog's one text field takes focus when it shows, so the owner can type at once. The window root turns the
+/// focus ring off.
+private struct FocusedOnAppear: ViewModifier {
+  @FocusState private var focused: Bool
+  func body(content: Content) -> some View {
+    content.focused($focused).onAppear { DispatchQueue.main.async { focused = true } }
+  }
+}
+
+extension View {
+  func focusedOnAppear() -> some View { modifier(FocusedOnAppear()) }
 }
 
 extension View {

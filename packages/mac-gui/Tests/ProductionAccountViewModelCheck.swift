@@ -946,21 +946,57 @@ struct ProductionAccountViewModelCheck {
         try doctor("s***@gmail.com")
         model.droidConfirmation = { message, _ in prompts.append(message); return false }
         await model.checkAccountLogin()
-        try expect(prompts.last == "This looks like Droid personal (s***@gmail.com). Add it anyway?", "Duplicate warning did not reach the GUI")
+        try expect(prompts.last == "This looks like Droid personal (s***@gmail.com). Add it anyway?", "Duplicate warning did not reach the GUI: \(prompts.last ?? "none")")
         try expect(model.status?.accounts.count == 2 && model.accountLoginSession?.id == duplicate.id, "Cancel saved or discarded the duplicate")
         model.droidConfirmation = { message, _ in prompts.append(message); return true }
+        // A usage key that cannot be saved leaves the saved account selected and named by Done.
+        let usageKeys = paths.applicationSupport.appending(path: "droid-usage", directoryHint: .isDirectory)
+        // A plain file where the key folder belongs makes the save fail.
+        let keptKeys = paths.applicationSupport.appending(path: "droid-usage-kept", directoryHint: .isDirectory)
+        if fm.fileExists(atPath: usageKeys.path) { try fm.moveItem(at: usageKeys, to: keptKeys) }
+        try Data().write(to: usageKeys)
+        model.droidAPIKey = "synthetic-usage-key"
         await model.checkAccountLogin()
+        try fm.removeItem(at: usageKeys)
+        if fm.fileExists(atPath: keptKeys.path) { try fm.moveItem(at: keptKeys, to: usageKeys) }
         try expect(model.status?.accounts.count == 3 && model.selectedAccount?.identity.accountID == "Droid duplicate", "Confirmed duplicate was not added")
         let duplicateID = try selectedAccountID(model)
+        try expect(model.errorMessage != nil && model.addedAccountID == duplicateID,
+                   "A refused usage key hid the error or lost the added account: \(model.errorMessage ?? "no error"), "
+                   + "\(model.addedAccountID?.uuidString ?? "no id")")
+        model.errorMessage = nil
+        model.droidAPIKey = ""
         try expect(model.canRename(try expect(model.selectedAccount, "No Droid account to rename")), "A Droid account could not be renamed")
         await model.renameAccount(duplicateID, to: " Droid spare ")
-        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid spare" && model.errorMessage == nil,
+        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Droid spare" && model.errorMessage == nil,
                    "Rename did not reach the GUI")
-        await model.renameAccount(duplicateID, to: "  ")
+        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.accountLabel == "Droid spare",
+                   "The owner's name did not label the account")
+        await model.renameAccount(duplicateID, to: "two\nlines")
         try expect(model.errorMessage?.contains("1 to 100 characters") == true
-                   && model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid spare",
-                   "An empty name was not refused")
+                   && model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Droid spare",
+                   "A bad name was not refused")
         model.errorMessage = nil
+        await model.renameAccount(duplicateID, to: "  ")
+        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.label == nil
+                   && model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid duplicate",
+                   "An empty name did not go back to the automatic name")
+        // Done on the last add step: a bad name keeps the sheet open with the error; a good one saves, then closes.
+        let draft = try expect(model.status?.accounts.first { $0.id == duplicateID }, "No duplicate").identity.renameDraft
+        try expect(draft == "Droid duplicate", "The Rename field did not start with the plain automatic name")
+        // Done names the account the sign-in added, even after another account is selected.
+        try expect(model.addedAccountID == duplicateID, "The sign-in did not record the added account")
+        model.selectedAccountID = first.id
+        model.showImport = true
+        await model.finishAddedAccount(name: "two\nlines", draft: draft)
+        try expect(model.showImport && model.errorMessage?.contains("1 to 100 characters") == true,
+                   "A refused name closed the add sheet")
+        model.errorMessage = nil
+        await model.finishAddedAccount(name: "Spare", draft: draft)
+        try expect(!model.showImport && model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Spare"
+                   && model.status?.accounts.first { $0.id == first.id }?.identity.label == nil,
+                   "Done did not name the added account and close")
+        await model.renameAccount(duplicateID, to: "")
         // Missions: listed under the default account's name, Resume and Start here write launch files.
         let project = droidRoot.appending(path: "project", directoryHint: .isDirectory)
         let mission = paths.droidHome.appending(path: "missions/abcd1234-synthetic", directoryHint: .isDirectory)

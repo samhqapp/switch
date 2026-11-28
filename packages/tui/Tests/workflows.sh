@@ -25,9 +25,14 @@ chmod 700 "$test_root/fake-droid"
 "$binary" import-droid --name 'Personal' --yes --json > "$test_root/import.json"
 account_id="$(jq -r '.id' "$test_root/import.json")"
 "$binary" rename "$account_id" --name 'Work' --yes --json > "$test_root/renamed.json"
-jq -e --arg id "$account_id" '.accounts[] | select(.id == $id) | .identity.accountID == "Work"' "$test_root/renamed.json" >/dev/null
-if "$binary" rename "$account_id" --name ' ' --yes > "$test_root/invalid.log" 2>&1; then
-  printf '%s\n' 'Blank Droid name was accepted.' >&2; exit 1
+jq -e --arg id "$account_id" '.accounts[] | select(.id == $id) | .identity.label == "Work" and .identity.accountID == "Personal"' "$test_root/renamed.json" >/dev/null
+jq -e '.labels == null' "$test_root/application-support/accounts.json" >/dev/null
+rg -F '"Work"' "$test_root/application-support/account-labels.json" >/dev/null
+# A blank name goes back to the automatic name.
+"$binary" rename "$account_id" --name ' ' --yes --json > "$test_root/reset.json"
+jq -e --arg id "$account_id" '.accounts[] | select(.id == $id) | .identity.label == null' "$test_root/reset.json" >/dev/null
+if "$binary" rename "$account_id" --name "$(printf 'bad\tname')" --yes > "$test_root/invalid.log" 2>&1; then
+  printf '%s\n' 'A name with a tab was accepted.' >&2; exit 1
 fi
 "$binary" reorder "$account_id" --yes --json > "$test_root/order.json"
 if "$binary" reorder "$account_id" "$account_id" --yes > "$test_root/invalid.log" 2>&1; then

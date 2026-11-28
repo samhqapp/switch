@@ -199,7 +199,9 @@ extension AppEngine {
 
     /// The Mac `notificationLabel`: a Codex account shows its email (or "Codex account"), others their label.
     static func trayLabel(_ identity: AccountIdentity, _ privacy: PrivacySettings) -> String {
-        guard !privacy.privacyMode, identity.providerID == .codex else { return PrivacyText.label(identity, privacy) }
+        guard !privacy.privacyMode, identity.providerID == .codex, identity.label == nil else {
+            return PrivacyText.label(identity, privacy)
+        }
         return identity.email.map { PrivacyText.display($0, privacy) } ?? "\(identity.providerID.displayName) account"
     }
 

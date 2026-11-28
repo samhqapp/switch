@@ -227,6 +227,10 @@ final class AppEngineAccountsTests: XCTestCase {
                        "\(PrivacyText.fakeName(seed: "org-1")) · \(PrivacyText.fakeEmail(seed: "org-1"))")
         XCTAssertEqual(AccountPresentation.label(droid, .init(hideEmails: true)), "org-1 · d••••@example",
                        "an account id without @ is not masked, as on the Mac")
+        let team = AccountIdentity(providerID: .droid, accountID: "Team@HQ", authMode: .apiKey)
+        XCTAssertEqual(AccountPresentation.label(team, .init(hideEmails: true)), "Team@HQ", "a Droid name the owner typed is not masked")
+        let mailName = AccountIdentity(providerID: .droid, accountID: "ada@example.com", authMode: .apiKey)
+        XCTAssertEqual(AccountPresentation.label(mailName, .init(hideEmails: true)), "a••••@example", "a full email inside it still is")
     }
 
     func testLabelRules() {

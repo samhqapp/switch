@@ -111,4 +111,44 @@ extension AppEngineAccountsTests {
         XCTAssertFalse(TrayPresentation.accessibilityLabel(account, showsUsed: false, now: Date(), exact: false)
             .contains("ada.lovelace"))
     }
+
+    /// The owner's own name shows as typed when emails are hidden; the automatic email name is still masked.
+    func testOwnerNameIsNotMasked() {
+        var named = AccountIdentity(providerID: .codex, email: "ada.lovelace@example.com", authMode: .chatGPT)
+        // An email-shaped name, so the test fails if the masking ever reaches the owner's name.
+        named.label = "team@example.com"
+        let automatic = named.login
+        for hide in [PrivacySettings(hideEmails: true), PrivacySettings(hideEmails: true, showDomains: true)] {
+            XCTAssertEqual(PrivacyText.label(named, hide), "team@example.com")
+            XCTAssertEqual(AppEngine.trayLabel(named, hide), "team@example.com")
+            XCTAssertEqual(PrivacyText.label(automatic, hide), PrivacyText.display("ada.lovelace@example.com", hide))
+            XCTAssertTrue(PrivacyText.label(automatic, hide).contains("••••"))
+            // The Rename field starts with the owner's name, never with the (masked) email.
+            XCTAssertEqual(PrivacyText.renameDraft(named, hide), "team@example.com")
+            XCTAssertEqual(PrivacyText.renameDraft(automatic, hide), "")
+        }
+        // Privacy mode, for screenshots, still swaps every name for a made-up one.
+        XCTAssertEqual(PrivacyText.label(named, PrivacySettings(privacyMode: true)),
+                       PrivacyText.fakeName(seed: "team@example.com"))
+        XCTAssertEqual(PrivacyText.renameDraft(named, PrivacySettings(privacyMode: true)), "")
+    }
+
+    /// Non-ASCII emails are hidden too.
+    func testUnicodeEmailsAreMasked() {
+        let hide = PrivacySettings(hideEmails: true, showDomains: true)
+        XCTAssertEqual(PrivacyText.display("josé@example.com", hide), "j••••@example.com")
+        XCTAssertEqual(PrivacyText.display("Signed in as ada@exämple.de.", hide), "Signed in as a••••@exämple.de.")
+        XCTAssertFalse(PrivacyText.display("josé@example.com", PrivacySettings(privacyMode: true)).contains("josé"))
+        XCTAssertEqual(PrivacyText.display("ada😀@example.com", hide), "a••••@example.com")
+        XCTAssertEqual(PrivacyText.display(#"Signed in as "jane.doe"@example.com."#, hide), #"Signed in as "••••@example.com."#)
+    }
+
+    /// A Droid name the owner typed starts the Rename field, unless it is a full email.
+    func testDroidRenameDraft() {
+        let hide = PrivacySettings(hideEmails: true)
+        for (name, draft) in [("Team@HQ", "Team@HQ"), ("Droid 1", "Droid 1"), ("ada@example.com", "")] {
+            let droid = AccountIdentity(providerID: .droid, email: "a***@example.com", accountID: name, authMode: .chatGPT)
+            XCTAssertEqual(PrivacyText.renameDraft(droid, hide), draft)
+        }
+    }
 }

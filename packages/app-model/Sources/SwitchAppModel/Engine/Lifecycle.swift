@@ -115,7 +115,7 @@ extension AppEngine {
 
     public func renameAccount(_ id: UUID, to name: String) async throws -> ActionResult {
         try await perform(failure: "Couldn’t rename the account.") {
-            _ = try await self.requireManager().renameDroidAccount(id, to: name)
+            _ = try await self.requireManager().renameAccount(id, to: name)
             await self.reloadAccounts()
             return .done()
         }
@@ -290,11 +290,16 @@ extension AppEngine {
                                        state: check.state.rawValue, message: self.masked(check.message))
             await self.trackLogin(check.account == nil ? result.login : nil, removing: sessionID.uuidString.lowercased())
             guard let account = check.account else { return result }
+            result.accountID = account.id.uuidString.lowercased()
+            // The account is saved; a refused usage key is shown in the red bar and Done still names this account.
             if account.identity.providerID == .droid, let droidAPIKey, !droidAPIKey.isEmpty {
-                try await manager.setDroidUsageAPIKey(accountID: account.id, apiKey: droidAPIKey)
+                do { try await manager.setDroidUsageAPIKey(accountID: account.id, apiKey: droidAPIKey) }
+                catch { result.error = self.describe(error) }
             }
             await self.reloadAccounts()
-            let name = self.label(account.identity)
+            // The saved record carries the owner's name; the sign-in result does not.
+            let saved = await self.status?.accounts.first { $0.id == account.id } ?? account
+            let name = self.label(saved.identity)
             let provider = account.identity.providerID
             let providerName = AccountPresentation.providerName(provider)
             let isDefault = await self.status?.isDefault(account) == true
@@ -309,7 +314,6 @@ extension AppEngine {
             }
             await self.setNotice(notice)
             result.notice = notice
-            result.accountID = account.id.uuidString.lowercased()
             return result
         }
     }

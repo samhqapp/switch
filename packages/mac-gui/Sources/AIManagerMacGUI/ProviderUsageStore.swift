@@ -1,5 +1,6 @@
 import AIManagerCore
 import Foundation
+import SwitchAppModel
 
 // Foundation-only pieces of the generic provider usage pipeline. The production and demo model
 // checks compile this file next to AccountViewModel.swift, so it must not import UI frameworks.
@@ -24,65 +25,24 @@ enum EmailPrivacy {
   static func showsDomains(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: domainsKey) }
   static func isPrivacyMode(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: privacyModeKey) }
 
-  private static let firstNames = [
-    "Jon", "Jane", "Alex", "Sam", "Max", "Mia", "Ben", "Ava", "Leo", "Eva", "Tom", "Zoe",
-    "Dan", "Amy", "Ian", "Ivy", "Eli", "Nora", "Luke", "Lucy", "Owen", "Ella", "Finn", "Lily",
-  ]
-  private static let lastNames = [
-    "Doe", "Roe", "Smith", "Park", "Lee", "Hall", "Hill", "Wood", "King", "Gray", "West", "Fox",
-    "Reed", "Bell", "Cook", "Cole", "Lane", "Lake", "Stone", "Green", "Young", "Brown", "White", "Hart",
-  ]
-
-  static func fakeName(seed: String) -> String {
-    var hash: UInt64 = 14_695_981_039_346_656_037
-    for byte in seed.utf8 {
-      hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
-    }
-    return "\(firstNames[Int((hash & 0xFFFF_FFFF) % UInt64(firstNames.count))]) \(lastNames[Int((hash >> 32) % UInt64(lastNames.count))])"
+  static func settings(
+    privacy: Bool = isPrivacyMode(), hide: Bool = isEnabled(), showDomains: Bool = showsDomains()
+  ) -> PrivacySettings {
+    PrivacySettings(privacyMode: privacy, hideEmails: hide, showDomains: showDomains)
   }
 
-  static func fakeEmail(seed: String) -> String {
-    fakeName(seed: seed).lowercased().replacingOccurrences(of: " ", with: ".") + "@example.com"
-  }
-
-  /// `a••••@example.com`: the first character, four bullets, and the domain. The bullet count is
-  /// fixed so the length of the address is not revealed.
-  static func mask(_ email: String) -> String {
-    guard let at = email.lastIndex(of: "@"), at != email.startIndex else { return email }
-    // A name such as "alice@" (a Droid account name) has no domain; hide it the same way.
-    return "\(email[email.startIndex])••••\(email[at...])"
-  }
-
-  private static let pattern = try? NSRegularExpression(
-    pattern: #"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~•\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#)
-
-  /// Remove the public ending, retaining the mailbox and host. Country domains can have
-  /// a category before the country code, as in example.co.uk.
-  static func abbreviated(_ email: String) -> String {
-    guard let at = email.lastIndex(of: "@") else { return email }
-    var host = email[email.index(after: at)...].split(separator: ".")
-    guard host.count > 1 else { return email }
-    let ending = host.removeLast().lowercased()
-    let categories: Set<String> = ["co", "com", "net", "org", "gov", "ac", "edu", "sch", "mil", "ltd", "plc", "id", "ne", "or", "go"]
-    if ending.count == 2, host.count > 1, let category = host.last,
-       categories.contains(category.lowercased()) { host.removeLast() }
-    return String(email[...at]) + host.joined(separator: ".")
-  }
+  // One copy of the rules lives in SwitchAppModel's PrivacyText; these read the Mac defaults.
+  static func fakeName(seed: String) -> String { PrivacyText.fakeName(seed: seed) }
+  static func fakeEmail(seed: String) -> String { PrivacyText.fakeEmail(seed: seed) }
+  static func mask(_ email: String) -> String { PrivacyText.mask(email) }
+  static func abbreviated(_ email: String) -> String { PrivacyText.abbreviated(email) }
 
   /// Privacy takes priority over the domain display choice.
   static func display(
     _ text: String, hide: Bool = EmailPrivacy.isEnabled(),
     showDomains: Bool = EmailPrivacy.showsDomains(), privacy: Bool = EmailPrivacy.isPrivacyMode()
   ) -> String {
-    guard privacy || hide || !showDomains, text.contains("@"), let pattern else { return text }
-    let whole = NSRange(text.startIndex..., in: text)
-    var result = text
-    for match in pattern.matches(in: text, range: whole).reversed() {
-      guard let range = Range(match.range, in: result) else { continue }
-      let email = String(result[range])
-      result.replaceSubrange(range, with: privacy ? fakeEmail(seed: email.lowercased()) : hide ? mask(showDomains ? email : abbreviated(email)) : abbreviated(email))
-    }
-    return result
+    PrivacyText.display(text, settings(privacy: privacy, hide: hide, showDomains: showDomains))
   }
 }
 
@@ -93,38 +53,19 @@ extension AccountIdentity {
     displayLabel(privacy: EmailPrivacy.isPrivacyMode())
   }
 
+  var renameDraft: String { PrivacyText.renameDraft(self, EmailPrivacy.settings()) }
+
   var realAccountLabel: String { displayLabel(privacy: false, hide: false, showDomains: true) }
 
   func displayLabel(
     privacy: Bool, hide: Bool = EmailPrivacy.isEnabled(), showDomains: Bool = EmailPrivacy.showsDomains()
   ) -> String {
-    if providerID == .droid, let accountID {
-      // One seed for both parts, so the made-up name and email name the same person.
-      if privacy { return EmailPrivacy.fakeName(seed: accountID) + (email == nil ? "" : " · \(EmailPrivacy.fakeEmail(seed: accountID))") }
-      let name = hide ? EmailPrivacy.mask(accountID) : accountID
-      return email.map { "\(name) · \(EmailPrivacy.display($0, hide: hide, showDomains: showDomains, privacy: false))" } ?? name
-    }
-    if let email, !email.isEmpty { return EmailPrivacy.display(email, hide: hide, showDomains: showDomains, privacy: privacy) }
-    if let accountID, !accountID.isEmpty { return privacy ? EmailPrivacy.fakeName(seed: accountID) : accountID }
-    if let userID, !userID.isEmpty, providerID != .codex {
-      if privacy { return EmailPrivacy.fakeName(seed: userID) }
-      return "\(providerID.guiName) ···\(userID.suffix(4))"
-    }
-    return "Unresolved account"
+    PrivacyText.label(self, EmailPrivacy.settings(privacy: privacy, hide: hide, showDomains: showDomains))
   }
 }
 
 extension DroidAccountError {
-  var privacyDescription: String {
-    guard EmailPrivacy.isPrivacyMode() else { return localizedDescription }
-    switch self {
-    case .confirmSignIn(let name):
-      return Self.confirmSignIn(EmailPrivacy.fakeName(seed: name)).localizedDescription
-    case .duplicateIdentity(let name, let hint):
-      return Self.duplicateIdentity(name: EmailPrivacy.fakeName(seed: name), hint: EmailPrivacy.display(hint)).localizedDescription
-    default: return localizedDescription
-    }
-  }
+  var privacyDescription: String { PrivacyText.describe(self, EmailPrivacy.settings()) }
 }
 
 extension AIManagerError {

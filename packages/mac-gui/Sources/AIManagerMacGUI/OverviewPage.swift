@@ -147,7 +147,9 @@ struct OverviewDataset: Equatable {
         let shared = OverviewDayDetail.sharedName(group.key)
         let label = shared ?? named[group.key]?.identity.accountLabel ?? "Removed account"
         return OverviewSeries(
-          id: group.key, label: hideEmails && shared == nil && !EmailPrivacy.isPrivacyMode() ? EmailPrivacy.mask(label) : label,
+          id: group.key,
+          label: hideEmails && shared == nil && named[group.key]?.identity.label == nil && !EmailPrivacy.isPrivacyMode()
+            ? EmailPrivacy.display(label, hide: true, showDomains: true, privacy: false) : label,
           color: OverviewPalette.account(service: service, rank: rank), tokens: group.tokens, daily: cut(group.daily),
           service: service.isEmpty ? nil : service)
       case .model, .project:
@@ -292,6 +294,7 @@ struct OverviewPage: View {
     var grouping: UsageGrouping
     var snapshot: Int
     var accounts: [UUID]
+    var names: [String?]
     var hideEmails: Bool
     var privacyMode: Bool
     var dayChanges: Int
@@ -323,7 +326,7 @@ struct OverviewPage: View {
     .task(id: model.hasLoaded) { await model.loadUsageHistory() }
     .task(id: LoadKey(
       period: period, grouping: grouping, snapshot: model.usageHistoryVersion,
-      accounts: accounts.map(\.id), hideEmails: hideEmails, privacyMode: privacyMode, dayChanges: dayChanges)
+      accounts: accounts.map(\.id), names: accounts.map(\.identity.label), hideEmails: hideEmails, privacyMode: privacyMode, dayChanges: dayChanges)
     ) { await rebuild() }
     // The system posts this at local midnight (and after a clock or time zone change), on any thread.
     .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in

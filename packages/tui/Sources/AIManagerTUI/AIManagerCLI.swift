@@ -8,9 +8,7 @@ import CRT
 #else
 import Glibc
 #endif
-#if !os(macOS)
 import SwitchAppModel
-#endif
 
 private enum TerminalKey {
     case up
@@ -58,13 +56,13 @@ extension ProviderID {
 }
 
 extension TerminalAccountAction {
-    /// Built-in accounts expose sign-in and launch; only opaque Droid accounts need renaming.
+    /// Built-in accounts expose sign-in and launch; every account can be renamed.
     fileprivate static func available(for account: AccountRecord?) -> [TerminalAccountAction] {
         guard let account else { return [.back] }
         if !account.identity.providerID.isGenericProvider {
-            return allCases.filter { $0 != .renameAccount || account.identity.providerID == .droid }
+            return allCases
         }
-        return [.setDefault, .refreshLimits, .deleteAccount, .back]
+        return [.setDefault, .refreshLimits, .renameAccount, .deleteAccount, .back]
     }
 }
 
@@ -139,8 +137,8 @@ struct AIManagerCLI {
             try WorkflowCommands.validate(input, flags: ["--yes", "--json"], options: ["--name"], arguments: 1...1)
             let id = try input.requiredAccountID()
             guard let name = input.option("--name") else { throw CLIError.message("Enter the account name with --name.") }
-            try confirm(input, "Rename this Droid account to \(name)?")
-            await output(try await manager.renameDroidAccount(id, to: name), json: input.json)
+            try confirm(input, "Rename this account to \(name)? An empty name goes back to the automatic name.")
+            await output(try await manager.renameAccount(id, to: name), json: input.json)
         case "reorder":
             try WorkflowCommands.validate(input, flags: ["--yes", "--json"], arguments: 1...Int.max)
             let ids = try input.positional.map { value in
@@ -500,7 +498,8 @@ struct AIManagerCLI {
                                 action,
                                 manager: manager,
                                 terminal: terminal,
-                                pendingSessions: pendingSessions)
+                                pendingSessions: pendingSessions,
+                                menu: menu)
                             pendingSessions = result.pendingSessions
                             message = result.message
                             if result.shouldQuit { return }
@@ -566,14 +565,15 @@ struct AIManagerCLI {
         _ action: TerminalMainAction,
         manager: AccountManager,
         terminal: TerminalInput,
-        pendingSessions: [AccountLoginSession]
+        pendingSessions: [AccountLoginSession],
+        menu: TerminalMenu
     ) async throws -> TerminalMainActionResult {
         var sessions = pendingSessions
         var message: String?
         switch action {
         case .addAccount:
             let added = try await terminal.withCookedInput {
-                try await interactiveAddAccount(manager, terminal: terminal)
+                try await interactiveAddAccount(manager, terminal: terminal, menu: menu)
             }
             if let session = added.session { sessions.append(session) }
             message = added.message
@@ -598,7 +598,7 @@ struct AIManagerCLI {
                     let name: String
                     if session.providerID == .droid, session.accountID == nil {
                         guard let entered = readField("Droid account name:") else { throw CLIError.cancelled }
-                        name = try AccountManager.droidAccountName(entered)
+                        name = try AccountManager.accountName(entered)
                     } else { name = "Droid 1" }
                     var result = try await interactiveCheckLogin(session, name: name, manager: manager, terminal: terminal)
                     if result.state == .credentialChoiceRequired {
@@ -691,6 +691,8 @@ struct AIManagerCLI {
         menu: TerminalMenu,
         usageCache: CodexUsageStatisticsCache?
     ) async throws -> String? {
+        // The menu's questions name accounts the way its rows do, Privacy mode included.
+        func displayName(_ identity: AccountIdentity) -> String { menu.accountName(identity) }
         switch action {
         case .setDefault:
             let result: SwitchResult
@@ -738,8 +740,8 @@ struct AIManagerCLI {
                 + (removed.replacementDefaultAccountID != nil ? " Another saved account is now the default." : "")
         case .renameAccount:
             return try await terminal.withCookedInput {
-                guard let name = readField("New Droid account name:") else { throw CLIError.cancelled }
-                _ = try await manager.renameDroidAccount(account.id, to: name)
+                guard let name = readField("New account name (empty for the automatic name):") else { throw CLIError.cancelled }
+                _ = try await manager.renameAccount(account.id, to: name)
                 return "Account renamed."
             }
         case .signIn:
@@ -821,7 +823,8 @@ struct AIManagerCLI {
 
     private static func interactiveAddAccount(
         _ manager: AccountManager,
-        terminal: TerminalInput
+        terminal: TerminalInput,
+        menu: TerminalMenu
     ) async throws -> (session: AccountLoginSession?, message: String?) {
         print("Add Account")
         // Built-in providers first, then every generic provider by name.
@@ -864,12 +867,14 @@ struct AIManagerCLI {
             return (started.session, nil)
         }
         return spec.style == .secret
-            ? (nil, try await addSecretAccount(spec, manager: manager))
-            : try await addFileAccount(spec, manager: manager, terminal: terminal)
+            ? (nil, try await addSecretAccount(spec, manager: manager, menu: menu))
+            : try await addFileAccount(spec, manager: manager, terminal: terminal, menu: menu)
     }
 
     /// Prompts for each credential field; secure fields do not echo.
-    private static func addSecretAccount(_ spec: ProviderSpec, manager: AccountManager) async throws -> String {
+    private static func addSecretAccount(_ spec: ProviderSpec, manager: AccountManager, menu: TerminalMenu) async throws -> String {
+        // The terminal menu shows names the way the app does, Privacy mode included.
+        func displayName(_ identity: AccountIdentity) -> String { menu.accountName(identity) }
         print("\(spec.name) takes typed credentials. Press Return on an optional field to skip it.")
         var values: [String: String] = [:]
         for field in spec.fields {
@@ -887,8 +892,9 @@ struct AIManagerCLI {
 
     /// Shows the live sign-in first, then offers import and, when the provider has one, a new sign-in.
     private static func addFileAccount(
-        _ spec: ProviderSpec, manager: AccountManager, terminal: TerminalInput
+        _ spec: ProviderSpec, manager: AccountManager, terminal: TerminalInput, menu: TerminalMenu
     ) async throws -> (session: AccountLoginSession?, message: String?) {
+        func displayName(_ identity: AccountIdentity) -> String { menu.accountName(identity) }
         let live = await manager.liveProviderIdentity(providerID: spec.id)
         print(live.map { "Current \(spec.name) sign-in: \(LimitsCommands.describe($0))" }
             ?? "No current \(spec.name) sign-in was found on this Mac.")
@@ -1254,6 +1260,7 @@ struct AIManagerCLI {
 
     static func displayName(_ identity: AccountIdentity?) -> String {
         guard let identity else { return "Unresolved account" }
+        if let label = identity.label { return label }
         if identity.providerID == .droid, let name = identity.accountID {
             return identity.email.map { "\(name) · \($0)" } ?? name
         }
@@ -1300,7 +1307,7 @@ struct AIManagerCLI {
       ai-manager advanced-import <path> [import options]     Import an existing Codex folder or auth.json
       ai-manager import <path> [--mode auth-only|full] [--keep-shared path] [--use-imported path] [--review-external path] [--yes] [--json]
       ai-manager use <account-uuid> [--yes] [--json]
-      ai-manager rename <Droid-account-uuid> --name <new-name> [--yes] [--json]
+      ai-manager rename <account-uuid> --name <new-name, empty for automatic> [--yes] [--json]
       ai-manager reorder <account-uuid>... [--yes] [--json]  Save the order of all accounts
       ai-manager import-droid --name <account-name> [--yes] [--json]
       ai-manager add droid [--yes] [--json]                Prepare an isolated Terminal login
@@ -1350,17 +1357,24 @@ private struct TerminalMenu {
     private let clearsScreen: Bool
     private let animatesLoader: Bool
     private let showsUsed: Bool
+    private let privacy: PrivacySettings
     private let width = 72
     private let reset = "\u{1B}[0m"
 
     init(paths: ManagerPaths, environment: [String: String] = ProcessInfo.processInfo.environment) {
         #if os(macOS)
-        let storedUsed = UserDefaults(suiteName: "com.mandalsuraj.ai-manager")?.bool(forKey: "showUsageAsUsed")
+        let defaults = UserDefaults(suiteName: "com.mandalsuraj.ai-manager")
+        let storedUsed = defaults?.bool(forKey: "showUsageAsUsed")
+        func on(_ key: String) -> Bool { defaults?.bool(forKey: key) ?? false }
         #else
         // Linux and Windows keep the app's settings in the JSON settings store, not UserDefaults.
-        let storedUsed: Bool? = JSONFileSettingsStore.open(paths: paths, environment: environment)
-            .effective("showUsageAsUsed") == .bool(true)
+        let store = JSONFileSettingsStore.open(paths: paths, environment: environment)
+        let storedUsed: Bool? = store.effective("showUsageAsUsed") == .bool(true)
+        func on(_ key: String) -> Bool { store.effective(key) == .bool(true) }
         #endif
+        // The terminal shows names the way the app does, so Privacy mode hides them here too.
+        privacy = PrivacySettings(privacyMode: on("privacyMode"), hideEmails: on("hideEmailAddresses"),
+                                  showDomains: on("showEmailDomains"))
         let attached = isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0
         usesStyles = environment["AI_MANAGER_TUI_STYLE"] == "always"
             || (attached && environment["NO_COLOR"] == nil && environment["TERM"] != "dumb")
@@ -1434,7 +1448,7 @@ private struct TerminalMenu {
                         ? (amount.map { "\($0)% \(scope) \(showsUsed ? "used" : "left")" }
                             ?? "usage unavailable")
                         : genericSummary(genericUsage[account.id])
-                    let row = "  \(padded(Self.accountName(account.identity), to: 32))"
+                    let row = "  \(padded(accountName(account.identity), to: 32))"
                         + "\(padded(marker, to: 10))\(label)"
                     lines.append(accountIndex == mainFocus ? selectedLine(row) : fitted(row))
                     accountIndex += 1
@@ -1460,7 +1474,7 @@ private struct TerminalMenu {
         case .accountActions:
             guard let account = status.accounts.first(where: { $0.id == selectedAccountID }) else { break }
             lines.append("Account")
-            lines.append(accent(Self.accountName(account.identity)))
+            lines.append(accent(accountName(account.identity)))
             lines.append("")
             lines.append(contentsOf: detailLines(
                 account: account, usage: usage[account.id],
@@ -1691,12 +1705,7 @@ private struct TerminalMenu {
         return .init(session: bucket.primary, weekly: bucket.secondary)
     }
 
-    private static func accountName(_ identity: AccountIdentity) -> String {
-        // Saved API keys have no email; their index key is a hash, so a short prefix tells them apart.
-        identity.email ?? identity.accountID
-            ?? (identity.providerID.isGenericProvider ? identity.userID.map { "account \($0.prefix(8))" } : nil)
-            ?? "Unresolved account"
-    }
+    func accountName(_ identity: AccountIdentity) -> String { PrivacyText.label(identity, privacy) }
 
     private static func timestamp(now: Date = Date()) -> String {
         let formatter = DateFormatter()

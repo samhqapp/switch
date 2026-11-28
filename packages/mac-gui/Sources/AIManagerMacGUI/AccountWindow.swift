@@ -928,6 +928,9 @@ struct AddAccountFlow: View {
   @State private var grokAuthorizationCode = ""
   /// The generic provider whose credentials page is open, before any sign-in session exists.
   @State private var genericProviderID: ProviderID?
+  /// The Done step's Name field, and the text it started with.
+  @State private var accountName = ""
+  @State private var draftName = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var step: Int {
@@ -1080,6 +1083,7 @@ struct AddAccountFlow: View {
               prompt: Text("Paste from the Grok browser page")
             )
             .privacySensitive()
+            .focusedOnAppear()
             .onSubmit(submitGrokAuthorizationCode)
             .accessibilityHint(
               "Use this when the browser displays a code instead of returning to Switch.")
@@ -1156,8 +1160,15 @@ struct AddAccountFlow: View {
         Section("Ready") {
           HStack(spacing: AIMTheme.rowSpacing) {
             AIMIcon(name: .success).aimFont(.section).foregroundStyle(AIMTheme.green)
-            Text(model.selectedAccount?.identity.accountLabel ?? "\(selectedProviderName) account")
+            Text(model.addedAccount?.identity.accountLabel ?? "\(selectedProviderName) account")
               .aimText(.section)
+          }
+          if let account = model.addedAccount {
+            TextField("Name", text: $accountName, prompt: Text("Automatic name"))
+              .focusedOnAppear()
+              .onSubmit(finish)
+              .disabled(!model.canRename(account))
+              .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
           }
           Text(model.displayedAccountLoginMessage ?? "The account is saved and ready to use.")
             .aimText(.secondary)
@@ -1192,12 +1203,21 @@ struct AddAccountFlow: View {
           }
         }
       } trailing: {
-        AIMButton(title: "Done", tone: .primary) { model.closeAccountModal() }
+        AIMButton(title: "Done", tone: .primary, action: finish)
           .keyboardShortcut(.defaultAction)
       }
       .padding(AIMTheme.pageMargin)
     }
     .frame(maxHeight: .infinity, alignment: .top)
+    .onChange(of: model.addedAccountID, initial: true) {
+      draftName = model.addedAccount?.identity.renameDraft ?? ""
+      accountName = draftName
+    }
+  }
+
+  private func finish() {
+    let (name, draft) = (accountName, draftName)
+    Task { await model.finishAddedAccount(name: name, draft: draft) }
   }
 }
 
@@ -1474,6 +1494,8 @@ private struct ImportReviewPage: View {
 private struct ImportResultPage: View {
   let result: ImportResult
   @ObservedObject var model: AccountViewModel
+  @State private var accountName = ""
+  @State private var draftName = ""
   var body: some View {
     VStack(spacing: 0) {
       AIMSheetForm {
@@ -1487,6 +1509,11 @@ private struct ImportResultPage: View {
             }
             Spacer()
           }
+          TextField("Name", text: $accountName, prompt: Text("Automatic name"))
+            .focusedOnAppear()
+            .onSubmit(finish)
+            .disabled(!model.canRename(result.account))
+            .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
         }
         Section("Result") {
           DetailRow(label: "Saved auth", value: result.account.credentialFile.path)
@@ -1512,19 +1539,26 @@ private struct ImportResultPage: View {
           Task { await model.refreshUsage(accountID: result.account.id) }
         }
       } trailing: {
-        AIMButton(title: "Done", tone: .primary) {
-          model.closeAccountModal()
-        }
+        AIMButton(title: "Done", tone: .primary, action: finish)
       }
       .padding(AIMTheme.pageMargin)
     }
+    .onChange(of: result.account.id, initial: true) {
+      draftName = result.account.identity.renameDraft
+      accountName = draftName
+    }
+  }
+
+  private func finish() {
+    let (name, draft) = (accountName, draftName)
+    Task { await model.finishAddedAccount(name: name, draft: draft) }
   }
 }
 
 extension AccountIdentity {
   fileprivate var heroName: String { accountLabel }
   fileprivate var displayName: String {
-    if providerID == .droid { return accountLabel }
+    if providerID == .droid || label != nil { return accountLabel }
     if let email, let workspaceID { return "\(EmailPrivacy.display(email)) · \(workspaceID)" }
     if EmailPrivacy.isPrivacyMode() { return accountLabel }
     return email.map { EmailPrivacy.display($0) } ?? accountID ?? "Unresolved account"

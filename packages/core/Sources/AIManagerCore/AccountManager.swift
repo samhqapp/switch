@@ -26,6 +26,8 @@ public actor AccountManager {
     private struct Registry: Codable {
         var accounts: [AccountRecord] = []
         var defaultAccountIDs: [String: UUID] = [:]
+        /// Read only: names that the first rename build kept here. They now live in account-labels.json.
+        var labels: [String: String] = [:]
         var needsDefaultMigration = false
 
         var defaultAccountID: UUID? {
@@ -48,12 +50,14 @@ public actor AccountManager {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case accounts, defaultAccountID, defaultAccountIDs
+            case accounts, defaultAccountID, defaultAccountIDs, labels
         }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             accounts = try values.decodeIfPresent([AccountRecord].self, forKey: .accounts) ?? []
+            // Only the unreleased first rename build wrote these; a malformed map is dropped, never fatal.
+            labels = (try? values.decodeIfPresent([String: String].self, forKey: .labels)) ?? [:]
             let decodedDefaults = try values.decodeIfPresent(
                 [String: UUID].self, forKey: .defaultAccountIDs)
             defaultAccountIDs = decodedDefaults ?? [:]
@@ -161,10 +165,18 @@ public actor AccountManager {
     }
 
     public func status() throws -> ManagerStatus {
-        let registry = try loadRegistry()
+        let (registry, labels) = try lock.withLock {
+            let registry = try loadRegistryLocked()
+            // An unreadable names file shows automatic names; it never stops the account list.
+            return (registry, (try? loadLabelsLocked(registry)) ?? [:])
+        }
         let codexAccounts = registry.accounts.filter { $0.identity.providerID == provider.id }
         let claudeAccounts = try claudeProfiles.accounts()
-        let allAccounts = registry.accounts + claudeAccounts + (try providerStore.accounts())
+        let allAccounts = (registry.accounts + claudeAccounts + (try providerStore.accounts())).map { account in
+            var named = account
+            named.identity.label = labels[account.id.uuidString.lowercased()]
+            return named
+        }
         let savedOrder = try claudeProfiles.accountOrder()
         let positions = Dictionary(uniqueKeysWithValues: savedOrder.enumerated().map { ($0.element, $0.offset) })
         var defaults = registry.defaultAccountIDs
@@ -205,27 +217,36 @@ public actor AccountManager {
         return try status()
     }
 
-    /// Droid logins are opaque, so the owner's name is the account's only label. The login, the
-    /// default, the usage key, and missions stay keyed by the account id.
-    public func renameDroidAccount(_ accountID: UUID, to name: String) throws -> ManagerStatus {
-        let label = try Self.droidAccountName(name)
+    /// Names any account with the owner's own name, stored in Switch's account-labels.json and never in the
+    /// provider's files. An empty name goes back to the automatic name. The login, default, and missions stay keyed by id.
+    public func renameAccount(_ accountID: UUID, to name: String) throws -> ManagerStatus {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? nil : try Self.accountName(trimmed)
         try lock.withLock {
             try ensureNoRecovery()
-            var registry = try loadRegistryLocked()
-            guard let index = registry.accounts.firstIndex(where: { $0.id == accountID && $0.identity.providerID == .droid }) else {
-                throw AIManagerError.accountNotFound
-            }
-            guard registry.accounts[index].identity.accountID != label else { return }
-            registry.accounts[index].identity.accountID = label
-            try saveRegistry(registry)
+            let registry = try loadRegistryLocked()
+            let known = Set((registry.accounts + (try claudeProfiles.accounts()) + (try providerStore.accounts()))
+                .map { $0.id.uuidString.lowercased() })
+            let key = accountID.uuidString.lowercased()
+            guard known.contains(key) else { throw AIManagerError.accountNotFound }
+            let saved = try loadLabelsLocked(registry)
+            var labels = saved
+            labels[key] = label
+            guard labels != saved else { return }
+            try saveLabels(labels)
         }
         return try status()
     }
 
-    public static func droidAccountName(_ name: String) throws -> String {
+    public static func accountName(_ name: String) throws -> String {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty, label.count <= 100, !label.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            throw AIManagerError.invalidSource("Enter a Droid account name with 1 to 100 characters.")
+        // Zero-width joiners are format characters, but emoji such as 👩‍💻 need them.
+        let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
+        // controlCharacters misses U+2028 and U+2029; `newlines` holds every line and paragraph break.
+        let refused = CharacterSet.controlCharacters.union(.newlines)
+        guard !label.isEmpty, label.count <= 100, label.utf8.count <= 400,
+              !label.unicodeScalars.contains(where: { !joiners.contains($0) && refused.contains($0) }) else {
+            throw AIManagerError.invalidSource("Enter an account name with 1 to 100 characters.")
         }
         return label
     }
@@ -393,7 +414,7 @@ public actor AccountManager {
             throw AIManagerError.accountNotFound
         }
         if account.identity.providerID == .droid, !confirmDroidAccount {
-            throw DroidAccountError.confirmSignIn(account.identity.accountID ?? "Droid")
+            throw DroidAccountError.confirmSignIn(try savedLabel(accountID) ?? account.identity.accountID ?? "Droid")
         }
         return try await startAccountLogin(providerID: account.identity.providerID, accountID: accountID)
     }
@@ -464,6 +485,16 @@ public actor AccountManager {
         droidName: String = "Droid 1",
         allowRunningDroid: Bool = false,
         allowDuplicateDroid: Bool = false
+    ) async throws -> AccountLoginCheck {
+        // A sign-in again keeps the owner's name; every result below skips status().
+        var check = try await checkLogin(id: id, credentialChoice: credentialChoice, droidName: droidName,
+                                         allowRunningDroid: allowRunningDroid, allowDuplicateDroid: allowDuplicateDroid)
+        check.account = check.account.map(named)
+        return check
+    }
+
+    private func checkLogin(
+        id: UUID, credentialChoice: ConflictChoice?, droidName: String, allowRunningDroid: Bool, allowDuplicateDroid: Bool
     ) async throws -> AccountLoginCheck {
         try ensureNoRecovery()
         if try claudeProfiles.pending().contains(where: { $0.id == id }) {
@@ -798,7 +829,7 @@ public actor AccountManager {
         guard try reviewedDataDigest(
             source: plan.source, mode: plan.mode, authDigest: current.digest,
             manifest: plan.manifest) == plan.reviewedDataDigest else { throw AIManagerError.sourceChanged }
-        return try await eventLog.transaction("import") {
+        var result = try await eventLog.transaction("import") {
         try await lock.withAsyncLock {
             try ensureNoRecovery()
             if plan.mode == .full {
@@ -808,6 +839,9 @@ public actor AccountManager {
                 plan: plan, auth: current.data, decisions: decisions, setsDefaultAccount: false)
         }
         }
+        // Importing an account again keeps its saved name, so the result shows it.
+        result.account = named(result.account)
+        return result
     }
 
     public func reviewExternalSetting(plan: ImportPlan, relativePath: String) throws -> ImportPlan {
@@ -863,6 +897,8 @@ public actor AccountManager {
         try await retainUsageBeforeDeletion(accountID)
         let keys = try removalKeys(of: accountID)
         let result = try await removeAccount(accountID: accountID, replacementDefaultAccountID: replacementDefaultAccountID)
+        // The account is gone now; a name left behind is harmless, so it never fails the delete.
+        forgetLabel(accountID)
         forgetLogins(keys)
         droidProbe = nil
         return result
@@ -1066,7 +1102,7 @@ public actor AccountManager {
     public func addCheckedProviderAccount(providerID: ProviderID, fields: [String: String]) async throws
         -> (record: AccountRecord, existing: Bool) {
         let (spec, values) = try providerStore.secretFields(providerID, fields)
-        if let saved = try providerStore.savedSecret(spec, values) { return (saved, true) }
+        if let saved = try providerStore.savedSecret(spec, values) { return (named(saved), true) }
         do {
             _ = try await ProviderPaths.$managerPaths.withValue(paths) {
                 try await spec.fetch(ProviderCredential(fields: values))
@@ -1083,7 +1119,7 @@ public actor AccountManager {
         if let spec = providerStore.spec(providerID), !spec.supportedOS.contains(.current), spec.id.rawValue != "copilot" {
             throw AIManagerError.unsupportedSource("\(spec.name) is not available on \(ProviderOS.current.rawValue) yet.")
         }
-        return try providerStore.importLive(providerID)
+        return named(try providerStore.importLive(providerID))
     }
 
     /// Copies each live CLI login that no saved or deleted account covers into Switch's own store.
@@ -2062,7 +2098,7 @@ extension AccountManager {
             }
         }
         if !automatic { _ = try? lock.withLock { try refreshDroidBinding(force: false) } }
-        return account
+        return named(account)
     }
 
     public func setDroidUsageAPIKey(accountID: UUID, apiKey: String) throws {
@@ -2207,7 +2243,9 @@ extension AccountManager {
     }
 
     private func saveDroidAccount(from source: URL, hint: String?, name: String, targetID: UUID?, adoptLive: Bool, refreshLive: Bool = false, allowDuplicate: Bool = false, automatic: Bool = false) throws -> AccountRecord {
-        let label = try Self.droidAccountName(name)
+        // Only a new name is checked; a saved Droid name from an older build may break today's limits, and
+        // signing in again must still work.
+        let label = targetID == nil ? try Self.accountName(name) : name
         let files = try droidProvider.files(in: source)
         try droidProvider.requireLogin(files)
         var registry = try loadRegistry()
@@ -2219,7 +2257,7 @@ extension AccountManager {
         }
         if targetID == nil, !allowDuplicate, let hint,
            let existing = droidMaskTwin(of: files, hint: hint, in: registry.accounts) {
-            throw DroidAccountError.duplicateIdentity(name: existing.identity.accountID ?? "Droid", hint: hint)
+            throw DroidAccountError.duplicateIdentity(name: try savedLabel(existing.id) ?? existing.identity.accountID ?? "Droid", hint: hint)
         }
         if adoptLive || refreshLive { try markDroidBindingPending() }
         let id = targetID ?? UUID(), operationID = UUID()
@@ -2799,7 +2837,70 @@ extension AccountManager {
     }
 
     private func saveRegistry(_ registry: Registry) throws {
+        // The registry no longer writes names; move the first rename build's names out before they are dropped.
+        // Best effort: names that do not fit are dropped, and never block the registry write.
+        if !registry.labels.isEmpty, !CoreSupport.entryExists(labelsURL) {
+            try? saveLabels(registry.labels.filter { (try? Self.accountName($0.value)) == $0.value })
+        }
         try CoreSupport.atomicWrite(try encoder.encode(registry), to: registryURL, fileManager: fileManager)
+    }
+
+    /// The owner's account names by lowercased account id. Its own file, so an older Switch that rewrites
+    /// accounts.json cannot drop them.
+    private var labelsURL: URL { paths.applicationSupport.appending(path: "account-labels.json") }
+
+    private static let labelsLimit = 1_024 * 1_024
+
+    /// Throws when the file is there but unreadable, so no write ever replaces names it could not read.
+    private func loadLabelsLocked(_ registry: Registry) throws -> [String: String] {
+        guard CoreSupport.entryExists(labelsURL) else { return registry.labels }
+        do {
+            let values = try labelsURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  let size = values.fileSize, size <= Self.labelsLimit else {
+                throw AIManagerError.unsafePath("account names file is not a bounded regular file")
+            }
+            return try decoder.decode([String: String].self, from: Data(contentsOf: labelsURL))
+        } catch {
+            eventLog.record(.warn, area: "accounts", event: "names_unreadable", message: EventLog.errorName(error),
+                            dedupe: true)
+            throw AIManagerError.invalidSource("Switch can’t read its account names file, so no name was changed.")
+        }
+    }
+
+    private func saveLabels(_ labels: [String: String]) throws {
+        let data = try encoder.encode(labels)
+        // The reader skips a bigger file, so never write one.
+        guard data.count <= Self.labelsLimit else {
+            throw AIManagerError.invalidSource("Switch can’t save more account names. Remove some names and try again.")
+        }
+        try CoreSupport.atomicWrite(data, to: labelsURL, fileManager: fileManager)
+    }
+
+    private func savedLabel(_ accountID: UUID) throws -> String? {
+        // Only for display: an unreadable names file shows the automatic name and never blocks a sign-in.
+        try lock.withLock { (try? loadLabelsLocked(try loadRegistryLocked())) ?? [:] }[accountID.uuidString.lowercased()]
+    }
+
+    /// Best effort, after the account is already gone: a failure is logged, never thrown.
+    private func forgetLabel(_ accountID: UUID) {
+        do {
+            try lock.withLock {
+                var labels = try loadLabelsLocked(try loadRegistryLocked())
+                guard labels.removeValue(forKey: accountID.uuidString.lowercased()) != nil else { return }
+                try saveLabels(labels)
+            }
+        } catch {
+            eventLog.record(.warn, area: "accounts", event: "name_not_cleared", account: accountID,
+                            message: EventLog.errorName(error))
+        }
+    }
+
+    /// An account record with the owner's saved name, for results that skip `status()`.
+    private func named(_ record: AccountRecord) -> AccountRecord {
+        var named = record
+        named.identity.label = try? savedLabel(record.id)
+        return named
     }
 
     private func recordAccountCheck(
@@ -2818,7 +2919,7 @@ extension AccountManager {
                 throw AIManagerError.accountNotFound
             }
             if let expected {
-                guard registry.accounts[index].identity == expected.identity,
+                guard registry.accounts[index].identity.login == expected.identity.login,
                       registry.accounts[index].credentialDigest == expected.credentialDigest else {
                     throw AIManagerError.sourceChanged
                 }
@@ -3771,7 +3872,7 @@ extension AccountManager {
         let registry = try loadRegistry()
         guard registry.defaultAccountID == lease.defaultAccountID,
               let account = registry.accounts.first(where: { $0.id == lease.accountID }),
-              account.identity == lease.identity,
+              account.identity.login == lease.identity.login,
               account.credentialDigest == lease.credentialDigest else {
             throw AIManagerError.sourceChanged
         }
@@ -5237,6 +5338,7 @@ extension AccountManager {
         }
         try? fileManager.removeItem(at: operation.backup)
         try finishOperation(&operation)
+        if let accountID = operation.registryAccountID ?? operation.previousAccount?.id { forgetLabel(accountID) }
         return .init(
             operationID: operation.id,
             outcome: .completed,
