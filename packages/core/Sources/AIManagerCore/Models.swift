@@ -199,6 +199,16 @@ public struct AccountIdentity: Codable, Hashable, Sendable {
     public var accountID: String?
     public var workspaceID: String?
     public var authMode: AuthMode
+    /// The name the owner gave this account. `AccountManager.status()` fills it from the registry's
+    /// `labels`; it never comes from the provider's own files.
+    public var label: String?
+
+    /// The identity without the owner's name, for checks that the sign-in itself did not change.
+    public var login: AccountIdentity {
+        var copy = self
+        copy.label = nil
+        return copy
+    }
 
     public init(providerID: ProviderID = .codex, email: String? = nil, userID: String? = nil, accountID: String? = nil, workspaceID: String? = nil, authMode: AuthMode) {
         self.providerID = providerID
@@ -223,7 +233,7 @@ public struct AccountIdentity: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case providerID, email, userID, accountID, workspaceID, authMode
+        case providerID, email, userID, accountID, workspaceID, authMode, label
     }
 
     public init(from decoder: Decoder) throws {
@@ -234,6 +244,7 @@ public struct AccountIdentity: Codable, Hashable, Sendable {
         accountID = try values.decodeIfPresent(String.self, forKey: .accountID)
         workspaceID = try values.decodeIfPresent(String.self, forKey: .workspaceID)
         authMode = try values.decode(AuthMode.self, forKey: .authMode)
+        label = try values.decodeIfPresent(String.self, forKey: .label)
     }
 }
 

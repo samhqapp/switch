@@ -98,6 +98,8 @@ extension AccountIdentity {
   func displayLabel(
     privacy: Bool, hide: Bool = EmailPrivacy.isEnabled(), showDomains: Bool = EmailPrivacy.showsDomains()
   ) -> String {
+    // The owner's own name is never masked; Privacy mode still swaps it for a made-up name.
+    if let label { return privacy ? EmailPrivacy.fakeName(seed: label) : label }
     if providerID == .droid, let accountID {
       // One seed for both parts, so the made-up name and email name the same person.
       if privacy { return EmailPrivacy.fakeName(seed: accountID) + (email == nil ? "" : " · \(EmailPrivacy.fakeEmail(seed: accountID))") }

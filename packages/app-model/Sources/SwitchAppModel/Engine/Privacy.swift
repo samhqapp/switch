@@ -87,6 +87,8 @@ public enum PrivacyText {
     /// The account label (settings.md 5.5).
     public static func label(_ identity: AccountIdentity, _ settings: PrivacySettings) -> String {
         let privacy = settings.privacyMode
+        // The owner's own name is never masked; Privacy mode still swaps it for a made-up name.
+        if let label = identity.label { return privacy ? fakeName(seed: label) : label }
         if identity.providerID == .droid, let accountID = identity.accountID {
             // One seed for both parts, so the made-up name and email name the same person.
             if privacy { return fakeName(seed: accountID) + (identity.email == nil ? "" : " · \(fakeEmail(seed: accountID))") }

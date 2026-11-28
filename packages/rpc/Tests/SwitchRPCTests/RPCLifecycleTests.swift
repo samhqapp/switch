@@ -61,7 +61,7 @@ extension RPCRuntimeTests {
 
         let renamed = try await call(session, 1, "accounts.rename", #"{"accountID":"\#(id)","name":"Work"}"#)
         XCTAssertEqual(result(renamed)?["status"] as? String, "done")
-        let saved = try await manager.status().accounts.first?.identity.accountID
+        let saved = try await manager.status().accounts.first?.identity.label
         XCTAssertEqual(saved, "Work")
 
         func sessions(_ frames: [[String: Any]]) -> [[String: Any]]? {

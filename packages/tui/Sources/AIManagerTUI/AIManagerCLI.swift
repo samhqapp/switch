@@ -58,13 +58,13 @@ extension ProviderID {
 }
 
 extension TerminalAccountAction {
-    /// Built-in accounts expose sign-in and launch; only opaque Droid accounts need renaming.
+    /// Built-in accounts expose sign-in and launch; every account can be renamed.
     fileprivate static func available(for account: AccountRecord?) -> [TerminalAccountAction] {
         guard let account else { return [.back] }
         if !account.identity.providerID.isGenericProvider {
-            return allCases.filter { $0 != .renameAccount || account.identity.providerID == .droid }
+            return allCases
         }
-        return [.setDefault, .refreshLimits, .deleteAccount, .back]
+        return [.setDefault, .refreshLimits, .renameAccount, .deleteAccount, .back]
     }
 }
 
@@ -139,8 +139,8 @@ struct AIManagerCLI {
             try WorkflowCommands.validate(input, flags: ["--yes", "--json"], options: ["--name"], arguments: 1...1)
             let id = try input.requiredAccountID()
             guard let name = input.option("--name") else { throw CLIError.message("Enter the account name with --name.") }
-            try confirm(input, "Rename this Droid account to \(name)?")
-            await output(try await manager.renameDroidAccount(id, to: name), json: input.json)
+            try confirm(input, "Rename this account to \(name)? An empty name goes back to the automatic name.")
+            await output(try await manager.renameAccount(id, to: name), json: input.json)
         case "reorder":
             try WorkflowCommands.validate(input, flags: ["--yes", "--json"], arguments: 1...Int.max)
             let ids = try input.positional.map { value in
@@ -598,7 +598,7 @@ struct AIManagerCLI {
                     let name: String
                     if session.providerID == .droid, session.accountID == nil {
                         guard let entered = readField("Droid account name:") else { throw CLIError.cancelled }
-                        name = try AccountManager.droidAccountName(entered)
+                        name = try AccountManager.accountName(entered)
                     } else { name = "Droid 1" }
                     var result = try await interactiveCheckLogin(session, name: name, manager: manager, terminal: terminal)
                     if result.state == .credentialChoiceRequired {
@@ -738,8 +738,8 @@ struct AIManagerCLI {
                 + (removed.replacementDefaultAccountID != nil ? " Another saved account is now the default." : "")
         case .renameAccount:
             return try await terminal.withCookedInput {
-                guard let name = readField("New Droid account name:") else { throw CLIError.cancelled }
-                _ = try await manager.renameDroidAccount(account.id, to: name)
+                guard let name = readField("New account name (empty for the automatic name):") else { throw CLIError.cancelled }
+                _ = try await manager.renameAccount(account.id, to: name)
                 return "Account renamed."
             }
         case .signIn:
@@ -1254,6 +1254,7 @@ struct AIManagerCLI {
 
     static func displayName(_ identity: AccountIdentity?) -> String {
         guard let identity else { return "Unresolved account" }
+        if let label = identity.label { return label }
         if identity.providerID == .droid, let name = identity.accountID {
             return identity.email.map { "\(name) · \($0)" } ?? name
         }
@@ -1300,7 +1301,7 @@ struct AIManagerCLI {
       ai-manager advanced-import <path> [import options]     Import an existing Codex folder or auth.json
       ai-manager import <path> [--mode auth-only|full] [--keep-shared path] [--use-imported path] [--review-external path] [--yes] [--json]
       ai-manager use <account-uuid> [--yes] [--json]
-      ai-manager rename <Droid-account-uuid> --name <new-name> [--yes] [--json]
+      ai-manager rename <account-uuid> --name <new-name, empty for automatic> [--yes] [--json]
       ai-manager reorder <account-uuid>... [--yes] [--json]  Save the order of all accounts
       ai-manager import-droid --name <account-name> [--yes] [--json]
       ai-manager add droid [--yes] [--json]                Prepare an isolated Terminal login
@@ -1693,7 +1694,7 @@ private struct TerminalMenu {
 
     private static func accountName(_ identity: AccountIdentity) -> String {
         // Saved API keys have no email; their index key is a hash, so a short prefix tells them apart.
-        identity.email ?? identity.accountID
+        identity.label ?? identity.email ?? identity.accountID
             ?? (identity.providerID.isGenericProvider ? identity.userID.map { "account \($0.prefix(8))" } : nil)
             ?? "Unresolved account"
     }

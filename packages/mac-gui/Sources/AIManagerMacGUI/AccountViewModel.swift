@@ -1476,25 +1476,26 @@ final class AccountViewModel: ObservableObject {
         }
     }
 
-    /// The Droid account whose Rename dialog is open.
+    /// The account whose Rename dialog is open.
     @Published var renamingAccountID: UUID?
 
-    /// Only Droid names are the owner's; other services name accounts by their sign-in. Privacy mode
-    /// shows a made-up name, so the dialog would reveal the real one.
+    /// Privacy mode shows a made-up name, so the dialog would reveal the real one.
     func canRename(_ account: AccountRecord) -> Bool {
-        account.identity.providerID == .droid && !EmailPrivacy.isPrivacyMode()
+        !EmailPrivacy.isPrivacyMode()
     }
 
+    /// Saves the owner's name for any account. An empty name goes back to the automatic name.
     func renameAccount(_ accountID: UUID, to name: String) async {
         await perform(failure: "Couldn’t rename the account.") {
             if let manager {
-                status = try await manager.renameDroidAccount(accountID, to: name)
+                status = try await manager.renameAccount(accountID, to: name)
                 return
             }
             #if AI_MANAGER_PREVIEW
             guard isDemo, var current = status,
                   let index = current.accounts.firstIndex(where: { $0.id == accountID }) else { return }
-            current.accounts[index].identity.accountID = try AccountManager.droidAccountName(name)
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            current.accounts[index].identity.label = trimmed.isEmpty ? nil : try AccountManager.accountName(trimmed)
             status = current
             #endif
         }

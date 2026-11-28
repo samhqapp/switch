@@ -26,6 +26,8 @@ public actor AccountManager {
     private struct Registry: Codable {
         var accounts: [AccountRecord] = []
         var defaultAccountIDs: [String: UUID] = [:]
+        /// The owner's account names by account id (lowercased UUID), for every provider's accounts.
+        var labels: [String: String] = [:]
         var needsDefaultMigration = false
 
         var defaultAccountID: UUID? {
@@ -48,12 +50,13 @@ public actor AccountManager {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case accounts, defaultAccountID, defaultAccountIDs
+            case accounts, defaultAccountID, defaultAccountIDs, labels
         }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             accounts = try values.decodeIfPresent([AccountRecord].self, forKey: .accounts) ?? []
+            labels = try values.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
             let decodedDefaults = try values.decodeIfPresent(
                 [String: UUID].self, forKey: .defaultAccountIDs)
             defaultAccountIDs = decodedDefaults ?? [:]
@@ -70,6 +73,7 @@ public actor AccountManager {
             try values.encode(accounts, forKey: .accounts)
             try values.encodeIfPresent(defaultAccountID, forKey: .defaultAccountID)
             try values.encode(defaultAccountIDs, forKey: .defaultAccountIDs)
+            if !labels.isEmpty { try values.encode(labels, forKey: .labels) }
         }
     }
 
@@ -164,7 +168,11 @@ public actor AccountManager {
         let registry = try loadRegistry()
         let codexAccounts = registry.accounts.filter { $0.identity.providerID == provider.id }
         let claudeAccounts = try claudeProfiles.accounts()
-        let allAccounts = registry.accounts + claudeAccounts + (try providerStore.accounts())
+        let allAccounts = (registry.accounts + claudeAccounts + (try providerStore.accounts())).map { account in
+            var named = account
+            named.identity.label = registry.labels[account.id.uuidString.lowercased()]
+            return named
+        }
         let savedOrder = try claudeProfiles.accountOrder()
         let positions = Dictionary(uniqueKeysWithValues: savedOrder.enumerated().map { ($0.element, $0.offset) })
         var defaults = registry.defaultAccountIDs
@@ -205,27 +213,27 @@ public actor AccountManager {
         return try status()
     }
 
-    /// Droid logins are opaque, so the owner's name is the account's only label. The login, the
-    /// default, the usage key, and missions stay keyed by the account id.
-    public func renameDroidAccount(_ accountID: UUID, to name: String) throws -> ManagerStatus {
-        let label = try Self.droidAccountName(name)
+    /// Names any account with the owner's own name, stored in Switch's registry and never in the provider's
+    /// files. An empty name goes back to the automatic name. The login, default, and missions stay keyed by id.
+    public func renameAccount(_ accountID: UUID, to name: String) throws -> ManagerStatus {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? nil : try Self.accountName(trimmed)
+        guard try status().accounts.contains(where: { $0.id == accountID }) else { throw AIManagerError.accountNotFound }
         try lock.withLock {
             try ensureNoRecovery()
             var registry = try loadRegistryLocked()
-            guard let index = registry.accounts.firstIndex(where: { $0.id == accountID && $0.identity.providerID == .droid }) else {
-                throw AIManagerError.accountNotFound
-            }
-            guard registry.accounts[index].identity.accountID != label else { return }
-            registry.accounts[index].identity.accountID = label
+            let key = accountID.uuidString.lowercased()
+            guard registry.labels[key] != label else { return }
+            registry.labels[key] = label
             try saveRegistry(registry)
         }
         return try status()
     }
 
-    public static func droidAccountName(_ name: String) throws -> String {
+    public static func accountName(_ name: String) throws -> String {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty, label.count <= 100, !label.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            throw AIManagerError.invalidSource("Enter a Droid account name with 1 to 100 characters.")
+            throw AIManagerError.invalidSource("Enter an account name with 1 to 100 characters.")
         }
         return label
     }
@@ -2207,7 +2215,7 @@ extension AccountManager {
     }
 
     private func saveDroidAccount(from source: URL, hint: String?, name: String, targetID: UUID?, adoptLive: Bool, refreshLive: Bool = false, allowDuplicate: Bool = false, automatic: Bool = false) throws -> AccountRecord {
-        let label = try Self.droidAccountName(name)
+        let label = try Self.accountName(name)
         let files = try droidProvider.files(in: source)
         try droidProvider.requireLogin(files)
         var registry = try loadRegistry()
@@ -2818,7 +2826,7 @@ extension AccountManager {
                 throw AIManagerError.accountNotFound
             }
             if let expected {
-                guard registry.accounts[index].identity == expected.identity,
+                guard registry.accounts[index].identity.login == expected.identity.login,
                       registry.accounts[index].credentialDigest == expected.credentialDigest else {
                     throw AIManagerError.sourceChanged
                 }
@@ -3771,7 +3779,7 @@ extension AccountManager {
         let registry = try loadRegistry()
         guard registry.defaultAccountID == lease.defaultAccountID,
               let account = registry.accounts.first(where: { $0.id == lease.accountID }),
-              account.identity == lease.identity,
+              account.identity.login == lease.identity.login,
               account.credentialDigest == lease.credentialDigest else {
             throw AIManagerError.sourceChanged
         }

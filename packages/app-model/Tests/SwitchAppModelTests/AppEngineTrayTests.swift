@@ -111,4 +111,19 @@ extension AppEngineAccountsTests {
         XCTAssertFalse(TrayPresentation.accessibilityLabel(account, showsUsed: false, now: Date(), exact: false)
             .contains("ada.lovelace"))
     }
+
+    /// The owner's own name shows as typed when emails are hidden; the automatic email name is still masked.
+    func testOwnerNameIsNotMasked() {
+        var named = AccountIdentity(providerID: .codex, email: "ada.lovelace@example.com", authMode: .chatGPT)
+        named.label = "Work"
+        let automatic = named.login
+        for hide in [PrivacySettings(hideEmails: true), PrivacySettings(hideEmails: true, showDomains: true)] {
+            XCTAssertEqual(PrivacyText.label(named, hide), "Work")
+            XCTAssertEqual(AppEngine.trayLabel(named, hide), "Work")
+            XCTAssertEqual(PrivacyText.label(automatic, hide), PrivacyText.display("ada.lovelace@example.com", hide))
+            XCTAssertTrue(PrivacyText.label(automatic, hide).contains("••••"))
+        }
+        // Privacy mode, for screenshots, still swaps every name for a made-up one.
+        XCTAssertEqual(PrivacyText.label(named, PrivacySettings(privacyMode: true)), PrivacyText.fakeName(seed: "Work"))
+    }
 }

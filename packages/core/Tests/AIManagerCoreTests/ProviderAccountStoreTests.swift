@@ -187,6 +187,25 @@ final class ProviderAccountStoreTests: XCTestCase {
         XCTAssertEqual(try store.defaults()[provider.rawValue], first.id)
     }
 
+    func testRenameStoresTheOwnersNameOutsideProviderFilesAndEmptyResets() async throws {
+        let store = try makeStore([secretSpec])
+        let account = try store.addSecret(ProviderID(rawValue: "test-secret"), fields: ["apiKey": "sk-1"])
+        let manager = try makeManager([secretSpec])
+        let renamed = try await manager.renameAccount(account.id, to: "  Work key  ")
+        XCTAssertEqual(renamed.accounts.first { $0.id == account.id }?.identity.label, "Work key")
+        let index = try String(contentsOf: paths.applicationSupport.appending(path: "provider-accounts/accounts.json"),
+                               encoding: .utf8)
+        XCTAssertFalse(index.contains("Work key"), "the provider store must not hold the owner's name")
+
+        let reloaded = try await makeManager([secretSpec]).status()
+        XCTAssertEqual(reloaded.accounts.first { $0.id == account.id }?.identity.label, "Work key")
+
+        let reset = try await manager.renameAccount(account.id, to: "   ")
+        XCTAssertNil(reset.accounts.first { $0.id == account.id }?.identity.label)
+        do { _ = try await manager.renameAccount(UUID(), to: "Nobody"); XCTFail("Renamed a missing account") }
+        catch { guard case AIManagerError.accountNotFound = error else { return XCTFail("Wrong error \(error)") } }
+    }
+
     func testDeleteSecretDefaultPicksAnotherAccount() throws {
         let store = try makeStore([secretSpec])
         let provider = ProviderID(rawValue: "test-secret")

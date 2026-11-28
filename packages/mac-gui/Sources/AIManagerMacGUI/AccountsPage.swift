@@ -115,10 +115,8 @@ struct AccountsPage: View {
         model.copySavedAuthPath(for: account.id)
       }
     }
-    if account.identity.providerID == .droid {
-      Button("Rename…") { model.renamingAccountID = account.id }
-        .disabled(model.isBusy || !model.canRename(account))
-    }
+    Button("Rename…") { model.renamingAccountID = account.id }
+      .disabled(model.isBusy || !model.canRename(account))
     Divider()
     Button("Move up") {
       if let target = model.adjacentAccountID(to: account.id, offset: -1) {
@@ -1261,10 +1259,8 @@ struct AccountMenuItems: View {
 
   var body: some View {
     Button("Copy Name") { _ = copyPath(account.identity.realAccountLabel) }
-    if account.identity.providerID == .droid {
-      Button("Rename…") { model.renamingAccountID = account.id }
-        .disabled(model.isBusy || !model.canRename(account))
-    }
+    Button("Rename…") { model.renamingAccountID = account.id }
+      .disabled(model.isBusy || !model.canRename(account))
     if !account.usesGenericDetail {
       Button(account.identity.providerID == .claudeCode ? "Copy Config Path" : AccountActionCopy.copyAuthPath) {
         model.copySavedAuthPath(for: account.id)
@@ -1370,7 +1366,8 @@ extension View {
   }
 }
 
-/// Renames a Droid account. Droid logins carry no readable name, so this name labels it everywhere.
+/// Renames any account with the owner's own name. Return saves, Esc cancels, an empty name goes back to
+/// the automatic name.
 struct AccountRenameAlert: ViewModifier {
   @ObservedObject var model: AccountViewModel
   @State private var name = ""
@@ -1379,9 +1376,12 @@ struct AccountRenameAlert: ViewModifier {
     model.status?.accounts.first { $0.id == model.renamingAccountID }
   }
 
+  /// The name as shown now. An unchanged field saves nothing, so a masked email never becomes a name.
+  private var shownName: String { account?.identity.accountLabel ?? "" }
+
   func body(content: Content) -> some View {
     content.alert(
-      "Rename \(account?.identity.accountID ?? "account")",
+      "Rename \(shownName.isEmpty ? "account" : shownName)",
       isPresented: Binding(get: { account != nil }, set: { if !$0 { model.renamingAccountID = nil } }),
       presenting: account
     ) { account in
@@ -1390,14 +1390,15 @@ struct AccountRenameAlert: ViewModifier {
         // Closing the alert clears `renamingAccountID`, and the onChange below then empties `name`
         // before a task would read it: read it now.
         let next = name
+        guard next != shownName else { return }
         Task { await model.renameAccount(account.id, to: next) }
       }
       Button("Cancel", role: .cancel) {}
     } message: { _ in
-      Text("Its sign-in, default, and missions stay the same.")
+      Text("Leave it empty to use the automatic name. Its sign-in and default stay the same.")
     }
     .onChange(of: model.renamingAccountID, initial: true) {
-      name = account?.identity.accountID ?? ""
+      name = shownName
     }
   }
 }

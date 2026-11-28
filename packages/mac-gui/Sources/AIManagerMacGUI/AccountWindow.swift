@@ -928,6 +928,9 @@ struct AddAccountFlow: View {
   @State private var grokAuthorizationCode = ""
   /// The generic provider whose credentials page is open, before any sign-in session exists.
   @State private var genericProviderID: ProviderID?
+  /// The Done step's Name field, and the name it started with.
+  @State private var accountName = ""
+  @State private var automaticName = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var step: Int {
@@ -1159,6 +1162,12 @@ struct AddAccountFlow: View {
             Text(model.selectedAccount?.identity.accountLabel ?? "\(selectedProviderName) account")
               .aimText(.section)
           }
+          if let account = model.selectedAccount {
+            TextField("Name", text: $accountName, prompt: Text("Automatic name"))
+              .onSubmit(finish)
+              .disabled(!model.canRename(account))
+              .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
+          }
           Text(model.displayedAccountLoginMessage ?? "The account is saved and ready to use.")
             .aimText(.secondary)
           Text(model.selectedProviderID == .codex
@@ -1192,12 +1201,25 @@ struct AddAccountFlow: View {
           }
         }
       } trailing: {
-        AIMButton(title: "Done", tone: .primary) { model.closeAccountModal() }
+        AIMButton(title: "Done", tone: .primary, action: finish)
           .keyboardShortcut(.defaultAction)
       }
       .padding(AIMTheme.pageMargin)
     }
     .frame(maxHeight: .infinity, alignment: .top)
+    .onChange(of: model.selectedAccountID, initial: true) {
+      automaticName = model.selectedAccount?.identity.accountLabel ?? ""
+      accountName = automaticName
+    }
+  }
+
+  /// Saves a changed name, then closes. An unchanged field keeps the automatic name.
+  private func finish() {
+    if let id = model.selectedAccountID, accountName != automaticName {
+      let name = accountName
+      Task { await model.renameAccount(id, to: name) }
+    }
+    model.closeAccountModal()
   }
 }
 
@@ -1524,7 +1546,7 @@ private struct ImportResultPage: View {
 extension AccountIdentity {
   fileprivate var heroName: String { accountLabel }
   fileprivate var displayName: String {
-    if providerID == .droid { return accountLabel }
+    if providerID == .droid || label != nil { return accountLabel }
     if let email, let workspaceID { return "\(EmailPrivacy.display(email)) · \(workspaceID)" }
     if EmailPrivacy.isPrivacyMode() { return accountLabel }
     return email.map { EmailPrivacy.display($0) } ?? accountID ?? "Unresolved account"

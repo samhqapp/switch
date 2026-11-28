@@ -115,7 +115,7 @@ extension AppEngine {
 
     public func renameAccount(_ id: UUID, to name: String) async throws -> ActionResult {
         try await perform(failure: "Couldn’t rename the account.") {
-            _ = try await self.requireManager().renameDroidAccount(id, to: name)
+            _ = try await self.requireManager().renameAccount(id, to: name)
             await self.reloadAccounts()
             return .done()
         }

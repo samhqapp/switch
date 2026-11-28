@@ -954,13 +954,19 @@ struct ProductionAccountViewModelCheck {
         let duplicateID = try selectedAccountID(model)
         try expect(model.canRename(try expect(model.selectedAccount, "No Droid account to rename")), "A Droid account could not be renamed")
         await model.renameAccount(duplicateID, to: " Droid spare ")
-        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid spare" && model.errorMessage == nil,
+        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Droid spare" && model.errorMessage == nil,
                    "Rename did not reach the GUI")
-        await model.renameAccount(duplicateID, to: "  ")
+        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.accountLabel == "Droid spare",
+                   "The owner's name did not label the account")
+        await model.renameAccount(duplicateID, to: "two\nlines")
         try expect(model.errorMessage?.contains("1 to 100 characters") == true
-                   && model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid spare",
-                   "An empty name was not refused")
+                   && model.status?.accounts.first { $0.id == duplicateID }?.identity.label == "Droid spare",
+                   "A bad name was not refused")
         model.errorMessage = nil
+        await model.renameAccount(duplicateID, to: "  ")
+        try expect(model.status?.accounts.first { $0.id == duplicateID }?.identity.label == nil
+                   && model.status?.accounts.first { $0.id == duplicateID }?.identity.accountID == "Droid duplicate",
+                   "An empty name did not go back to the automatic name")
         // Missions: listed under the default account's name, Resume and Start here write launch files.
         let project = droidRoot.appending(path: "project", directoryHint: .isDirectory)
         let mission = paths.droidHome.appending(path: "missions/abcd1234-synthetic", directoryHint: .isDirectory)
