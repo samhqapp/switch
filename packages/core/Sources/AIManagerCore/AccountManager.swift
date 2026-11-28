@@ -56,7 +56,8 @@ public actor AccountManager {
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             accounts = try values.decodeIfPresent([AccountRecord].self, forKey: .accounts) ?? []
-            labels = try values.decodeIfPresent([String: String].self, forKey: .labels) ?? [:]
+            // Only the unreleased first rename build wrote these; a malformed map is dropped, never fatal.
+            labels = (try? values.decodeIfPresent([String: String].self, forKey: .labels)) ?? [:]
             let decodedDefaults = try values.decodeIfPresent(
                 [String: UUID].self, forKey: .defaultAccountIDs)
             defaultAccountIDs = decodedDefaults ?? [:]
@@ -166,7 +167,8 @@ public actor AccountManager {
     public func status() throws -> ManagerStatus {
         let (registry, labels) = try lock.withLock {
             let registry = try loadRegistryLocked()
-            return (registry, loadLabelsLocked(registry))
+            // An unreadable names file shows automatic names; it never stops the account list.
+            return (registry, (try? loadLabelsLocked(registry)) ?? [:])
         }
         let codexAccounts = registry.accounts.filter { $0.identity.providerID == provider.id }
         let claudeAccounts = try claudeProfiles.accounts()
@@ -227,9 +229,8 @@ public actor AccountManager {
                 .map { $0.id.uuidString.lowercased() })
             let key = accountID.uuidString.lowercased()
             guard known.contains(key) else { throw AIManagerError.accountNotFound }
-            let saved = loadLabelsLocked(registry)
-            // Names of accounts that are gone (a delete that could not clear its name) are dropped on each write.
-            var labels = saved.filter { known.contains($0.key) }
+            let saved = try loadLabelsLocked(registry)
+            var labels = saved
             labels[key] = label
             guard labels != saved else { return }
             try saveLabels(labels)
@@ -484,6 +485,16 @@ public actor AccountManager {
         droidName: String = "Droid 1",
         allowRunningDroid: Bool = false,
         allowDuplicateDroid: Bool = false
+    ) async throws -> AccountLoginCheck {
+        // A sign-in again keeps the owner's name; every result below skips status().
+        var check = try await checkLogin(id: id, credentialChoice: credentialChoice, droidName: droidName,
+                                         allowRunningDroid: allowRunningDroid, allowDuplicateDroid: allowDuplicateDroid)
+        check.account = check.account.map(named)
+        return check
+    }
+
+    private func checkLogin(
+        id: UUID, credentialChoice: ConflictChoice?, droidName: String, allowRunningDroid: Bool, allowDuplicateDroid: Bool
     ) async throws -> AccountLoginCheck {
         try ensureNoRecovery()
         if try claudeProfiles.pending().contains(where: { $0.id == id }) {
@@ -2724,12 +2735,6 @@ extension AccountManager {
         guard Set(registry.accounts.map(\.id)).count == registry.accounts.count else {
             throw AIManagerError.invalidSource("The account registry contains duplicate identifiers.")
         }
-        // Names from the first rename build lived in accounts.json; move them to their own file on the first read.
-        if !registry.labels.isEmpty, !CoreSupport.entryExists(labelsURL) {
-            do { try saveLabels(registry.labels) } catch {
-                eventLog.record(.warn, area: "accounts", event: "names_not_moved", message: EventLog.errorName(error))
-            }
-        }
         var migratedCredential = false
         for index in registry.accounts.indices {
             let account = registry.accounts[index]
@@ -2833,7 +2838,10 @@ extension AccountManager {
 
     private func saveRegistry(_ registry: Registry) throws {
         // The registry no longer writes names; move the first rename build's names out before they are dropped.
-        if !registry.labels.isEmpty, !CoreSupport.entryExists(labelsURL) { try saveLabels(registry.labels) }
+        // Best effort: names that do not fit are dropped, and never block the registry write.
+        if !registry.labels.isEmpty, !CoreSupport.entryExists(labelsURL) {
+            try? saveLabels(registry.labels.filter { (try? Self.accountName($0.value)) == $0.value })
+        }
         try CoreSupport.atomicWrite(try encoder.encode(registry), to: registryURL, fileManager: fileManager)
     }
 
@@ -2843,8 +2851,8 @@ extension AccountManager {
 
     private static let labelsLimit = 1_024 * 1_024
 
-    /// Never throws: a bad names file is logged and skipped, so accounts still load with their automatic names.
-    private func loadLabelsLocked(_ registry: Registry) -> [String: String] {
+    /// Throws when the file is there but unreadable, so no write ever replaces names it could not read.
+    private func loadLabelsLocked(_ registry: Registry) throws -> [String: String] {
         guard CoreSupport.entryExists(labelsURL) else { return registry.labels }
         do {
             let values = try labelsURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
@@ -2856,7 +2864,7 @@ extension AccountManager {
         } catch {
             eventLog.record(.warn, area: "accounts", event: "names_unreadable", message: EventLog.errorName(error),
                             dedupe: true)
-            return [:]
+            throw AIManagerError.invalidSource("Switch can’t read its account names file, so no name was changed.")
         }
     }
 
@@ -2870,14 +2878,15 @@ extension AccountManager {
     }
 
     private func savedLabel(_ accountID: UUID) throws -> String? {
-        try lock.withLock { loadLabelsLocked(try loadRegistryLocked()) }[accountID.uuidString.lowercased()]
+        // Only for display: an unreadable names file shows the automatic name and never blocks a sign-in.
+        try lock.withLock { (try? loadLabelsLocked(try loadRegistryLocked())) ?? [:] }[accountID.uuidString.lowercased()]
     }
 
     /// Best effort, after the account is already gone: a failure is logged, never thrown.
     private func forgetLabel(_ accountID: UUID) {
         do {
             try lock.withLock {
-                var labels = loadLabelsLocked(try loadRegistryLocked())
+                var labels = try loadLabelsLocked(try loadRegistryLocked())
                 guard labels.removeValue(forKey: accountID.uuidString.lowercased()) != nil else { return }
                 try saveLabels(labels)
             }

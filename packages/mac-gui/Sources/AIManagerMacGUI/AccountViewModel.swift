@@ -766,16 +766,16 @@ final class AccountViewModel: ObservableObject {
                 }
                 accountLoginState = check.state
                 accountLoginMessage = check.message
-                // Set first: if the usage key below fails, Done still names this account, not the one selected before.
-                if let account = check.account { addedAccountID = account.id }
-                if session.providerID == .droid, let account = check.account, !droidAPIKey.isEmpty {
-                    try await manager.setDroidUsageAPIKey(accountID: account.id, apiKey: droidAPIKey)
-                    droidAPIKey = ""
-                }
                 if let account = check.account {
+                    addedAccountID = account.id
                     try await reloadStatus(using: manager)
                     selectedAccountID = account.id
                     pendingLoginSessions.removeAll { $0.id == session.id }
+                    // After the account is saved and selected, so a refused key leaves Ready on this account.
+                    if session.providerID == .droid, !droidAPIKey.isEmpty {
+                        try await manager.setDroidUsageAPIKey(accountID: account.id, apiKey: droidAPIKey)
+                        droidAPIKey = ""
+                    }
                     // The saved record carries the owner's name; the sign-in result does not.
                     let name = (status?.accounts.first { $0.id == account.id } ?? account).identity.accountLabel
                     let providerName = account.identity.providerID.guiName
@@ -1240,6 +1240,7 @@ final class AccountViewModel: ObservableObject {
                 recovery: "Open Backup before retrying if an interrupted operation is listed."
             ) {
                 importResult = try await manager.importAccount(plan: plan, decisions: conflictChoices)
+                addedAccountID = importResult?.account.id
                 try await reloadStatus(using: manager)
                 selectedAccountID = importResult?.account.id
             }
@@ -1267,6 +1268,7 @@ final class AccountViewModel: ObservableObject {
                 status = current
             }
             importResult = result
+            addedAccountID = result.account.id
             selectedAccountID = result.account.id
             notice = "Demo import completed in memory."
         }
@@ -2734,10 +2736,11 @@ final class AccountViewModel: ObservableObject {
 
     /// Done on the last add or import step: saves a changed name first. A refused name keeps the sheet open
     /// with the error, so the typed name is not lost.
-    func finishAddedAccount(_ accountID: UUID, name: String, draft: String) async {
+    /// Done on the last add or import step: names the account that step added, never the selected one.
+    func finishAddedAccount(name: String, draft: String) async {
         // A second Done while the rename runs must not close the sheet before the rename answers.
         guard !isBusy else { return }
-        if name.trimmingCharacters(in: .whitespacesAndNewlines) != draft {
+        if let accountID = addedAccountID, name.trimmingCharacters(in: .whitespacesAndNewlines) != draft {
             await renameAccount(accountID, to: name)
             guard errorMessage == nil else { return }
         }

@@ -378,16 +378,28 @@ final class DroidAccountTests: XCTestCase {
         let legacy = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
         let before = try await legacy.status()
         XCTAssertEqual(before.accounts.first { $0.id == first.id }?.identity.label, "Legacy name")
-        // The first read moves them into the names file, before anything rewrites accounts.json.
-        XCTAssertTrue(try String(contentsOf: labelsURL, encoding: .utf8).contains("Legacy name"))
         _ = try await legacy.reorderAccounts(before.accounts.map(\.id).reversed())
         XCTAssertFalse(try String(contentsOf: registryURL, encoding: .utf8).contains("Legacy name"))
         let after = try await legacy.status()
         XCTAssertEqual(after.accounts.first { $0.id == first.id }?.identity.label, "Legacy name")
+
+        // Malformed or oversized legacy names are dropped and never block status or a registry write.
+        for bad in [[first.id.uuidString.lowercased(): 7] as [String: Any],
+                    [first.id.uuidString.lowercased(): String(repeating: "x", count: 1_024 * 1_024 + 1)]] {
+            try? fm.removeItem(at: labelsURL)
+            registry = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: registryURL)) as? [String: Any])
+            registry["labels"] = bad
+            try JSONSerialization.data(withJSONObject: registry).write(to: registryURL)
+            let reader = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
+            let status = try await reader.status()
+            _ = try await reader.reorderAccounts(status.accounts.map(\.id).reversed())
+            let reread = try await reader.status()
+            XCTAssertNil(reread.accounts.first { $0.id == first.id }?.identity.label)
+        }
     }
 
-    /// A broken names file never breaks the account list; the next rename writes a good one.
-    func testABrokenNamesFileIsSkipped() async throws {
+    /// A broken names file never breaks the account list, and no rename overwrites names it could not read.
+    func testABrokenNamesFileIsSkippedAndNeverOverwritten() async throws {
         let manager = try manager()
         let (first, _) = try await accounts(manager)
         let labelsURL = paths.applicationSupport.appending(path: "account-labels.json")
@@ -395,13 +407,16 @@ final class DroidAccountTests: XCTestCase {
             try broken.write(to: labelsURL)
             let status = try await manager.status()
             XCTAssertNil(status.accounts.first { $0.id == first.id }?.identity.label)
+            do { _ = try await manager.renameAccount(first.id, to: "Lost"); XCTFail("Renamed over an unreadable names file") }
+            catch { guard case AIManagerError.invalidSource = error else { return XCTFail("Wrong error \(error)") } }
+            XCTAssertEqual(try Data(contentsOf: labelsURL), broken)
         }
-        let renamed = try await manager.renameAccount(first.id, to: "Fixed")
-        XCTAssertEqual(renamed.accounts.first { $0.id == first.id }?.identity.label, "Fixed")
-        // A name left by a delete that could not clear it is dropped on the next write.
-        try JSONSerialization.data(withJSONObject: [UUID().uuidString.lowercased(): "Gone"]).write(to: labelsURL)
-        _ = try await manager.renameAccount(first.id, to: "Again")
-        XCTAssertFalse(try String(contentsOf: labelsURL, encoding: .utf8).contains("Gone"))
+        // A name whose account this build cannot list (a provider missing from the catalog) is kept.
+        let other = UUID().uuidString.lowercased()
+        try JSONSerialization.data(withJSONObject: [other: "Kept"]).write(to: labelsURL)
+        _ = try await manager.renameAccount(first.id, to: "Fixed")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: labelsURL)) as? [String: String])
+        XCTAssertEqual(saved, [other: "Kept", first.id.uuidString.lowercased(): "Fixed"])
     }
 
     /// Signing in again keeps working for a Droid name that today's name rules refuse.

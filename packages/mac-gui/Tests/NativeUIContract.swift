@@ -2946,7 +2946,7 @@ enum AIManagerNativeContract {
       let day = data.yearDays.indices.last { data.yearTotals[$0] > 0 } ?? 0
       let input = DemoData.usageDay(data.yearDays[day], points: snapshot.points)
       let detail = OverviewDayDetail.make(
-        day: data.yearDays[day], tokens: data.yearTotals[day], input: input, accounts: accounts, hideEmails: false)
+        day: data.yearDays[day], tokens: data.yearTotals[day], input: input, accounts: accounts)
       let directory = URL(fileURLWithPath: path)
       try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
@@ -3137,7 +3137,7 @@ enum AIManagerNativeContract {
         id: "/codex/t1.jsonl", threadID: "t1", title: "Fix the parser", preview: "", workingDirectory: "/work/app",
         updatedAt: Date(), archived: false, messageCount: 2, fileByteCount: 10,
         source: URL(fileURLWithPath: "/codex/t1.jsonl"), unreadableRecordCount: 0)])
-    let sheet = OverviewDayDetail.make(day: "2026-10-03", tokens: 1_200, input: dayInput, accounts: [], hideEmails: false)
+    let sheet = OverviewDayDetail.make(day: "2026-10-03", tokens: 1_200, input: dayInput, accounts: [])
     expect(OverviewDay.title("2026-10-03") == "Saturday, October 3" && sheet?.cost == 2 && sheet?.byCost == true
       && sheet?.sessions?.count == 3 && sheet?.byModel.map(\.id) == ["gpt-5", "sonnet"] && sheet?.byAccount.count == 2,
       "The day sheet totals or cost split are wrong")
@@ -3148,11 +3148,11 @@ enum AIManagerNativeContract {
       && rows["claude-code:c1"]?.chatID == nil && rows["claude-code:c1"]?.removed == false
       && rows["claude-code:c1"]?.tool == "Claude Code",
       "The day sheet does not mark a missing transcript as removed or open an existing one")
-    expect(OverviewDayDetail.make(day: "2026-10-03", tokens: 0, input: dayInput, accounts: [], hideEmails: false) == nil
+    expect(OverviewDayDetail.make(day: "2026-10-03", tokens: 0, input: dayInput, accounts: []) == nil
       && OverviewDayDetail.make(day: "2026-10-03", tokens: 5,
-        input: OverviewDayInput(points: dayInput.points, sessions: nil, threads: [:]), accounts: [], hideEmails: false)?.sessions == nil
+        input: OverviewDayInput(points: dayInput.points, sessions: nil, threads: [:]), accounts: [])?.sessions == nil
       && OverviewDayDetail.make(day: "2026-10-03", tokens: 5,
-        input: OverviewDayInput(points: dayInput.points, sessions: [], threads: [:]), accounts: [], hideEmails: false)?.sessions == nil,
+        input: OverviewDayInput(points: dayInput.points, sessions: [], threads: [:]), accounts: [])?.sessions == nil,
       "A zero day opens a sheet, or a day with no session data lists sessions")
     // A zero day between two busy days stays on its baseline: the curve never dips below it.
     var curve = Path()
@@ -3232,7 +3232,7 @@ enum AIManagerNativeContract {
       && removed.yearTokens == 120 && !removed.ridgeSummary.isEmpty,
       "Overview or Trends lost the last removed account's history or provider")
     let removedDay = OverviewDayDetail.make(day: "2026-10-03", tokens: 120,
-      input: OverviewDayInput(points: removedHistory.points, sessions: nil, threads: [:]), accounts: [], hideEmails: false)
+      input: OverviewDayInput(points: removedHistory.points, sessions: nil, threads: [:]), accounts: [])
     expect(removedDay?.tokens == 120 && removedDay?.cost == 3.5
       && removedDay?.byAccount.first?.label == "Removed account" && removedDay?.byAccount.first?.service == "openrouter",
       "The day sheet lost a removed account's statistics or provider")

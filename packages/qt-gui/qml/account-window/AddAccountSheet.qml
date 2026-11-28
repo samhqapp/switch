@@ -132,7 +132,7 @@ Window {
     if (choice) p.credentialChoice = choice
     if (providerID === "droid") { if (fields.name) p.droidName = String(fields.name).trim(); if (fields.key) p.droidAPIKey = fields.key }
     call("login.check", p, function (d) { return "Couldn’t complete sign-in. " + d + " Finish the " + name + " sign-in and choose Check Now again." },
-         function (r) { if (r.login) sh.login = r.login; if (r.login && r.login.state === "completed") sh.finish(r.accountID || sh.boundID, r.login.message || "") })
+         function (r) { if (r.login) sh.login = r.login; if (r.login && r.login.state === "completed") sh.finish(r.accountID || sh.boundID, r.login.message || ""); sh.err = r.error || "" })   // error: a refused usage key; the account is saved
   }
   function finish(id, message) { login = null; doneID = id || ""; doneMessage = message; step = 3; if (doneID) ctl.select(doneID) }
   // Done on step 3: saves a changed name first; a refused name keeps the sheet open with the error.

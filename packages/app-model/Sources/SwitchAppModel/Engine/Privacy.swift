@@ -68,7 +68,7 @@ public enum PrivacyText {
 
     private static let pattern = try? NSRegularExpression(
         // Unicode letters and digits, so `josé@exämple.com` is hidden too.
-        pattern: #"[\p{L}\p{M}\p{N}.!#$%&'*+/=?^_`{|}~•\-]+@[\p{L}\p{M}\p{N}\-]+(?:\.[\p{L}\p{M}\p{N}\-]+)+"#)
+        pattern: #"[\p{L}\p{M}\p{N}\p{S}.!#$%&'*+/=?^_`{|}~•\-]+@[\p{L}\p{M}\p{N}\-]+(?:\.[\p{L}\p{M}\p{N}\-]+)+"#)
 
     /// Every email inside `text`, rewritten by the settings. Privacy mode wins over the other two.
     public static func display(_ text: String, _ settings: PrivacySettings) -> String {
@@ -84,15 +84,18 @@ public enum PrivacyText {
         return result
     }
 
-    /// A Droid question's text. Its name is the owner's own (a custom name or the Droid account name), so it is never
-    /// masked; Privacy mode swaps it for a made-up name. The hint is Droid's own masked email.
+    /// A Droid question's text. Its name is shown as a Droid row shows its name: only a full email inside it is
+    /// hidden, and Privacy mode swaps it for a made-up name.
     public static func describe(_ error: DroidAccountError, _ settings: PrivacySettings) -> String {
-        guard settings.privacyMode else { return error.localizedDescription }
+        var plain = settings
+        plain.privacyMode = false
+        func name(_ text: String) -> String { settings.privacyMode ? fakeName(seed: text) : display(text, plain) }
         switch error {
-        case .confirmSignIn(let name): return DroidAccountError.confirmSignIn(fakeName(seed: name)).localizedDescription
-        case .duplicateIdentity(let name, let hint):
-            return DroidAccountError.duplicateIdentity(name: fakeName(seed: name), hint: display(hint, settings))
-                .localizedDescription
+        case .confirmSignIn(let text): return DroidAccountError.confirmSignIn(name(text)).localizedDescription
+        case .duplicateIdentity(let text, let hint):
+            // The hint is Droid's own masked email, so only Privacy mode rewrites it.
+            let hint = settings.privacyMode ? display(hint, settings) : hint
+            return DroidAccountError.duplicateIdentity(name: name(text), hint: hint).localizedDescription
         default: return error.localizedDescription
         }
     }
@@ -103,8 +106,10 @@ public enum PrivacyText {
         guard !settings.privacyMode else { return "" }
         if let label = identity.label { return label }
         // A Droid row shows "name · email"; the name part is what the owner typed.
-        let shown = identity.providerID == .droid ? identity.accountID ?? "" : label(identity, settings)
-        return shown.contains("@") ? "" : shown
+        let shown = identity.providerID == .droid ? identity.accountID ?? ""
+            : identity.email == nil ? label(identity, settings) : ""
+        // A full email never starts the field; a Droid name such as "Team@HQ" does.
+        return pattern?.firstMatch(in: shown, range: NSRange(shown.startIndex..., in: shown)) == nil ? shown : ""
     }
 
     /// The account label (settings.md 5.5).

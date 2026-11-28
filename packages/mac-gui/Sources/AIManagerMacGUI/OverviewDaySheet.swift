@@ -52,7 +52,7 @@ struct OverviewDayDetail: Equatable {
 
   /// A zero-token day has no sheet.
   static func make(
-    day: String, tokens: Int64, input: OverviewDayInput, accounts: [AccountRecord], hideEmails: Bool
+    day: String, tokens: Int64, input: OverviewDayInput, accounts: [AccountRecord]
   ) -> OverviewDayDetail? {
     guard tokens > 0 else { return nil }
     let points = input.points.filter { $0.day == day }
@@ -94,9 +94,7 @@ struct OverviewDayDetail: Equatable {
       ranks[sum.service] = rank + 1
       let label: String
       if let record = named[key] {
-        let text = record.identity.accountLabel
-        label = EmailPrivacy.isPrivacyMode() || record.identity.label != nil
-          ? text : EmailPrivacy.display(text, hide: hideEmails, privacy: false)
+        label = record.identity.accountLabel   // already masked by the stored privacy settings
       } else if key.hasPrefix("service:") {
         label = providerName(sum.service)
       } else if let shared = sharedName(key) {
@@ -206,11 +204,12 @@ struct OverviewDaySheet: View {
     .frame(width: Self.size.width, height: Self.size.height)
     .focusEffectDisabled(!AIMFocus.showsSystemRings)
     .onExitCommand(perform: close)
-    .task(id: privacyMode) {
+    // Rebuild on any change to how a name shows: a rename, Hide email addresses, or Privacy mode.
+    .task(id: [String(privacyMode), String(hideEmails)] + accounts.map(\.identity.accountLabel)) {
       let input = await load(pick.day)
       guard !Task.isCancelled else { return }
       detail = OverviewDayDetail.make(
-        day: pick.day, tokens: pick.tokens, input: input, accounts: accounts, hideEmails: hideEmails)
+        day: pick.day, tokens: pick.tokens, input: input, accounts: accounts)
     }
   }
 

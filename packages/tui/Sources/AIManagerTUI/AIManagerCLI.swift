@@ -689,6 +689,8 @@ struct AIManagerCLI {
         menu: TerminalMenu,
         usageCache: CodexUsageStatisticsCache?
     ) async throws -> String? {
+        // The menu's questions name accounts the way its rows do, Privacy mode included.
+        func displayName(_ identity: AccountIdentity) -> String { menu.accountName(identity) }
         switch action {
         case .setDefault:
             let result: SwitchResult
@@ -1697,7 +1699,7 @@ private struct TerminalMenu {
         return .init(session: bucket.primary, weekly: bucket.secondary)
     }
 
-    private func accountName(_ identity: AccountIdentity) -> String { PrivacyText.label(identity, privacy) }
+    func accountName(_ identity: AccountIdentity) -> String { PrivacyText.label(identity, privacy) }
 
     private static func timestamp(now: Date = Date()) -> String {
         let formatter = DateFormatter()

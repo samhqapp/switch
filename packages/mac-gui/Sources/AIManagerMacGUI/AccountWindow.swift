@@ -1216,9 +1216,8 @@ struct AddAccountFlow: View {
   }
 
   private func finish() {
-    guard let id = model.addedAccountID else { return model.closeAccountModal() }
     let (name, draft) = (accountName, draftName)
-    Task { await model.finishAddedAccount(id, name: name, draft: draft) }
+    Task { await model.finishAddedAccount(name: name, draft: draft) }
   }
 }
 
@@ -1552,7 +1551,7 @@ private struct ImportResultPage: View {
 
   private func finish() {
     let (name, draft) = (accountName, draftName)
-    Task { await model.finishAddedAccount(result.account.id, name: name, draft: draft) }
+    Task { await model.finishAddedAccount(name: name, draft: draft) }
   }
 }
 

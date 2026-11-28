@@ -29,7 +29,7 @@ function accounts(query, rows, names) {
   var ts = terms(query)
   if (ts.length === 0) return []
   return (rows || []).filter(function (r) {
-    var hay = fold([r.label, r.id, names[r.providerID] || r.providerID].join(" "))
+    var hay = fold([r.realLabel, r.id, names[r.providerID] || r.providerID].join(" "))
     return ts.every(function (t) { return hay.indexOf(t) >= 0 })
   })
 }

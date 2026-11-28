@@ -139,5 +139,15 @@ extension AppEngineAccountsTests {
         XCTAssertEqual(PrivacyText.display("josé@example.com", hide), "j••••@example.com")
         XCTAssertEqual(PrivacyText.display("Signed in as ada@exämple.de.", hide), "Signed in as a••••@exämple.de.")
         XCTAssertFalse(PrivacyText.display("josé@example.com", PrivacySettings(privacyMode: true)).contains("josé"))
+        XCTAssertEqual(PrivacyText.display("ada😀@example.com", hide), "a••••@example.com")
+    }
+
+    /// A Droid name the owner typed starts the Rename field, unless it is a full email.
+    func testDroidRenameDraft() {
+        let hide = PrivacySettings(hideEmails: true)
+        for (name, draft) in [("Team@HQ", "Team@HQ"), ("Droid 1", "Droid 1"), ("ada@example.com", "")] {
+            let droid = AccountIdentity(providerID: .droid, email: "a***@example.com", accountID: name, authMode: .chatGPT)
+            XCTAssertEqual(PrivacyText.renameDraft(droid, hide), draft)
+        }
     }
 }
