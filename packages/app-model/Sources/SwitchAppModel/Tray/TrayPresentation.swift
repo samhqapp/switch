@@ -274,8 +274,19 @@ public enum TrayPresentation {
         if words.count > 1, words.last?.lowercased() == "credits" {
             return WindowName(pool: words.dropLast().joined(separator: " "), label: "Credits")
         }
-        if title.isEmpty, let minutes { return WindowName(pool: nil, label: minutes == 300 ? "Session" : "Weekly") }
+        if title.isEmpty, let minutes { return WindowName(pool: nil, label: periodLabel(minutes: minutes)) }
         return WindowName(pool: nil, label: title)
+    }
+
+    /// An untitled window's name from its real length, the same period the reminder classifies:
+    /// 300 minutes is Session, 6 to 8 days Weekly, 27 to 31 days Monthly, else "N-day window".
+    public static func periodLabel(minutes: Int) -> String {
+        if minutes == 300 { return "Session" }
+        switch UsageReminder.kind(of: .init(title: "", used: nil, resetsAt: nil, minutes: minutes)) {
+        case .weekly: return "Weekly"
+        case .monthly: return "Monthly"
+        case nil: return minutes % 1_440 == 0 ? "\(minutes / 1_440)-day window" : "\(minutes / 60)-hour window"
+        }
     }
 
     /// A window title as people read it: the 5-hour window is "Session" ("Core 5-hour" reads "Core Session").

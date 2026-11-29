@@ -97,10 +97,10 @@ public enum UsageReminder {
         }
     }
 
-    /// Windows of one kind whose resets are within the tolerance are one window shown twice (Ollama's monthly
-    /// allowance is both a window and a cost row).
+    /// One window shown twice: the same period, the same reset, and the same used share (Ollama's monthly
+    /// allowance is both a window and a cost row). Two MiniMax or Cursor quotas with one reset stay apart.
     static func sameWindow(_ a: Hit, _ b: Hit) -> Bool {
-        a.kind == b.kind && abs(a.resetsAt.timeIntervalSince(b.resetsAt)) < resetTolerance
+        a.kind == b.kind && a.used == b.used && abs(a.resetsAt.timeIntervalSince(b.resetsAt)) < resetTolerance
     }
 
     /// The one rule the menu bar and the popover both use: the window that resets soonest among those inside

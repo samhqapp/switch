@@ -158,7 +158,7 @@ enum MenuBarPresentation {
     if words.count > 1, words.last?.lowercased() == "credits" {
       return WindowName(pool: words.dropLast().joined(separator: " "), label: "Credits")
     }
-    if title.isEmpty, let minutes { return WindowName(pool: nil, label: minutes == 300 ? "Session" : "Weekly") }
+    if title.isEmpty, let minutes { return WindowName(pool: nil, label: TrayPresentation.periodLabel(minutes: minutes)) }
     return WindowName(pool: nil, label: title)
   }
 

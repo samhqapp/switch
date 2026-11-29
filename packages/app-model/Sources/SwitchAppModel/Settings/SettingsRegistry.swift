@@ -133,7 +133,7 @@ public enum SettingsRegistry {
             key("menuBarHiddenServices", .stringArray, .array([]), .kept),
             key("menuBarHiddenAccounts", .stringArray, .array([]), .kept),
             key("menuBarExpandedAccount", .string, nil, .kept),
-            key(UsageReminder.hiddenKey, .stringArray, .array([]), .kept),
+            key(UsageReminder.hiddenKey, .stringArray, .array([]), .settings),
             key("chat.selectedID", .string, nil, .kept),
             key("chat.threadQuery", .string, .string(""), .kept),
             key("chat.messageQuery", .stringArray, nil, .kept),
