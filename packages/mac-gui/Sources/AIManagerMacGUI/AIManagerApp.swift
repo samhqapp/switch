@@ -290,7 +290,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
 
     private func switchAccountFromMenuBar(_ accountID: UUID) async throws {
         guard let account = model.status?.accounts.first(where: {
-            $0.id == accountID && Self.canSwitch($0)
+            $0.id == accountID && MenuBarAccountBuilder.canSwitch($0)
         }) else {
             throw MenuBarActionError.accountUnavailable
         }
@@ -312,44 +312,8 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         let providerUsage = providerUsage ?? model.providerUsage
         let result = MenuBarSnapshot(
             accounts: status.accounts.map { account in
-                let providerID = account.identity.providerID
-                let isCodex = providerID == .codex
-                let state = providerUsage[account.id]
-                // Claude profiles join once their usage arrives; other providers always have a spec.
-                let supportsUsage = isCodex || providerID == .droid || ProviderCatalog.spec(providerID) != nil
-                    || state?.usage != nil
-                let showsUsage = supportsUsage && MenuBarUsagePreferences.showsUsage(for: account.id)
-                let usage: MenuBarUsageSnapshot?
-                if !showsUsage {
-                    usage = nil
-                } else if isCodex {
-                    usage = menuBarUsage(
-                        for: account.id,
-                        status: status,
-                        usageSnapshots: usageSnapshots,
-                        dailyUsage: dailyUsage,
-                        apiPrice: apiPrice)
-                } else if let providerUsage = state?.usage, state?.needsSignIn != true,
-                          account.verification.state != .needsSignIn {
-                    usage = MenuBarUsageSnapshot(
-                        providerUsage: HiddenUsageRows.applying(to: providerUsage, for: account.id))
-                } else {
-                    usage = nil
-                }
-                var snapshot = MenuBarAccountSnapshot(
-                    id: account.id,
-                    identity: account.identity.notificationLabel,
-                    detail: Self.accountDetail(account),
-                    isVerified: Self.canSwitch(account),
-                    isActive: status.isDefault(account),
-                    usage: usage,
-                    showsUsage: showsUsage,
-                    providerID: providerID, identityIsFormatted: true,
-                    needsDroidAccess: providerID == .droid && state?.needsKeychainAccess == true,
-                    realName: account.identity.realAccountLabel)
-                snapshot.barChoices = MenuBarBarPreferences.choices(for: providerID)
-                snapshot.reminder = MenuBarReminder.hit(snapshot)
-                return snapshot
+                MenuBarAccountBuilder.account(account, status: status, providerUsage: providerUsage,
+                    usageSnapshots: usageSnapshots, dailyUsage: dailyUsage, apiPrice: apiPrice)
             },
             lastRefreshedAt: (usageSnapshots.values.map(\.fetchedAt)
                 + providerUsage.values.compactMap { $0.usage?.fetchedAt }).max(),
@@ -380,46 +344,6 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         timer.tolerance = 5
         RunLoop.main.add(timer, forMode: .common)
         reminderTimer = timer
-    }
-
-    private func menuBarUsage(
-        for accountID: UUID,
-        status: ManagerStatus,
-        usageSnapshots: [UUID: CodexAccountUsageSnapshot],
-        dailyUsage: [UUID: [CodexDailyUsageSnapshot]],
-        apiPrice: CodexAPIPrice?
-    ) -> MenuBarUsageSnapshot? {
-        guard status.accounts.first(where: { $0.id == accountID })?.verification.state != .needsSignIn,
-              let snapshot = usageSnapshots[accountID],
-              let limits = snapshot.rateLimits,
-              let bucket = limits.defaultBucket ?? limits.buckets.sorted(by: { $0.key < $1.key }).first?.value else { return nil }
-        let rows = dailyUsage[accountID] ?? snapshot.dailyUsage
-        let period = MenuBarTokenPeriod.selected()
-        return MenuBarUsageSnapshot(
-            bucket: bucket,
-            additionalBuckets: limits.buckets,
-            extras: snapshot.extras,
-            fetchedAt: snapshot.fetchedAt,
-            tokenPeriodLabel: rows.isEmpty ? nil : period.summaryLabel,
-            tokens: rows.isEmpty ? nil : period.tokens(in: rows, usage: snapshot),
-            apiPrice: apiPrice)
-    }
-
-    private static func accountDetail(_ account: AccountRecord) -> String {
-        let workspace = account.identity.workspaceID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [account.identity.providerID.guiName, workspace]
-            .compactMap { value in
-                guard let value, !value.isEmpty else { return nil }
-                return value
-            }
-            .joined(separator: " · ")
-    }
-
-    private static func canSwitch(_ account: AccountRecord) -> Bool {
-        switch account.verification.state {
-        case .imported, .verifiedLocally, .verifiedWithCodex: return true
-        case .needsSignIn, .unsupported: return false
-        }
     }
 
 }

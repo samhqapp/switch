@@ -297,9 +297,9 @@ struct ProviderUsagePanel: View {
 
   private var provider: ProviderID { account.identity.providerID }
 
-  private func save(_ new: MenuBarBarChoices) {
-    choices = new
-    MenuBarBarPreferences.set(new, for: provider)
+  /// Edits the stored picks as they are now, never this view's copy.
+  private func save(_ change: (MenuBarBarChoices) -> MenuBarBarChoices) {
+    choices = AtAGlance.update(provider, change)
   }
 
   var body: some View {
@@ -337,7 +337,7 @@ struct ProviderUsagePanel: View {
     groupedMeters(HiddenUsageRows.visible(usage.windows, hidden: HiddenUsageRows.parse(hiddenRaw), id: \.id), live: true)
 
     if let cost = usage.cost, ProviderCostRow.hasContent(cost) {
-      ProviderCostRow(cost: cost)
+      ProviderCostRow(cost: cost, hasWindows: !usage.windows.isEmpty)
     }
 
     ForEach(usage.charts, id: \.id) { chart in
@@ -362,7 +362,8 @@ struct ProviderUsagePanel: View {
     ForEach(groups, id: \.pool) { group in
       if groups.count > 1 {
         UsageGroupTitle(name: AtAGlance.name(group.pool, provider: provider, choices), provider: provider) {
-          save(AtAGlance.rename(group.pool, to: $0, choices))
+          let name = $0
+          save { AtAGlance.rename(group.pool, to: name, $0) }
         }
         .dropDestination(for: String.self) { items, _ in moveBar(items, to: group.pool) }
       }
@@ -378,17 +379,14 @@ struct ProviderUsagePanel: View {
                 Task { await model.refreshProviderUsage(accountID: account.id) }
               }
           }
-          .contentShape(Rectangle())
-          .draggable(AtAGlance.barPrefix + window.title) {
-            UsageDragChip(title: TrayPresentation.displayTitle(window.title), adds: true)
-          }
+          .usageBarDrag(window.title)
           .dropDestination(for: String.self) { items, _ in moveBar(items, to: group.pool) }
         } else {
           ProviderWindowMeter(window: window, providerID: provider, now: Date())
         }
       }
     }
-    Button { save(AtAGlance.newGroup(choices)) } label: { Label("New group", systemImage: "plus") }
+    Button { save(AtAGlance.newGroup) } label: { Label("New group", systemImage: "plus") }
       .buttonStyle(.plain).foregroundStyle(AIMTheme.blue)
       .disabled(!live)  // shown while empty too, so the section keeps its height
   }
@@ -396,17 +394,16 @@ struct ProviderUsagePanel: View {
   /// A Usage bar dropped on a group joins it; an At a glance bar dropped anywhere on Usage leaves the card.
   private func moveBar(_ items: [String], to pool: String) -> Bool {
     if let title = items.first.flatMap({ AtAGlance.title($0, AtAGlance.barPrefix) }) {
-      save(AtAGlance.move(title, to: pool, choices))
+      save { AtAGlance.move(title, to: pool, $0) }
       return true
     }
     return removeFromCard(items)
   }
 
   private func removeFromCard(_ items: [String]) -> Bool {
-    guard hasUsage, let usage, let glance = AtAGlance.account(account.id, provider, usage, choices),
-          let title = items.first.flatMap({ AtAGlance.title($0, AtAGlance.glancePrefix) }) else { return false }
-    save(AtAGlance.remove(title, glance))
-    return true
+    let done = AtAGlance.removeFromCard(items, account, model)
+    if done { choices = MenuBarBarPreferences.choices(for: provider) }
+    return done
   }
 
   @ViewBuilder private func status(_ usage: ProviderUsage) -> some View {
@@ -540,7 +537,15 @@ struct ProviderWindowMeter: View {
 
 struct ProviderCostRow: View {
   let cost: UsageCost
+  /// The popover shows "Balance" as its own bar only beside usage windows.
+  var hasWindows = false
   @AppStorage(ResetDisplay.exactKey) private var resetIsExact = false
+
+  /// The popover's bar names for these rows, as `MenuBarUsageSnapshot(providerUsage:)` makes them.
+  private var creditsKey: String? {
+    guard cost.used != nil, (cost.limit ?? 0) > 0 else { return nil }
+    return "\(cost.period ?? "Monthly") credits"
+  }
 
   static func hasContent(_ cost: UsageCost) -> Bool {
     cost.used != nil || cost.balance != nil || cost.limit != nil
@@ -551,12 +556,14 @@ struct ProviderCostRow: View {
       VStack(spacing: AIMTheme.rowSpacing) {
         if let used = cost.used {
           UsageFact(label: cost.period.map { "Spent · \($0)" } ?? "Spent", value: spent(used))
+            .usageBarDrag(creditsKey)
         } else if let limit = cost.limit {
           UsageFact(label: cost.period.map { "Limit · \($0)" } ?? "Limit",
                     value: Fmt.money(limit, currency: cost.currency))
         }
         if let balance = cost.balance {
           UsageFact(label: "Balance", value: Fmt.money(balance, currency: cost.currency))
+            .usageBarDrag(hasWindows ? "Balance" : nil)
         }
         if let reset = cost.resetsAt {
           UsageFact(label: "Resets", value: UsageResetLabel.text(

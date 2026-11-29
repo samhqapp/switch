@@ -196,11 +196,12 @@ enum MenuBarPresentation {
       return expanded ? all : collapsed(all)
     }
     let rows = arranged(rows, choices)
-    let firstTwo = Set(collapsed(grouped(rows)).filter { !$0.isHeading }.compactMap(\.key))
+    let atGlance = glanceKeys(rows.compactMap(\.key),
+      firstTwo: collapsed(grouped(rows)).filter { !$0.isHeading }.compactMap(\.key), choices)
     let kept: [Line] = rows.compactMap { row in
       var row = row
-      let key = row.key ?? ""
-      row.atGlance = choices.glance[key] ?? firstTwo.contains(key)
+      guard let key = row.key else { return row }  // a lone balance has no key and always shows
+      row.atGlance = atGlance.contains(key)
       return row.atGlance || choices.expanded[key] ?? true ? row : nil
     }
     let lines = grouped(kept).map { line -> Line in
@@ -211,6 +212,16 @@ enum MenuBarPresentation {
       return heading
     }
     return expanded ? lines : lines.filter(\.atGlance)
+  }
+
+  /// The bars at a glance: the stored pick list where those bars are reported now, else the first two.
+  /// Picks from before the list (one switch per bar) still apply until the list is written.
+  static func glanceKeys(_ reported: [String], firstTwo: [String], _ choices: MenuBarBarChoices) -> Set<String> {
+    if !choices.order.isEmpty {
+      let picked = choices.order.filter(reported.contains)
+      return Set(picked.isEmpty ? firstTwo : picked)
+    }
+    return Set(reported.filter { choices.glance[$0] ?? firstTwo.contains($0) })
   }
 
   /// A moved bar takes its new Usage group, and bars follow the At a glance card's order.
@@ -601,21 +612,10 @@ struct MenuBarRow: View, Equatable {
   }
 
   private func labelText(_ label: String, help: String? = nil) -> some View {
-    Text(label).aimText(.secondary, tint: P.secondaryInk)
-      .fixedSize(horizontal: true, vertical: false)
-      .uiLint(.align("menuBarUsageLabelInk", .start))
-      .frame(width: P.labelColumnWidth(account, expanded: isExpanded), alignment: .leading)
-      .uiLint(.align("menuBarUsageLabels", .start)).help(help.map { "\(label)\n\($0)" } ?? label)
+    MenuBarLine.labelText(label, help: help, width: P.labelColumnWidth(account, expanded: isExpanded))
   }
 
-  /// A value without a bar: it starts at the bar column's left edge, one line, tail-truncated.
-  private func valueText(_ value: String) -> some View {
-    Text(value).aimText(.secondary, tint: P.secondaryInk).monospacedDigit()
-      .lineLimit(1).truncationMode(.tail)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .uiLint(.align(P.valueGroup(account), .start))
-      .help(value)
-  }
+  private func valueText(_ value: String) -> some View { MenuBarLine.valueText(value, account) }
 
   private var header: some View {
     HStack(spacing: P.tileSpacing) {
@@ -705,6 +705,50 @@ struct MenuBarRow: View, Equatable {
   }
 
   private func lineView(_ line: P.Line) -> some View {
+    MenuBarLine(line: line, account: account, now: now, showsUsed: showsUsed,
+      labelWidth: P.labelColumnWidth(account, expanded: isExpanded), barsVisible: barsVisible)
+  }
+}
+
+/// One usage line of a popover row: a pool heading, a balance, or a bar with its percent and reset.
+/// The At a glance card draws its rows with it too, so both read the same.
+struct MenuBarLine: View {
+  let line: MenuBarPresentation.Line
+  let account: MenuBarAccountSnapshot
+  let now: Date
+  let showsUsed: Bool
+  let labelWidth: CGFloat
+  var barsVisible = true
+
+  @AppStorage(ResetDisplay.exactKey) private var exact = false
+  @AppStorage(ResetDisplay.hourFormatKey) private var hourFormat = HourFormat.auto.rawValue
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  private typealias P = MenuBarPresentation
+
+  static func labelText(_ label: String, help: String? = nil, width: CGFloat) -> some View {
+    Text(label).aimText(.secondary, tint: P.secondaryInk)
+      .fixedSize(horizontal: true, vertical: false)
+      .uiLint(.align("menuBarUsageLabelInk", .start))
+      .frame(width: width, alignment: .leading)
+      .uiLint(.align("menuBarUsageLabels", .start)).help(help.map { "\(label)\n\($0)" } ?? label)
+  }
+
+  /// A value without a bar: it starts at the bar column's left edge, one line, tail-truncated.
+  static func valueText(_ value: String, _ account: MenuBarAccountSnapshot) -> some View {
+    Text(value).aimText(.secondary, tint: P.secondaryInk).monospacedDigit()
+      .lineLimit(1).truncationMode(.tail)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .uiLint(.align(P.valueGroup(account), .start))
+      .help(value)
+  }
+
+  private func labelText(_ label: String, help: String?) -> some View {
+    Self.labelText(label, help: help, width: labelWidth)
+  }
+
+  private func valueText(_ value: String) -> some View { Self.valueText(value, account) }
+
+  var body: some View {
     HStack(spacing: 6) {
       if line.isHeading, let pool = line.label {
         // A pool heading spans the row; it never widens the label column.
@@ -753,7 +797,9 @@ struct MenuBarRow: View, Equatable {
     }
     .frame(height: P.lineHeight)
   }
+}
 
+extension MenuBarRow {
   @ViewBuilder private var menu: some View {
     if P.showsSwitch(account) {
       Button("Switch") { store.select(account) }.disabled(!canSwitch)

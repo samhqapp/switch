@@ -111,6 +111,19 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
       providerWindows: reported)
   }
 
+  /// The bucket the popover's Codex bars come from: the default one, else the first by key.
+  static func mainBucket(_ limits: CodexRateLimitsSnapshot) -> CodexRateLimitBucketSnapshot? {
+    limits.defaultBucket ?? limits.buckets.sorted(by: { $0.key < $1.key }).first?.value
+  }
+
+  /// A Codex account's bars, as the popover and the At a glance card both show them.
+  init?(codex snapshot: CodexAccountUsageSnapshot, tokenPeriodLabel: String? = nil, tokens: Int64? = nil,
+        apiPrice: CodexAPIPrice? = nil) {
+    guard let limits = snapshot.rateLimits, let bucket = Self.mainBucket(limits) else { return nil }
+    self.init(bucket: bucket, additionalBuckets: limits.buckets, extras: snapshot.extras,
+      fetchedAt: snapshot.fetchedAt, tokenPeriodLabel: tokenPeriodLabel, tokens: tokens, apiPrice: apiPrice)
+  }
+
   init?(
     bucket: CodexRateLimitBucketSnapshot,
     additionalBuckets: [String: CodexRateLimitBucketSnapshot] = [:],

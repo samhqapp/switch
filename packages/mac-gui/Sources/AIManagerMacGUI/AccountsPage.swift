@@ -221,6 +221,7 @@ private struct AccountDetail: View {
   var body: some View {
     AIMDetailPage {
       if account.identity.providerID == .codex {
+        ProviderGlancePanel(account: account, model: model)
         AccountUsagePanel(account: account, model: model)
       } else if ProviderUsagePanel.applies(to: account, in: model) {
         ProviderGlancePanel(account: account, model: model)
@@ -791,6 +792,7 @@ private struct AccountUsagePanel: View {
             bucket: item.value,
             fallbackName: item.key,
             accountID: account.id,
+            isMain: item.value == snapshot?.rateLimits.flatMap(MenuBarUsageSnapshot.mainBucket),
             refresh: { Task { await model.refreshUsage(accountID: account.id) } }
           )
         }
@@ -799,6 +801,7 @@ private struct AccountUsagePanel: View {
           MonthlyCreditsRow(accountID: account.id, credits: monthlyCredits) {
             Task { await model.refreshUsage(accountID: account.id) }
           }
+          .usageBarDrag(monthlyCredits.window.title)
         }
 
         HiddenUsageRowsNote(
@@ -822,6 +825,7 @@ private struct AccountUsagePanel: View {
         }
       }
     }
+    .dropDestination(for: String.self) { items, _ in AtAGlance.removeFromCard(items, account, model) }
     if let snapshot {
       let accountFacts = UsagePresentation.accountFacts(snapshot)
       let summaryFacts = UsagePresentation.summaryFacts(snapshot.usage)
@@ -877,13 +881,15 @@ private struct UsageBucket: View {
   let bucket: CodexRateLimitBucketSnapshot
   let fallbackName: String
   let accountID: UUID
+  let isMain: Bool
   let refresh: () -> Void
   @AppStorage private var hiddenRaw: String
 
   init(
-    bucket: CodexRateLimitBucketSnapshot, fallbackName: String, accountID: UUID,
+    bucket: CodexRateLimitBucketSnapshot, fallbackName: String, accountID: UUID, isMain: Bool,
     refresh: @escaping () -> Void
   ) {
+    self.isMain = isMain
     self.bucket = bucket
     self.fallbackName = fallbackName
     self.accountID = accountID
@@ -910,15 +916,20 @@ private struct UsageBucket: View {
       if !rows.isEmpty {
         let hidden = HiddenUsageRows.parse(hiddenRaw)
         ForEach(rows.filter { !hidden.contains($0.id) }) { row in
+          let key = AtAGlance.codexKey(row.usage.title, bucket: bucket, fallbackName: fallbackName, isMain: isMain)
           UsageMeter(window: row.usage)
             .usageRowMenu(accountID: accountID, rowID: row.id, refresh: refresh)
+            .usageBarDrag(key)
         }
       }
       let credits = UsagePresentation.credits(bucket.credits)
       let spendControl = UsagePresentation.spendControl(bucket.spendControlReached)
       if credits != nil || spendControl != nil {
         VStack(spacing: AIMTheme.rowSpacing) {
-          if let credits { UsageFact(label: "Credits", value: credits) }
+          if let credits {
+            UsageFact(label: "Credits", value: credits)
+              .usageBarDrag(isMain ? "Credits" : "\(AccountUsagePanel.title(of: bucket, key: fallbackName)) credits")
+          }
           if let spendControl { UsageFact(label: "Spend control", value: spendControl) }
         }
       }

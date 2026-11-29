@@ -5,40 +5,94 @@ import SwitchAppModel
 /// The At a glance card and the Usage groups: pure rules over the service's Choose Bars picks
 /// (`MenuBarBarChoices`), so the card, the popover's collapsed row and Choose Bars read one store.
 enum AtAGlance {
-  /// The account as the popover sees it, with the service's picks.
+  /// The account with these usage values and picks, as the popover sees it (for the checks).
   static func account(_ id: UUID, _ provider: ProviderID, _ usage: ProviderUsage,
                       _ choices: MenuBarBarChoices) -> MenuBarAccountSnapshot? {
-    guard let snapshot = MenuBarUsageSnapshot(providerUsage: usage) else { return nil }
+    account(id, provider, MenuBarUsageSnapshot(providerUsage: usage), choices)
+  }
+
+  static func account(_ id: UUID, _ provider: ProviderID, _ snapshot: MenuBarUsageSnapshot?,
+                      _ choices: MenuBarBarChoices) -> MenuBarAccountSnapshot? {
+    guard let snapshot else { return nil }
     var account = MenuBarAccountSnapshot(id: id, identity: "", detail: "", isVerified: true, isActive: true,
       usage: snapshot, providerID: provider, identityIsFormatted: true)
     account.barChoices = choices
     return account
   }
 
-  /// The card's bars: exactly the popover's collapsed row, headings left out.
+  /// The popover's name for a Codex Usage bar: "<bucket> <period>" in a model bucket, the period alone in
+  /// the main one.
+  static func codexKey(_ period: String, bucket: CodexRateLimitBucketSnapshot, fallbackName: String,
+                       isMain: Bool) -> String {
+    isMain ? period : "\(CodexBucketNaming.title(id: bucket.id, name: bucket.name, model: bucket.model, fallback: fallbackName)) \(period)"
+  }
+
+  /// The card's rows: exactly the popover's collapsed row, headings included.
   static func lines(_ account: MenuBarAccountSnapshot) -> [MenuBarPresentation.Line] {
-    MenuBarPresentation.lines(for: account).filter { !$0.isHeading && $0.key != nil }
+    MenuBarPresentation.lines(for: account)
   }
 
-  /// Puts a bar in the card before `target`, or at the end. Moving a card bar is the same call.
-  static func insert(_ key: String, before target: String?, _ account: MenuBarAccountSnapshot) -> MenuBarBarChoices {
-    var keys = lines(account).compactMap(\.key).filter { $0 != key }
+  /// The bar keys the card shows now.
+  static func keys(_ account: MenuBarAccountSnapshot) -> [String] {
+    lines(account).filter { !$0.isHeading }.compactMap(\.key)
+  }
+
+  /// The pick list to edit: the stored one (bars not reported now stay in it), then any bar shown by
+  /// default. Empty picks start from what shows.
+  static func picks(_ choices: MenuBarBarChoices, shown: [String]) -> [String] {
+    choices.order + shown.filter { !choices.order.contains($0) }
+  }
+
+  /// Puts a bar at a glance before `target`, or at the end. Moving a card bar is the same call.
+  static func insert(_ key: String, before target: String?, shown: [String],
+                     _ choices: MenuBarBarChoices) -> MenuBarBarChoices {
+    var keys = picks(choices, shown: shown).filter { $0 != key }
     keys.insert(key, at: target.flatMap { keys.firstIndex(of: $0) } ?? keys.endIndex)
-    return write(keys, account)
+    return write(keys, choices)
   }
 
-  /// Takes a bar out of the card. The last bar stays, like Choose Bars.
+  /// Takes a bar off the glance row. The last shown bar stays, like Choose Bars.
+  static func remove(_ key: String, shown: [String], _ choices: MenuBarBarChoices) -> MenuBarBarChoices {
+    guard shown.contains(where: { $0 != key }) else { return choices }
+    return write(picks(choices, shown: shown).filter { $0 != key }, choices)
+  }
+
+  static func insert(_ key: String, before target: String?, _ account: MenuBarAccountSnapshot) -> MenuBarBarChoices {
+    insert(key, before: target, shown: keys(account), account.barChoices)
+  }
+
   static func remove(_ key: String, _ account: MenuBarAccountSnapshot) -> MenuBarBarChoices {
-    let keys = lines(account).compactMap(\.key).filter { $0 != key }
-    return keys.isEmpty ? account.barChoices : write(keys, account)
+    remove(key, shown: keys(account), account.barChoices)
   }
 
-  /// Every bar's glance pick is written out, so the bars the card had by default stay in it.
-  private static func write(_ keys: [String], _ account: MenuBarAccountSnapshot) -> MenuBarBarChoices {
-    var choices = account.barChoices
-    for title in MenuBarPresentation.barTitles([account]) { choices.glance[title] = keys.contains(title) }
+  /// Only the explicit pick list is stored; the old per-bar glance switches give way to it.
+  private static func write(_ keys: [String], _ choices: MenuBarBarChoices) -> MenuBarBarChoices {
+    var choices = choices
     choices.order = keys
+    choices.glance = [:]
     return choices
+  }
+
+  /// Applies an edit to the service's picks as stored right now, so an open window never writes a stale
+  /// copy back over another window's edit.
+  @discardableResult
+  static func update(_ provider: ProviderID, defaults: UserDefaults = .standard,
+                     _ change: (MenuBarBarChoices) -> MenuBarBarChoices) -> MenuBarBarChoices {
+    let new = change(MenuBarBarPreferences.choices(for: provider, defaults: defaults))
+    MenuBarBarPreferences.set(new, for: provider, defaults: defaults)
+    return new
+  }
+
+  /// A card bar dropped on Usage leaves the card. Shared by every service's Usage section.
+  @MainActor static func removeFromCard(_ items: [String], _ account: AccountRecord, _ model: AccountViewModel) -> Bool {
+    guard let title = items.first.flatMap({ Self.title($0, glancePrefix) }),
+          let glance = MenuBarAccountBuilder.account(account, model) else { return false }
+    update(account.identity.providerID) { fresh in
+      var current = glance
+      current.barChoices = fresh
+      return remove(title, current)
+    }
+    return true
   }
 
   struct Group: Equatable {
@@ -47,16 +101,19 @@ enum AtAGlance {
     let titles: [String]
   }
 
-  /// Usage's groups: the main pool first, then each pool in reported order, then empty new groups.
+  /// Usage's groups: the main pool first, then each pool in reported order, then new groups. A group
+  /// whose bars all moved out stays, so bars can move back.
   static func groups(_ titles: [String], _ choices: MenuBarBarChoices) -> [Group] {
-    func pool(_ title: String) -> String {
-      choices.pools[title] ?? MenuBarPresentation.windowName(minutes: nil, title: title).pool ?? ""
-    }
+    func natural(_ title: String) -> String { MenuBarPresentation.windowName(minutes: nil, title: title).pool ?? "" }
+    func pool(_ title: String) -> String { choices.pools[title] ?? natural(title) }
     var pools = [""]
-    for title in titles where !pools.contains(pool(title)) { pools.append(pool(title)) }
+    for title in titles {
+      for id in [natural(title), pool(title)] where !pools.contains(id) {
+        pools.append(id)
+      }
+    }
     pools += choices.groups.filter { !pools.contains($0) }
     return pools.map { id in Group(pool: id, titles: titles.filter { pool($0) == id }) }
-      .filter { !$0.titles.isEmpty || choices.groups.contains($0.pool) }
   }
 
   static func name(_ pool: String, provider: ProviderID, _ choices: MenuBarBarChoices) -> String {
@@ -90,10 +147,26 @@ enum AtAGlance {
   }
 }
 
-/// The At a glance card of one account, once its usage has bars. Its own view, so Usage keeps one height.
+extension View {
+  /// A Usage bar the owner can drag onto the At a glance card. Every bar kind (a usage window, monthly
+  /// credits, a balance) uses this one handler, keyed by the popover's name for the bar.
+  @ViewBuilder func usageBarDrag(_ key: String?) -> some View {
+    if let key {
+      contentShape(Rectangle()).draggable(AtAGlance.barPrefix + key) {
+        UsageDragChip(title: TrayPresentation.displayTitle(key), adds: true)
+      }
+    } else {
+      self
+    }
+  }
+}
+
+/// The At a glance card of one account. The account comes from the same builder as the popover's, so
+/// hidden rows, prompts and balances match. Its own view, so Usage keeps one height.
 struct ProviderGlancePanel: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
+  /// Bumped when the stored picks change, so the card redraws.
   @State private var choices: MenuBarBarChoices
 
   init(account: AccountRecord, model: AccountViewModel) {
@@ -103,21 +176,16 @@ struct ProviderGlancePanel: View {
   }
 
   private var provider: ProviderID { account.identity.providerID }
-  /// Stale values never show beside a sign-in request, like Usage.
-  private var usage: ProviderUsage? {
-    let state = model.providerUsage[account.id]
-    guard state?.needsSignIn != true, account.verification.state != .needsSignIn,
-          let usage = state?.usage, usage.availability != .noPlan else { return nil }
-    return usage
+  private var glance: MenuBarAccountSnapshot? {
+    guard var glance = MenuBarAccountBuilder.account(account, model) else { return nil }
+    glance.barChoices = choices
+    return glance.showsPrompt || !AtAGlance.lines(glance).isEmpty ? glance : nil
   }
 
   var body: some View {
     Group {
-      if let usage, let glance = AtAGlance.account(account.id, provider, usage, choices) {
-        AtAGlanceCard(account: glance, windows: usage.windows) { new in
-          choices = new
-          MenuBarBarPreferences.set(new, for: provider)
-        }
+      if let glance {
+        AtAGlanceCard(account: glance) { change in choices = AtAGlance.update(provider, change) }
       }
     }
     .onChange(of: provider) { _, provider in choices = MenuBarBarPreferences.choices(for: provider) }
@@ -128,23 +196,29 @@ struct ProviderGlancePanel: View {
   }
 }
 
-/// A full-width card above Usage with the popover's collapsed bars. Drop a Usage bar on it to add a
-/// copy, drag one of its bars out to remove it, drop on a bar to put the dragged one before it.
+/// A full-width card above Usage with the popover's collapsed row, drawn with the popover's own line view.
+/// Drop a Usage bar on it to add a copy, drag one of its bars out to remove it, drop on a bar to put the
+/// dragged one before it.
 struct AtAGlanceCard: View {
   let account: MenuBarAccountSnapshot
-  let windows: [UsageWindow]
-  let save: (MenuBarBarChoices) -> Void
+  /// Edits the stored picks as they are at write time.
+  let save: ((MenuBarBarChoices) -> MenuBarBarChoices) -> Void
+  @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
   @State private var isTargeted = false
+  private typealias P = MenuBarPresentation
 
   var body: some View {
     AIMSection("At a glance", accessory: { Text("Same bars as the menu bar popover").aimText(.secondary) }) {
-      ForEach(AtAGlance.lines(account), id: \.key) { line in
-        row(line)
-          .contentShape(Rectangle())
-          .draggable(AtAGlance.glancePrefix + (line.key ?? "")) {
-            UsageDragChip(title: TrayPresentation.displayTitle(line.key ?? ""), adds: false)
+      if account.showsPrompt {
+        Text(account.isVerified ? P.allowAccessSubtitle : P.signInSubtitle).aimText(.secondary)
+      } else {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+          VStack(spacing: P.lineSpacing) {
+            ForEach(Array(AtAGlance.lines(account).enumerated()), id: \.offset) { _, line in
+              row(line, now: context.date)
+            }
           }
-          .dropDestination(for: String.self) { items, _ in drop(items, before: line.key) }
+        }
       }
     }
     .overlay {
@@ -154,24 +228,29 @@ struct AtAGlanceCard: View {
     .dropDestination(for: String.self) { items, _ in drop(items, before: nil) } isTargeted: { isTargeted = $0 }
   }
 
-  @ViewBuilder private func row(_ line: MenuBarPresentation.Line) -> some View {
-    if let window = windows.first(where: { $0.title == line.key }) {
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        ProviderWindowMeter(window: window, providerID: account.providerID, now: context.date)
-      }
+  @ViewBuilder private func row(_ line: P.Line, now: Date) -> some View {
+    // The whole line is the content item, so the card's inset counts its full height, as in the popover.
+    let view = MenuBarLine(line: line, account: account, now: now, showsUsed: showsUsed,
+      labelWidth: P.labelColumnWidth(account, expanded: false)).uiLint(.item)
+    if let key = line.key, !line.isHeading {
+      view.contentShape(Rectangle())
+        .draggable(AtAGlance.glancePrefix + key) {
+          UsageDragChip(title: TrayPresentation.displayTitle(key), adds: false)
+        }
+        .dropDestination(for: String.self) { items, _ in drop(items, before: key) }
     } else {
-      // Rows the popover adds beside the reported windows: monthly credits, the balance.
-      LabeledContent(TrayPresentation.displayTitle(line.key ?? "")) {
-        Text(line.balance ?? line.used.map { UsagePercentagePreferences.label(forUsed: $0, showsUsed: false) } ?? "–")
-          .monospacedDigit()
-      }
+      view
     }
   }
 
   private func drop(_ items: [String], before target: String?) -> Bool {
     guard let payload = items.first, let title = AtAGlance.title(payload, AtAGlance.barPrefix)
       ?? AtAGlance.title(payload, AtAGlance.glancePrefix), title != target else { return false }
-    save(AtAGlance.insert(title, before: target, account))
+    save { fresh in
+      var current = account
+      current.barChoices = fresh
+      return AtAGlance.insert(title, before: target, current)
+    }
     return true
   }
 }
