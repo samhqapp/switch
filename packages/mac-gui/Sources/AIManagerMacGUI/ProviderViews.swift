@@ -323,7 +323,7 @@ struct ProviderUsagePanel: View {
             Task { await model.refreshProviderUsage(accountID: account.id) }
           }
       }
-      .usageBarDrag(window.title, provider: account.identity.providerID)
+      .usageBarDrag(window.title, provider: account.identity.providerID, window: window)
     }
 
     if let cost = usage.cost, ProviderCostRow.hasContent(cost) {
@@ -566,7 +566,7 @@ struct ProviderAccountDetail: View {
 
   var body: some View {
     AIMDetailPage {
-      ProviderGlancePanel(account: account, model: model)
+      ProviderGlancePanel(accountID: account.id)
       ProviderUsagePanel(account: account, model: model)
       AIMSection("Account details") {
         DetailRow(label: "Saved sign-in", value: account.credentialFile.path)
@@ -579,6 +579,7 @@ struct ProviderAccountDetail: View {
             ?? "Not switched yet")
       }
     }
+    .modifier(GlanceDragScope(account: account, model: model))
   }
 }
 

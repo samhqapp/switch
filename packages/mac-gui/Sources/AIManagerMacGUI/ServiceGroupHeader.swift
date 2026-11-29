@@ -146,7 +146,7 @@ private struct ServiceHeaderHover: NSViewRepresentable {
 }
 
 extension View {
-  @ViewBuilder fileprivate func serviceInteractionFrame(_ id: String) -> some View {
+  @ViewBuilder func serviceInteractionFrame(_ id: String) -> some View {
     #if AI_MANAGER_PREVIEW
     if CommandLine.arguments.contains("--service-interaction-only") {
       background(ServiceInteractionFrame(id: id))
@@ -168,7 +168,9 @@ private struct ServiceInteractionFrame: NSViewRepresentable {
     view.identifier = NSUserInterfaceItemIdentifier(id)
     return view
   }
-  func updateNSView(_ view: FrameView, context: Context) {}
+  func updateNSView(_ view: FrameView, context: Context) {
+    view.identifier = NSUserInterfaceItemIdentifier(id)
+  }
 }
 #endif
 

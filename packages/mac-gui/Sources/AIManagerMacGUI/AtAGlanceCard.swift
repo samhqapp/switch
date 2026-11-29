@@ -24,6 +24,28 @@ enum AtAGlance {
     MenuBarPresentation.lines(for: account).filter { !$0.isHeading }
   }
 
+  struct Row: Identifiable, Equatable {
+    struct ID: Hashable {
+      let key: String?
+      let window: String?
+      var occurrence = 0
+    }
+    let id: ID
+    let line: MenuBarPresentation.Line
+    var key: String? { id.key }
+  }
+
+  static func rows(_ account: MenuBarAccountSnapshot) -> [Row] {
+    var counts: [Row.ID: Int] = [:]
+    return lines(account).map { line in
+      var id = Row.ID(key: line.key, window: line.sourceWindow?.id)
+      let occurrence = counts[id, default: 0]
+      counts[id] = occurrence + 1
+      id.occurrence = occurrence
+      return Row(id: id, line: line)
+    }
+  }
+
   /// The bar keys the card shows now.
   static func keys(_ account: MenuBarAccountSnapshot) -> [String] {
     lines(account).compactMap(\.key)
@@ -59,7 +81,8 @@ enum AtAGlance {
   /// Only the explicit pick list is stored; the old per-bar glance switches give way to it.
   private static func write(_ keys: [String], _ choices: MenuBarBarChoices) -> MenuBarBarChoices {
     var choices = choices
-    choices.order = keys
+    var seen = Set<String>()
+    choices.order = keys.filter { seen.insert($0).inserted }
     choices.glance = [:]
     choices.pickList = !keys.isEmpty
     return choices
@@ -70,67 +93,273 @@ enum AtAGlance {
   @discardableResult
   static func update(_ provider: ProviderID, defaults: UserDefaults = .standard,
                      _ change: (MenuBarBarChoices) -> MenuBarBarChoices) -> MenuBarBarChoices {
-    let new = change(MenuBarBarPreferences.choices(for: provider, defaults: defaults))
-    MenuBarBarPreferences.set(new, for: provider, defaults: defaults)
+    let current = MenuBarBarPreferences.choices(for: provider, defaults: defaults)
+    let new = change(current)
+    if new != current { MenuBarBarPreferences.set(new, for: provider, defaults: defaults) }
     return new
-  }
-
-  static func barPrefix(_ provider: ProviderID) -> String { "bar:\(provider.rawValue):" }
-
-  static func title(_ payload: String, _ prefix: String) -> String? {
-    payload.hasPrefix(prefix) ? String(payload.dropFirst(prefix.count)) : nil
   }
 }
 
 extension View {
-  @ViewBuilder func usageBarDrag(_ key: String?, provider: ProviderID) -> some View {
+  @ViewBuilder func usageBarDrag(_ key: String?, provider: ProviderID, window: UsageWindow? = nil) -> some View {
     if let key {
-      contentShape(Rectangle()).draggable(AtAGlance.barPrefix(provider) + key)
+      modifier(GlanceBarDrag(key: key, provider: provider, window: window))
     } else {
       self
     }
   }
 }
 
-/// The At a glance card of one account. The account comes from the same builder as the popover's, so
-/// hidden rows, prompts and balances match. Its own view, so Usage keeps one height.
-struct ProviderGlancePanel: View {
-  let account: AccountRecord
-  @ObservedObject var model: AccountViewModel
-  @State private var choices: MenuBarBarChoices
-
-  init(account: AccountRecord, model: AccountViewModel) {
-    self.account = account
-    self.model = model
-    _choices = State(initialValue: MenuBarBarPreferences.choices(for: account.identity.providerID))
+@MainActor @Observable private final class GlanceDragState {
+  struct Carry {
+    let key: String
+    let rowID: AtAGlance.Row.ID?
+    var fromCard: Bool { rowID != nil }
+    let line: MenuBarPresentation.Line
+    let provider: ProviderID
+    let start: CGRect
+    let rows: [AtAGlance.Row.ID: CGRect]
+    let canCopy: Bool
   }
 
-  private var provider: ProviderID { account.identity.providerID }
-  private var glance: MenuBarAccountSnapshot? {
-    guard var glance = MenuBarAccountBuilder.account(account, model) else { return nil }
-    glance.barChoices = choices
-    return glance.showsPrompt || glance.usage != nil ? glance : nil
+  var account: MenuBarAccountSnapshot?
+  var lines: [AtAGlance.Row] = []
+  var carry: Carry?
+  var translation: CGSize = .zero
+  var targeted = false
+  @ObservationIgnored var cardFrame: CGRect = .zero
+  @ObservationIgnored var frames: [AtAGlance.Row.ID: CGRect] = [:]
+  @ObservationIgnored private var savedLines: [AtAGlance.Row] = []
+  @ObservationIgnored private var slot: Int?
+
+  func display(_ snapshot: MenuBarAccountSnapshot?) {
+    guard account != snapshot else { return }
+    cancel()
+    account = snapshot
+    savedLines = snapshot.map(AtAGlance.rows) ?? []
+    lines = savedLines
   }
 
-  var body: some View {
-    Group {
-      if let glance {
-        AtAGlanceCard(account: glance) { change in choices = AtAGlance.update(provider, change) }
+  func move(_ key: String, provider: ProviderID, rowID: AtAGlance.Row.ID?, window: UsageWindow?, start: CGRect,
+            value: DragGesture.Value, reduceMotion: Bool) {
+    guard let account, !account.showsPrompt, provider == account.providerID, !cardFrame.isEmpty else { return }
+    if carry == nil {
+      let line: MenuBarPresentation.Line
+      if let rowID, let row = savedLines.first(where: { $0.id == rowID }) {
+        line = row.line
+      } else {
+        guard MenuBarPresentation.barTitles([account]).contains(key) else { return }
+        var all = account
+        all.barChoices = MenuBarBarChoices()
+        if window == nil, let reported = MenuBarPresentation.lines(for: all, expanded: true).first(where: { $0.key == key }) {
+          line = reported
+        } else {
+          line = .init(label: key, used: nil, resetsAt: nil, minutes: nil, balance: nil, key: key, sourceWindow: window)
+        }
+      }
+      let canCopy = rowID == nil && !AtAGlance.picks(account.barChoices, shown: savedLines.compactMap(\.key)).contains(key)
+      carry = Carry(key: key, rowID: rowID, line: line, provider: provider, start: start, rows: frames, canCopy: canCopy)
+      slot = savedLines.firstIndex { $0.id == rowID }
+    }
+    guard let carry, carry.key == key, carry.rowID == rowID else { return }
+    translation = value.translation
+    let inside = cardFrame.contains(value.location)
+    targeted = inside && carry.canCopy
+    guard inside, let rowID, let from = savedLines.firstIndex(where: { $0.id == rowID }) else { return }
+    let center = carry.start.midY + translation.height
+    var to = from
+    var nearest = CGFloat.infinity
+    for (index, line) in savedLines.enumerated() {
+      guard let frame = carry.rows[line.id] else { continue }
+      let distance = abs(frame.midY - center)
+      if distance < nearest {
+        nearest = distance
+        to = index
       }
     }
-    .onChange(of: provider) { _, provider in choices = MenuBarBarPreferences.choices(for: provider) }
-    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-      let stored = MenuBarBarPreferences.choices(for: provider)
-      if stored != choices { choices = stored }
+    guard to != slot else { return }
+    slot = to
+    let next: [AtAGlance.Row]
+    if savedLines[to].key == key {
+      next = savedLines
+    } else {
+      let other = savedLines[to].key
+      let target: String?
+      if to < from {
+        target = other
+      } else {
+        let last = savedLines.lastIndex { $0.key == other } ?? to
+        target = savedLines.dropFirst(last + 1).first { $0.key != key }?.key
+      }
+      var preview = account
+      preview.barChoices = AtAGlance.insert(key, before: target, account)
+      next = AtAGlance.rows(preview)
+    }
+    withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.85)) { lines = next }
+  }
+
+  func end(at location: CGPoint) {
+    guard let carry else { return }
+    defer { cancel() }
+    guard cardFrame.contains(location) else {
+      if carry.fromCard { remove(carry.key) }
+      return
+    }
+    let target: String?
+    if carry.fromCard {
+      guard lines != savedLines, let index = lines.lastIndex(where: { $0.key == carry.key }) else { return }
+      target = lines.dropFirst(index + 1).first?.key
+    } else {
+      target = savedLines.first { row in frames[row.id].map { location.y < $0.midY } ?? false }?.key
+    }
+    edit { current in
+      let shown = AtAGlance.keys(current)
+      let picked = AtAGlance.picks(current.barChoices, shown: shown).contains(carry.key)
+      guard carry.fromCard == picked else { return current.barChoices }
+      return AtAGlance.insert(carry.key, before: target, shown: shown, current.barChoices)
+    }
+  }
+
+  func remove(_ key: String) {
+    edit { current in
+      let shown = AtAGlance.keys(current)
+      guard shown.contains(key) else { return current.barChoices }
+      return AtAGlance.remove(key, shown: shown, current.barChoices)
+    }
+  }
+
+  private func edit(_ change: (MenuBarAccountSnapshot) -> MenuBarBarChoices) {
+    guard var snapshot = account else { return }
+    let choices = AtAGlance.update(snapshot.providerID) { fresh in
+      snapshot.barChoices = fresh
+      return change(snapshot)
+    }
+    snapshot.barChoices = choices
+    display(snapshot)
+  }
+
+  func cancel() {
+    carry = nil
+    targeted = false
+    if lines != savedLines { lines = savedLines }
+  }
+}
+
+private struct GlanceCarryPreview: View {
+  let drag: GlanceDragState
+
+  var body: some View {
+    GeometryReader { geometry in
+      if let carry = drag.carry {
+        let frame = geometry.frame(in: .global)
+        glanceRow(carry.line, provider: carry.provider)
+          .frame(width: carry.start.width, height: carry.start.height)
+          .background(AIMTheme.card)
+          .position(x: carry.start.midX + drag.translation.width - frame.minX,
+                    y: carry.start.midY + drag.translation.height - frame.minY)
+      }
+    }
+  }
+}
+
+private struct GlanceBarDrag: ViewModifier {
+  let key: String
+  let provider: ProviderID
+  var rowID: AtAGlance.Row.ID?
+  var window: UsageWindow?
+  @Environment(GlanceDragState.self) private var drag: GlanceDragState?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var frame = CGRect.zero
+  @GestureState private var dragging = false
+
+  func body(content: Content) -> some View {
+    content
+      .opacity(rowID != nil && drag?.carry?.rowID == rowID ? 0 : 1)
+      .contentShape(Rectangle())
+      .serviceInteractionFrame("\(rowID != nil ? "glance" : "usage")-row-\(key)")
+      .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+        frame = $0
+        if let rowID { drag?.frames[rowID] = $0 }
+      }
+      .simultaneousGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+        .updating($dragging) { _, active, _ in active = true }
+        .onChanged { update($0) }
+        .onEnded { value in
+          guard drag?.carry != nil else { return }
+          update(value)
+          drag?.end(at: value.location)
+        })
+      .onChange(of: dragging) { wasDragging, active in
+        if wasDragging && !active && drag?.carry?.key == key && drag?.carry?.rowID == rowID { drag?.cancel() }
+      }
+  }
+
+  private func update(_ value: DragGesture.Value) {
+    drag?.move(key, provider: provider, rowID: rowID, window: window, start: frame, value: value, reduceMotion: reduceMotion)
+  }
+}
+
+/// Both the card and Usage participate in this account detail's local gesture.
+struct GlanceDragScope: ViewModifier {
+  let account: AccountRecord
+  @ObservedObject var model: AccountViewModel
+  @State private var drag = GlanceDragState()
+
+  private struct Inputs: Equatable {
+    let account: AccountRecord
+    let active: Bool?
+    let usage: ProviderUsageState?
+    let codex: CodexAccountUsageSnapshot?
+    let daily: [CodexDailyUsageSnapshot]?
+    let price: CodexAPIPrice?
+  }
+  private struct Preferences: Equatable {
+    let choices: MenuBarBarChoices
+    let hidden: Set<String>
+    let showsUsage: Bool
+    let period: MenuBarTokenPeriod
+  }
+  @State private var preferences: Preferences?
+
+  private var storedPreferences: Preferences {
+    Preferences(choices: MenuBarBarPreferences.choices(for: account.identity.providerID),
+      hidden: HiddenUsageRows.hidden(for: account.id), showsUsage: MenuBarUsagePreferences.showsUsage(for: account.id),
+      period: MenuBarTokenPeriod.selected())
+  }
+
+  private func refresh(_ stored: Preferences) {
+    preferences = stored
+    drag.display(MenuBarAccountBuilder.account(account, model))
+  }
+
+  func body(content: Content) -> some View {
+    let inputs = Inputs(account: account, active: model.status?.isDefault(account), usage: model.providerUsage[account.id],
+      codex: model.usageSnapshots[account.id], daily: model.retainedDailyUsage[account.id], price: model.apiPrice)
+    content
+      .overlay { GlanceCarryPreview(drag: drag).allowsHitTesting(false).accessibilityHidden(true) }
+      .environment(drag)
+      .onChange(of: inputs, initial: true) { _, _ in refresh(storedPreferences) }
+      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        let stored = storedPreferences
+        if preferences != stored { refresh(stored) }
+      }
+  }
+}
+
+struct ProviderGlancePanel: View {
+  let accountID: UUID
+  @Environment(GlanceDragState.self) private var drag
+
+  var body: some View {
+    if let glance = drag.account, glance.id == accountID, glance.showsPrompt || glance.usage != nil {
+      AtAGlanceCard(account: glance)
     }
   }
 }
 
 struct AtAGlanceCard: View {
   let account: MenuBarAccountSnapshot
-  let save: ((MenuBarBarChoices) -> MenuBarBarChoices) -> Void
-  @State private var isTargeted = false
-  private var cardPrefix: String { "glance:\(account.id):" }
+  @Environment(GlanceDragState.self) private var drag
 
   var body: some View {
     AIMSection("At a glance") {
@@ -138,62 +367,45 @@ struct AtAGlanceCard: View {
         Text(account.isVerified ? MenuBarPresentation.allowAccessSubtitle : MenuBarPresentation.signInSubtitle)
           .aimText(.secondary)
       } else {
-        let lines = AtAGlance.lines(account)
-        if lines.isEmpty {
+        if drag.lines.isEmpty {
           Text("Drag a bar from Usage to add it.").aimText(.secondary)
         }
-        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-          if let key = line.key {
-            row(line)
-              .contentShape(Rectangle())
+        ForEach(drag.lines) { row in
+          let meter = glanceRow(row.line, provider: account.providerID)
+          if let key = row.key {
+            meter
               .contextMenu {
-                Button("Remove from At a glance") { edit { AtAGlance.remove(key, $0) } }
+                Button("Remove from At a glance") { drag.remove(key) }
               }
-              .draggable(cardPrefix + key)
-              .dropDestination(for: String.self) { items, _ in drop(items, before: key) }
+              .modifier(GlanceBarDrag(key: key, provider: account.providerID, rowID: row.id))
           } else {
-            row(line)
+            meter
           }
         }
       }
     }
     .overlay {
       RoundedRectangle(cornerRadius: AIMTheme.radius, style: .continuous)
-        .strokeBorder(AIMTheme.blue, lineWidth: 2).opacity(isTargeted ? 1 : 0).allowsHitTesting(false)
+        .strokeBorder(AIMTheme.blue, lineWidth: 2).opacity(drag.targeted ? 1 : 0).allowsHitTesting(false)
     }
-    .dropDestination(for: String.self) { items, _ in drop(items, before: nil) } isTargeted: { isTargeted = $0 }
-  }
-
-  @ViewBuilder private func row(_ line: MenuBarPresentation.Line) -> some View {
-    let title = line.key ?? MenuBarPresentation.balanceLabel
-    if line.sourceWindow == nil, let balance = line.balance {
-      UsageFact(label: title, value: balance)
-    } else {
-      let window = line.sourceWindow ?? UsageWindow(id: title, title: title,
-        usedPercent: line.used.map(Double.init), resetsAt: line.resetsAt, windowMinutes: line.minutes)
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        ProviderWindowMeter(window: window, providerID: account.providerID, now: context.date)
-      }
+    .serviceInteractionFrame("glance-card")
+    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drag.cardFrame = $0 }
+    .onDisappear {
+      drag.cardFrame = .zero
+      drag.cancel()
     }
   }
+}
 
-  private func edit(_ change: (MenuBarAccountSnapshot) -> MenuBarBarChoices) {
-    save { fresh in
-      var current = account
-      current.barChoices = fresh
-      return change(current)
+@MainActor @ViewBuilder private func glanceRow(_ line: MenuBarPresentation.Line, provider: ProviderID) -> some View {
+  let title = line.key ?? MenuBarPresentation.balanceLabel
+  if line.sourceWindow == nil, let balance = line.balance {
+    UsageFact(label: title, value: balance)
+  } else {
+    let window = line.sourceWindow ?? UsageWindow(id: title, title: title,
+      usedPercent: line.used.map(Double.init), resetsAt: line.resetsAt, windowMinutes: line.minutes)
+    TimelineView(.periodic(from: .now, by: 60)) { context in
+      ProviderWindowMeter(window: window, providerID: provider, now: context.date)
     }
-  }
-
-  private func drop(_ items: [String], before target: String?) -> Bool {
-    guard !account.showsPrompt, let payload = items.first else { return false }
-    let source = AtAGlance.title(payload, AtAGlance.barPrefix(account.providerID))
-    guard let key = source ?? AtAGlance.title(payload, cardPrefix), key != target,
-          MenuBarPresentation.barTitles([account]).contains(key) else { return false }
-    edit { current in
-      if source != nil, AtAGlance.keys(current).contains(key) { return current.barChoices }
-      return AtAGlance.insert(key, before: target, current)
-    }
-    return true
   }
 }

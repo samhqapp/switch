@@ -221,7 +221,7 @@ private struct AccountDetail: View {
   var body: some View {
     AIMDetailPage {
       // The card hides itself when the popover shows no bars for this account.
-      ProviderGlancePanel(account: account, model: model)
+      ProviderGlancePanel(accountID: account.id)
       if account.identity.providerID == .codex {
         AccountUsagePanel(account: account, model: model)
       } else if ProviderUsagePanel.applies(to: account, in: model) {
@@ -276,6 +276,7 @@ private struct AccountDetail: View {
         }
       }
     }
+    .modifier(GlanceDragScope(account: account, model: model))
   }
 }
 

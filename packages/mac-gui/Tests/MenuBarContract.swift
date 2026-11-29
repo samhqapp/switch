@@ -182,6 +182,10 @@ enum AIManagerMenuBarContract {
     let exactLine = AtAGlance.lines(exactCard).first
     expect(exactLine?.sourceWindow == exactWindow && exactLine?.used == 10,
       "The card loses the original percentage, detail, or reset from the usage window")
+    let otherWindow = UsageWindow(id: "second-model", title: exactWindow.title, usedPercent: 55)
+    let sameTitle = AtAGlance.account(UUID(), .droid, ProviderUsage(windows: [exactWindow, otherWindow]), .init())!
+    expect(Set(AtAGlance.rows(sameTitle).map(\.id)).count == 2,
+      "Give each same-title quota a distinct drag row while sharing its bar preference")
     let added = AtAGlance.insert("Core 5-hour", before: nil, card(.init()))
     let reordered = AtAGlance.insert("Core 5-hour", before: "5-hour", card(added))
     let removed = AtAGlance.remove("Weekly", card(reordered))
@@ -1160,6 +1164,8 @@ enum ServiceInteractionCheck {
     let description: String
   }
 
+  private enum Surface: String, CaseIterable { case popover, accounts, detail }
+
   static func failures() async -> [String] {
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     print("SERVICE_INTERACTION_FRONT before=\(front ?? -1)")
@@ -1172,18 +1178,18 @@ enum ServiceInteractionCheck {
       print("SERVICE_INTERACTION_FRONT after=\(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)")
     }
     var failures: [String] = []
-    for accounts in [false, true] {
+    for surface in Surface.allCases {
       do {
-        try await run(accounts: accounts, front: front)
+        try await run(surface)
       } catch {
-        failures.append("\(accounts ? "Accounts" : "popover"): \(error)")
+        failures.append("\(surface.rawValue): \(error)")
         if NSApp.isActive { break }
       }
     }
     return failures
   }
 
-  private static func run(accounts: Bool, front: pid_t?) async throws {
+  private static func run(_ surface: Surface) async throws {
     func require(_ condition: Bool, _ message: String) throws {
       if !condition { throw CheckFailure(description: message) }
     }
@@ -1191,17 +1197,35 @@ enum ServiceInteractionCheck {
     defaults.removeObject(forKey: MenuBarServicePreferences.orderKey)
     defaults.removeObject(forKey: MenuBarServicePreferences.hiddenKey)
     let model = AccountViewModel(scenario: .demo)
-    var seen: Set<ProviderID> = []
-    let fixtures = (model.status?.accounts ?? []).filter {
-      seen.count < 3 && seen.insert($0.identity.providerID).inserted
-    }
-    model.status = ManagerStatus(accounts: fixtures, defaultAccountID: nil,
-      sharedRoot: model.paths.sharedRoot, pendingRecovery: [])
     let snapshot = MenuBarPopoverPreviewData.sixAccountSnapshot
     let store = MenuBarPopoverStore(snapshot: snapshot,
       actions: MenuBarPopoverActions(openMainWindow: {}, switchAccount: { _ in }))
-    let size = NSSize(width: accounts ? 880 : MenuBarPopover.width, height: accounts ? 850 : store.contentHeight)
-    let root = accounts ? AnyView(AccountsPage(model: model, query: "")) : AnyView(MenuBarPopover(store: store))
+    let accounts = surface == .accounts
+    let size = surface == .popover ? NSSize(width: MenuBarPopover.width, height: store.contentHeight)
+      : NSSize(width: 880, height: 850)
+    let provider = ProviderID(rawValue: "cursor")
+    let barKey = MenuBarBarPreferences.key(provider)
+    let savedBars = defaults.object(forKey: barKey)
+    defer { if surface == .detail { defaults.set(savedBars, forKey: barKey) } }
+    let root: AnyView
+    switch surface {
+    case .accounts:
+      var seen: Set<ProviderID> = []
+      let fixtures = (model.status?.accounts ?? []).filter {
+        seen.count < 3 && seen.insert($0.identity.providerID).inserted
+      }
+      model.status = ManagerStatus(accounts: fixtures, defaultAccountID: nil,
+        sharedRoot: model.paths.sharedRoot, pendingRecovery: [])
+      root = AnyView(AccountsPage(model: model, query: ""))
+    case .popover:
+      root = AnyView(MenuBarPopover(store: store))
+    case .detail:
+      guard let fixture = model.status?.accounts.first(where: { $0.identity.providerID == provider }) else {
+        throw CheckFailure(description: "Missing synthetic Cursor account")
+      }
+      MenuBarBarPreferences.set(.init(order: ["This cycle credits", "Balance"], pickList: true), for: provider)
+      root = AnyView(ProviderAccountDetail(account: fixture, model: model, delete: {}))
+    }
     let controller = NSHostingController(rootView: root)
     controller.sizingOptions = []
     let host = controller.view
@@ -1228,12 +1252,13 @@ enum ServiceInteractionCheck {
     func views(_ view: NSView) -> [NSView] {
       [view] + view.subviews.flatMap(views)
     }
-    func headers() -> [(id: String, frame: NSRect)] {
+    func rows(_ prefix: String) -> [(id: String, frame: NSRect)] {
       views(host).compactMap { view in
-        guard let id = view.identifier?.rawValue, id.hasPrefix("service-header-") else { return nil }
-        return (String(id.dropFirst("service-header-".count)), view.convert(view.bounds, to: nil))
+        guard let id = view.identifier?.rawValue, id.hasPrefix(prefix) else { return nil }
+        return (String(id.dropFirst(prefix.count)), view.convert(view.bounds, to: nil))
       }.sorted { $0.frame.midY > $1.frame.midY }
     }
+    func headers() -> [(id: String, frame: NSRect)] { rows("service-header-") }
     func eyes() throws -> [String: NSBitmapImageRep] {
       var result: [String: NSBitmapImageRep] = [:]
       for view in views(host) {
@@ -1300,6 +1325,64 @@ enum ServiceInteractionCheck {
     }
 
     try await settle()
+    if surface == .detail {
+      let cardPrefix = "glance-row-", usagePrefix = "usage-row-"
+      func keys(_ prefix: String) -> [String] { rows(prefix).map(\.id) }
+      func frame(_ prefix: String, _ key: String) throws -> NSRect {
+        guard let frame = rows(prefix).first(where: { $0.id == key })?.frame, !frame.isEmpty else {
+          throw CheckFailure(description: "Missing rendered row \(prefix)\(key)")
+        }
+        return frame
+      }
+      func drag(_ start: NSPoint, _ end: NSPoint) async throws {
+        try send(.leftMouseDown, start)
+        for step in 1...10 {
+          let t = CGFloat(step) / 10
+          try send(.leftMouseDragged, NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+          try await settle(25)
+        }
+        try await settle()
+      }
+      func point(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+      func saved() -> [String] { MenuBarBarPreferences.choices(for: provider).order }
+      let usage = ["Included requests", "This cycle credits", "Balance"]
+      let before = ["This cycle credits", "Balance"], reordered = Array(before.reversed())
+      let sourceUsage = model.providerUsage
+      try require(keys(cardPrefix) == before && keys(usagePrefix) == usage,
+        "Unexpected initial rows: card \(keys(cardPrefix)), Usage \(keys(usagePrefix))")
+      let second = try frame(cardPrefix, before[1])
+      let below = NSPoint(x: second.midX, y: second.minY + 2)
+      try await drag(point(try frame(cardPrefix, before[0])), below)
+      try require(keys(cardPrefix) == reordered && (try frame(cardPrefix, before[1])).midY > second.midY + 3,
+        "The neighboring card row did not move before release")
+      try require(saved() == before, "The card saved the reorder before release")
+      try send(.leftMouseUp, below)
+      try await settle()
+      try require(saved() == reordered && keys(cardPrefix) == reordered, "The card did not save its visible order")
+
+      let key = usage[0]
+      let firstAfterReorder = try frame(cardPrefix, reordered[0])
+      let copyTarget = NSPoint(x: firstAfterReorder.midX, y: firstAfterReorder.maxY - 2)
+      try await drag(point(try frame(usagePrefix, key)), copyTarget)
+      try require(saved() == reordered, "Usage copied a bar before release")
+      try send(.leftMouseUp, copyTarget)
+      try await settle()
+      let copied = [key] + reordered
+      try require(keys(cardPrefix) == copied && saved() == copied,
+        "Usage copy expected \(copied), rendered \(keys(cardPrefix)), saved \(saved())")
+      try require(keys(usagePrefix) == usage && model.providerUsage == sourceUsage,
+        "Copying a Usage bar changed the source rows or their values")
+
+      let outside = point(try frame(usagePrefix, key))
+      try await drag(point(try frame(cardPrefix, key)), outside)
+      try require(saved() == copied, "Dragging out removed the bar before release")
+      try send(.leftMouseUp, outside)
+      try await settle()
+      try require(keys(cardPrefix) == reordered && saved() == reordered && keys(usagePrefix) == usage,
+        "Dropping outside did not remove only the card copy")
+      print("SERVICE_INTERACTION_GLANCE reorder=live copy=preserved-source drag-out=removed")
+      return
+    }
     let initial = headers()
     try require(initial.count >= 3, "Expected at least three rendered services, got \(initial.map(\.id))")
     let baseline = try eyes()
