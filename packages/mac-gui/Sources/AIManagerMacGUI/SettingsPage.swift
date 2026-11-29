@@ -31,6 +31,7 @@ struct SettingsPage: View {
   @AppStorage(AutoSwitchPreferences.thresholdKey) private var autoSwitchThreshold = AutoSwitch.thresholds[0]
   @AppStorage(AutoSwitchPreferences.runningCLIsKey) private var autoSwitchCLIs = AutoSwitchPreferences.RunningCLIs.restart.rawValue
   @AppStorage(AutoSwitchPreferences.resumeMessageKey) private var autoSwitchResume = AutoSwitch.defaultResumeMessage
+  @AppStorage(SettingsTab.key) private var tabRaw = SettingsTab.general.rawValue
   @FocusState private var resumeFocused: Bool
   @State private var confirmsReset = false
   @State private var resetCount = 0
@@ -45,8 +46,15 @@ struct SettingsPage: View {
   var body: some View {
     // Every card shares the top bar's left and right edges.
     let filter = SettingsFilter(query)
+    let tab = SettingsTab(rawValue: tabRaw) ?? .general
+    // Without a search, only the chosen tab's sections show; a search finds rows in every tab.
+    let shows = { (section: String, owner: SettingsTab) in
+      filter.shows(section: section) && (!filter.showsAll || owner == tab)
+    }
     AIMScrollPage {
-      if filter.shows(section: "General") {
+      SettingsTabBar(selected: filter.showsAll ? tab : nil) { tabRaw = $0.rawValue }
+      Group {
+      if shows("General", .general) {
         AIMSection("General") {
           if filter.shows("login") { launchAtLoginRow }
           if filter.shows("tray") {
@@ -91,7 +99,7 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if filter.shows(section: "Appearance") {
+      if shows("Appearance", .general) {
         AIMSection("Appearance") {
           if filter.shows("appearance") {
             LabeledContent {
@@ -136,7 +144,7 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if filter.shows(section: "Accounts") {
+      if shows("Accounts", .accounts) {
         AIMSection("Accounts") {
           if filter.shows("domain") {
             Toggle(isOn: $showEmailDomains) {
@@ -155,7 +163,7 @@ struct SettingsPage: View {
           if filter.shows("privacy") {
             Toggle(isOn: $privacyMode) {
               Text(SettingsCopy.privacyMode)
-              Text(SettingsCopy.privacyModeHelp).aimText(.secondary)
+              Text(SettingsCopy.privacyModeHelp).aimText(.help)
             }
           }
           if filter.shows("status") {
@@ -172,14 +180,14 @@ struct SettingsPage: View {
               Text(SettingsCopy.claudeShell)
               settingDetail(SettingsCopy.claudeShellHelp)
               if let error = model.claudeShellIntegrationError {
-                Text(error).aimText(.secondary, tint: AIMTheme.red)
+                Text(error).aimText(.help, tint: AIMTheme.red)
               }
             }
           }
         }
         .transition(.opacity)
       }
-      if filter.shows(section: "Auto switch") {
+      if shows("Auto switch", .accounts) {
         AIMSection("Auto switch") {
           if filter.shows("auto") {
             Toggle(isOn: $autoSwitch) {
@@ -224,7 +232,7 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if filter.shows(section: "Menu bar") {
+      if shows("Menu bar", .menuBar) {
         AIMSection("Menu bar") {
           if filter.shows("menu-usage") {
             Toggle(isOn: $defaultShowUsage) {
@@ -257,7 +265,7 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if filter.shows(section: SettingsCopy.notificationsTitle) {
+      if shows(SettingsCopy.notificationsTitle, .notifications) {
         AIMSection(SettingsCopy.notificationsTitle) {
           ForEach(Array(SettingsCopy.notificationRows.enumerated()), id: \.offset) { _, row in
             if filter.shows("notify.\(row.key)") {
@@ -279,7 +287,7 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if filter.shows(section: "Data locations") {
+      if shows("Data locations", .advanced) {
         AIMSection("Data locations") {
           if filter.shows("data.codex") {
             DataLocationRow(
@@ -320,7 +328,7 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if filter.shows(section: "Reset") {
+      if shows("Reset", .advanced) {
         AIMSection("Reset") {
           LabeledContent {
             AIMButton(title: "Reset settings…", tone: .danger) { confirmsReset = true }
@@ -331,10 +339,13 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
+      }
+      // Owner pick A1: Settings row labels are Label (14 pt); their help lines are Help.
+      .font(AIMTextRole.label.font)
       SettingsSearchCards(model: model, query: query)
-      if filter.showsAll { SwitchAboutSettings() }
+      if filter.showsAll, tab == .advanced { SwitchAboutSettings() }
       #if AI_MANAGER_PREVIEW
-      if model.isDemo, filter.showsAll {
+      if model.isDemo, filter.showsAll, tab == .advanced {
         AIMSection("Demo states") {
           HStack(spacing: AIMTheme.rowSpacing) {
             AIMButton(title: "Sample accounts") { model.reset(to: .demo) }
@@ -353,13 +364,18 @@ struct SettingsPage: View {
       }
       #endif
     }
-    .environment(\.aimPageFadeKey, query)
-    .confirmationDialog(
-      "Reset every setting to its default?", isPresented: $confirmsReset, titleVisibility: .visible
-    ) {
-      Button("Reset settings", role: .destructive, action: resetSettings)
-    } message: {
-      Text("Accounts, saved sign-ins, and Open at Login stay as they are.")
+    .environment(\.aimPageFadeKey, query + tabRaw)
+    .sheet(isPresented: $confirmsReset) {
+      AIMAppSheet(
+        icon: .app, title: "Reset every setting to its default?", actionTitle: "Reset settings", tone: .danger,
+        action: {
+          confirmsReset = false
+          resetSettings()
+        },
+        cancel: { confirmsReset = false }
+      ) {
+        AIMSheetMessage(text: "Accounts, saved sign-ins, and Open at Login stay as they are.")
+      }
     }
     .onChange(of: checkProviderStatus) { model.providerStatusSettingChanged() }
     .onChange(of: showEmailDomains) { model.objectWillChange.send() }
@@ -419,7 +435,7 @@ struct SettingsPage: View {
 
 /// A one-line setting description. Its tooltip shows the full text when the line truncates.
 private func settingDetail(_ text: String) -> some View {
-  Text(text).aimText(.secondary).lineLimit(1).help(text)
+  Text(text).aimText(.help).lineLimit(1).help(text)
 }
 
 private struct DataLocationRow: View {
@@ -436,6 +452,81 @@ private struct DataLocationRow: View {
       settingDetail(detail)
       AIMCopyablePath(path: path)
     }
+  }
+}
+
+/// The five Settings tabs (owner pick A1). Each holds whole sections and fits the window without scrolling.
+enum SettingsTab: String, CaseIterable {
+  case general, accounts, menuBar, notifications, advanced
+
+  static let key = "settingsTab"
+
+  var title: String {
+    switch self {
+    case .general: "General"
+    case .accounts: "Accounts"
+    case .menuBar: "Menu bar"
+    case .notifications: "Notifications"
+    case .advanced: "Advanced"
+    }
+  }
+
+  var icon: AIMIcon.Name {
+    switch self {
+    case .general: .gear
+    case .accounts: .people
+    case .menuBar: .menuBar
+    case .notifications: .bell
+    case .advanced: .sliders
+    }
+  }
+}
+
+/// The tab row on top of Settings: an icon over a short name, 96 x 56 each, centered. The chosen tab is
+/// accent colored on a soft fill; a search shows matches from every tab, so then none is chosen.
+private struct SettingsTabBar: View {
+  let selected: SettingsTab?
+  let select: (SettingsTab) -> Void
+
+  var body: some View {
+    VStack(spacing: 10) {
+      HStack(spacing: 4) {
+        Spacer(minLength: 0)
+        ForEach(SettingsTab.allCases, id: \.self) { tab in
+          SettingsTabButton(tab: tab, on: tab == selected) { select(tab) }
+        }
+        Spacer(minLength: 0)
+      }
+      AIMHairline()
+    }
+  }
+}
+
+private struct SettingsTabButton: View {
+  let tab: SettingsTab
+  let on: Bool
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    Button(action: action) {
+      VStack(spacing: 4) {
+        AIMIcon(name: tab.icon).aimFont(.title).fontWeight(.regular).frame(height: 22)
+        // A fixed width keeps every tab in place when the chosen one turns semibold.
+        Text(tab.title).aimFont(.help).fontWeight(on ? .semibold : .regular).lineLimit(1)
+      }
+      .foregroundStyle(on ? Color.accentColor : Color.primary.opacity(0.75))
+      .frame(width: 96, height: 56)
+      .background(shape.fill(on ? AIMTheme.rowHover : hovering ? AIMTheme.rowHover.opacity(0.5) : Color.clear))
+      .contentShape(shape)
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering = $0 }
+    .animation(AIMMotion.fade(AIMMotion.hover), value: hovering)
+    .help(tab.title)
+    .accessibilityLabel(tab.title)
+    .accessibilityAddTraits(on ? [.isSelected] : [])
   }
 }
 

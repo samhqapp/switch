@@ -213,7 +213,7 @@ Item {
   function rename(row) {
     // Starts with renameDraft (never an email or a made-up name); an unchanged Return saves nothing.
     var draft = row.renameDraft || ""
-    Theme.alert.open({ title: "Rename " + (row.label || "account"), message: "Leave it empty to use the automatic name. Its sign-in and default stay the same.",
+    Theme.alert.open({ title: "Rename " + (row.label || "account"), provider: row.providerID, subtitle: pname(row.providerID), message: "Leave it empty to use the automatic name. Its sign-in and default stay the same.",
                        action: "Rename", field: draft, fieldLabel: "Account name", placeholder: "Automatic name",
                        onAccept: function (name) {
                          name = String(name || "").trim()

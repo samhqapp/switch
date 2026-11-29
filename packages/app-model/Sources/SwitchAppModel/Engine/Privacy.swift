@@ -123,7 +123,8 @@ public enum PrivacyText {
             var plain = settings
             plain.privacyMode = false
             // The owner typed this name, so only a full email inside it is hidden, never a name like "Team@HQ".
-            let name = display(accountID, plain)
+            // A name that ends in "@" ("ada@") is a cut email, so hiding masks it like one.
+            let name = plain.hideEmails && accountID.hasSuffix("@") ? mask(accountID) : display(accountID, plain)
             return identity.email.map { "\(name) · \(display($0, plain))" } ?? name
         }
         if let email = identity.email, !email.isEmpty { return display(email, settings) }

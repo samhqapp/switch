@@ -144,16 +144,18 @@ private struct UILintRecorder: ViewModifier {
         })
         if let fill { item["fill"] = store.color(NSColor(fill)) }
         if let role {
-            let style: NSFont.TextStyle = switch role {
+            let style: NSFont.TextStyle? = switch role {
             case .title: .title2
             case .section: .headline
             case .body: .body
             case .secondary: .subheadline
             case .caption: .caption1
+            case .heading: .title3
+            case .label: nil
+            case .help: .callout
             }
-            let font = NSFont.preferredFont(forTextStyle: style)
-            item["fontSize"] = font.pointSize
-            item["fontWeight"] = role == .section ? 700 : (role == .title ? 600 : 400)
+            item["fontSize"] = style.map { NSFont.preferredFont(forTextStyle: $0).pointSize } ?? AIMTextRole.labelSize
+            item["fontWeight"] = role == .section ? 700 : (role == .title || role == .heading ? 600 : 400)
             item["fontFamily"] = monospaced ? "SF Mono" : "SF Pro"
             item["color"] = store.color(tint.map(NSColor.init) ?? (role == .secondary ? .secondaryLabelColor : .labelColor))
         }

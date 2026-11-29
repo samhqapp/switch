@@ -851,6 +851,74 @@ enum AIManagerNativeContract {
     return failures
   }
 
+  /// App sheet keys: Return never runs a danger action (it presses Cancel) but runs a normal one. A Droid
+  /// confirm still answers no when its window goes away, and another sheet ending leaves it waiting.
+  @MainActor static func appSheetFailures() async -> [String] {
+    var failures: [String] = []
+    func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+      if !condition() { failures.append(message) }
+    }
+    func pressReturn(tone: ButtonTone) -> (actions: Int, cancels: Int) {
+      var actions = 0, cancels = 0
+      let host = NSHostingView(rootView: AIMAppSheet(
+        icon: .app, title: "Check", actionTitle: "Go", tone: tone,
+        action: { actions += 1 }, cancel: { cancels += 1 }) { AIMSheetMessage(text: "Check") })
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 240), styleMask: .borderless,
+                            backing: .buffered, defer: false)
+      window.contentView = host
+      host.layoutSubtreeIfNeeded()
+      if let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+        _ = host.performKeyEquivalent(with: event)
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      return (actions, cancels)
+    }
+    let danger = pressReturn(tone: .danger)
+    expect(danger.actions == 0, "Return runs the action of a danger app sheet")
+    expect(danger.cancels == 1, "Return does not press Cancel on a danger app sheet")
+    expect(pressReturn(tone: .primary).actions == 1, "Return does not run the action of a normal app sheet")
+
+    // The Droid confirm is app-modal like the old alert: while it is up no other window takes events, so ⌘W,
+    // ⌘M and Add Account cannot strand it. Return and Esc both say no, and the call returns once, after it closes.
+    let main = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 500, height: 500),
+                        styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    main.isReleasedWhenClosed = false
+    main.orderBack(nil)
+    for (keyCode, character, name) in [(UInt16(36), "\r", "Return"), (UInt16(53), "\u{1b}", "Esc")] {
+      var modal: NSWindow?
+      var aborted = false
+      let press = Timer(timeInterval: 0.3, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          modal = NSApp.modalWindow
+          guard let panel = modal, let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false,
+            keyCode: keyCode) else { return }
+          if keyCode == 36 { _ = panel.contentView?.performKeyEquivalent(with: event) } else { panel.sendEvent(event) }
+        }
+      }
+      let backstop = Timer(timeInterval: 3, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          guard NSApp.modalWindow != nil else { return }
+          aborted = true
+          NSApp.stopModal(withCode: .abort)
+        }
+      }
+      RunLoop.main.add(press, forMode: .modalPanel)
+      RunLoop.main.add(backstop, forMode: .modalPanel)
+      let answer = AIMAppSheetPresenter.runModal(over: main, message: "Check", action: "Go", providerID: .droid)
+      backstop.invalidate()
+      expect(modal != nil && modal !== main, "The Droid confirm is not app-modal, so ⌘W can close the window under it")
+      expect(!aborted, "\(name) does not close the Droid confirm")
+      expect(!answer, "\(name) says yes on a Droid confirm")
+      expect(NSApp.modalWindow == nil && modal?.isVisible != true, "The Droid confirm stays up after it answered")
+    }
+    main.close()
+    return failures
+  }
+
   /// Settings > General > Version: the installed version on the right and, only with a newer build, an
   /// "Update available" button in the same row. Both states, Light and Dark: the value and button sit on
   /// the row's center line and end where the other General controls end. Measures the lint frames.
@@ -2903,7 +2971,13 @@ enum AIManagerNativeContract {
     }
     func fit(_ view: some View) -> NSSize { NSHostingView(rootView: view).fittingSize }
     let word = "Switch usage"
-    expect(AIMTextRole.allCases.count == 5, "The type ramp does not have exactly five roles")
+    expect(AIMTextRole.allCases.count == 8, "The type ramp does not have exactly eight roles")
+    // The owner-picked Settings and sheet roles: Heading 15 semibold, Label 14, Help 12.
+    expect(fit(Text(word).aimText(.heading)) == fit(Text(word).font(.title3.weight(.semibold))), "Heading is not Title 3 semibold")
+    expect(fit(Text(word).aimText(.help)) == fit(Text(word).font(.callout)), "Help is not Callout")
+    expect(fit(Text(word).aimText(.label)).height > fit(Text(word).aimText(.body)).height
+      && fit(Text(word).aimText(.label)).height < fit(Text(word).aimText(.heading)).height,
+      "Label is not between Body and Heading")
     let title = fit(Text(word).aimText(.title)), section = fit(Text(word).aimText(.section))
     let body = fit(Text(word).aimText(.body)), secondary = fit(Text(word).aimText(.secondary))
     let caption = fit(Text(word).aimText(.caption))
@@ -2918,6 +2992,26 @@ enum AIManagerNativeContract {
     expect(fit(Text("iiii").aimText(.secondary, monospaced: true)).width
       > fit(Text("iiii").aimText(.secondary)).width,
       "Paths and IDs do not use the monospaced design")
+    // A danger button paints its text red in the shared style; a normal button has no red.
+    func hasRedText(_ tone: ButtonTone) -> Bool {
+      let host = NSHostingView(rootView: AIMButton(title: "Delete account", tone: tone) {}.padding(4).background(Color.white))
+      let size = host.fittingSize
+      let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+      window.appearance = NSAppearance(named: .aqua)
+      window.contentView = host
+      host.frame = NSRect(origin: .zero, size: size)
+      host.layoutSubtreeIfNeeded()
+      guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+      host.cacheDisplay(in: host.bounds, to: rep)
+      return (0..<rep.pixelsWide).contains { x in
+        (0..<rep.pixelsHigh).contains { y in
+          guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+          return c.redComponent > 0.7 && c.greenComponent < 0.45 && c.blueComponent < 0.45
+        }
+      }
+    }
+    expect(hasRedText(.danger), "A danger AIMButton's text is not red: set it in AIMPushButtonStyle(danger:), not per call site")
+    expect(!hasRedText(.normal), "A normal AIMButton draws red text")
     return failures
   }
 

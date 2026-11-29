@@ -41,7 +41,11 @@ QtObject {
     "section":   { px: 13, w: 700, lh: 16, ls: -0.006 },
     "body":      { px: 13, w: 400, lh: 16, ls: -0.006 },
     "secondary": { px: 11, w: 400, lh: 14, ls:  0.006 },
-    "caption":   { px: 10, w: 400, lh: 13, ls:  0.012 }
+    "caption":   { px: 10, w: 400, lh: 13, ls:  0.012 },
+    // App sheet (owner pick E1): the sheet title, the 14 pt field and row text, and the help line under it
+    "heading":   { px: 15, w: 600, lh: 20, ls: -0.009 },
+    "label":     { px: 14, w: 400, lh: 18, ls: -0.008 },
+    "help":      { px: 12, w: 400, lh: 16, ls:  0 }
   })
 
   function rgba(c, a) { var q = Qt.color(c); return Qt.rgba(q.r, q.g, q.b, a) }

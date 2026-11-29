@@ -1253,12 +1253,14 @@ struct AIMRowSeparator: View {
 /// Prominent is the accent fill.
 struct AIMPushButtonStyle: ButtonStyle {
   var prominent = false
+  /// A destructive action: red text on the normal face.
+  var danger = false
   var square = false
   /// A fixed width, so a table row's Switch button matches the disabled Default button.
   var width: CGFloat? = nil
 
   func makeBody(configuration: Configuration) -> some View {
-    AIMPushButtonFace(configuration: configuration, prominent: prominent, square: square, width: width)
+    AIMPushButtonFace(configuration: configuration, prominent: prominent, danger: danger, square: square, width: width)
   }
 }
 
@@ -1267,6 +1269,7 @@ struct AIMPushButtonStyle: ButtonStyle {
 private struct AIMPushButtonFace: View {
   let configuration: ButtonStyleConfiguration
   let prominent: Bool
+  let danger: Bool
   let square: Bool
   let width: CGFloat?
   @Environment(\.isEnabled) private var isEnabled
@@ -1284,7 +1287,7 @@ private struct AIMPushButtonFace: View {
     configuration.label
       .labelStyle(AIMButtonLabelStyle())
       .aimFont(.body)
-      .foregroundStyle((prominent ? Color.white : Color.primary).opacity(dim))
+      .foregroundStyle((prominent ? Color.white : danger ? AIMTheme.red : Color.primary).opacity(dim))
       .lineLimit(1)
       .padding(.horizontal, square ? 0 : (height < AIMTheme.controlHeight ? 10 : 12))
       .frame(width: square ? height : width, height: height)
