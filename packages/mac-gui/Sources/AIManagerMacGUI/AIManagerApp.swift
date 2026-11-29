@@ -347,6 +347,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
                     needsDroidAccess: providerID == .droid && state?.needsKeychainAccess == true,
                     realName: account.identity.realAccountLabel)
                 snapshot.barChoices = MenuBarBarPreferences.choices(for: providerID)
+                snapshot.reminder = MenuBarReminder.hit(snapshot)
                 return snapshot
             },
             lastRefreshedAt: (usageSnapshots.values.map(\.fetchedAt)
