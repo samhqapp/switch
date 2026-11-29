@@ -545,15 +545,18 @@ final class AIManagerStatusItemController: NSObject {
       groups: snapshot.statusAccountGroups, showsUsed: showsUsed, in: bundle)
     let shownServices = Set(accounts.map(\.providerID))
     let omitted = snapshot.orderedAccounts.filter {
-      $0.showsUsage && snapshot.showsInTray($0) && (!$0.isVerified || $0.remainingPercentage == nil)
+      $0.showsUsage && snapshot.showsInTray($0)
+        && (!$0.isVerified || ($0.remainingPercentage == nil && $0.reminder == nil))
         && !(snapshot.onePerService && shownServices.contains($0.providerID))
     }
+    let now = Date()
     let description = (accounts + omitted).map { account in
       let quota = account.quotaUsedPercentage.map {
         UsagePercentagePreferences.label(forUsed: $0, showsUsed: showsUsed)
       } ?? (account.isVerified ? "no usage yet" : "needs sign-in")
       if !account.isVerified { return "\(account.providerID.guiName), \(account.identity), needs sign-in" }
-      return "\(account.providerID.guiName), \(account.identity), \(quota)"
+      let reminder = account.reminder.map { ", reminder: " + UsageReminder.lineText($0, now: now) } ?? ""
+      return "\(account.providerID.guiName), \(account.identity), \(quota)\(reminder)"
     }.joined(separator: "\n")
     button.toolTip = description.isEmpty ? applicationName : description
     button.setAccessibilityLabel(
