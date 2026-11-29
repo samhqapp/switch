@@ -93,6 +93,12 @@ final class UsageReminderTests: XCTestCase {
             R.isHidden($0, provider: "minimax", account: self.account, in: entries)
         }
         XCTAssertEqual(next?.id, "model-b", "hiding one MiniMax model quota hides only that one")
+        let twin = R.Window(title: "Weekly", used: 20, resetsAt: reset, minutes: 10_080, id: "model-c")
+        let hidden = R.hiding(R.hit([first, twin], settings: settings, now: now)!, provider: "minimax",
+                              account: account, in: [], now: now)
+        XCTAssertEqual(R.hit([first, twin], settings: settings, now: now) {
+            R.isHidden($0, provider: "minimax", account: self.account, in: hidden)
+        }?.id, "model-c", "two quotas with one reset but other values are not one window")
     }
 
     func testTheSameWindowShownTwiceHidesTogether() {
@@ -120,6 +126,11 @@ final class UsageReminderTests: XCTestCase {
         XCTAssertEqual(R.nextChange([outside, inside], settings: settings, now: now),
                        now.addingTimeInterval(0.5 * 3_600 + 1), "the soonest change wins")
         XCTAssertNil(R.nextChange([window("5-hour", hours: 2, minutes: 300)], settings: settings, now: now))
+    }
+
+    func testAnUntitledWindowIsNamedByItsLength() {
+        XCTAssertEqual([300, 10_080, 43_200, 1_440].map { TrayPresentation.periodLabel(minutes: $0) },
+                       ["Session", "Weekly", "Monthly", "1-day window"], "an untitled 30-day window is Monthly")
     }
 
     func testSessionTitle() {
