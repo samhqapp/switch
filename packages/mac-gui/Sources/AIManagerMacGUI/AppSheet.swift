@@ -138,74 +138,98 @@ struct AIMSheetHelp: View {
 enum AIMAppSheetPresenter {
   /// Nil when no main window is open; the caller then uses a standard alert.
   static func confirm(message: String, action: String, providerID: ProviderID) async -> Bool? {
-    guard var parent = NSApp.windows.first(where: { $0 is AIManagerWindow && $0.isVisible }) else { return nil }
-    while let sheet = parent.attachedSheet { parent = sheet }
-    return await confirm(on: parent, message: message, action: action, providerID: providerID)
-  }
-
-  /// The answer comes back exactly once. Any other way the sheet or its window goes away (⌘W, the window
-  /// closing, the sheet ending from outside) answers no, so the waiting account work always resumes.
-  static func confirm(on host: NSWindow, message: String, action: String, providerID: ProviderID) async -> Bool {
-    await withCheckedContinuation { continuation in
-      let state = SheetAnswer(host: host, continuation: continuation)
-      let view = AIMAppSheet(
-        icon: .provider(providerID), title: providerID.guiName, actionTitle: action, returnCancels: true,
-        action: { state.answer(true) }, cancel: { state.answer(false) }
-      ) {
-        AIMSheetMessage(text: message)
+    guard mainWindow() != nil else { return nil }
+    // The parent is looked up inside the continuation so this frame never keeps the window alive while it waits.
+    return await withCheckedContinuation { continuation in
+      guard var parent = mainWindow() else { return continuation.resume(returning: false) }
+      while let sheet = parent.attachedSheet { parent = sheet }
+      present(on: parent, message: message, action: action, providerID: providerID) {
+        continuation.resume(returning: $0)
       }
-      let controller = NSHostingController(rootView: view)
-      controller.sizingOptions = .preferredContentSize
-      let window = NSWindow(contentViewController: controller)
-      window.styleMask = [.titled, .fullSizeContentView]
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      state.sheet = window
-      state.observe()
-      host.beginSheet(window)
     }
   }
 
-  @MainActor
-  private final class SheetAnswer {
-    let host: NSWindow
-    var sheet: NSWindow?
-    private var continuation: CheckedContinuation<Bool, Never>?
+  private static func mainWindow() -> NSWindow? {
+    NSApp.windows.first { $0 is AIManagerWindow && $0.isVisible }
+  }
+
+  /// `answered` runs exactly once. The sheet window owns the answer, so however the sheet goes away (⌘W, ⌘M
+  /// with Minimize to Menubar, its parent closing or ending) the answer is freed with it and says no.
+  static func present(on host: NSWindow, message: String, action: String, providerID: ProviderID,
+                      answered: @escaping @Sendable (Bool) -> Void) {
+    let window = ConfirmSheetWindow(answer: SheetAnswer(answered))
+    let view = AIMAppSheet(
+      icon: .provider(providerID), title: providerID.guiName, actionTitle: action, returnCancels: true,
+      action: { [weak window] in window?.answer.give(true, closing: window) },
+      cancel: { [weak window] in window?.answer.give(false, closing: window) }
+    ) {
+      AIMSheetMessage(text: message)
+    }
+    let controller = NSHostingController(rootView: view)
+    controller.sizingOptions = .preferredContentSize
+    window.contentViewController = controller
+    host.beginSheet(window)
+  }
+
+  /// The confirm's sheet window; it alone holds the answer strongly. AppKit keeps a sheet alive while it is on
+  /// screen, even after its parent closed, so the sheet also answers no when a window it sits on closes or its
+  /// main window is hidden. Only its own windows count: another sheet ending on the same parent does nothing.
+  private final class ConfirmSheetWindow: NSWindow {
+    let answer: SheetAnswer
     private var observers: [NSObjectProtocol] = []
 
-    init(host: NSWindow, continuation: CheckedContinuation<Bool, Never>) {
-      self.host = host
-      self.continuation = continuation
-    }
-
-    /// The sheet, its host, or any window under the host (the main window under Add Account) closing
-    /// answers no, and so does the sheet ending from outside.
-    func observe() {
+    init(answer: SheetAnswer) {
+      self.answer = answer
+      super.init(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
+      isReleasedWhenClosed = false
+      titlebarAppearsTransparent = true
+      titleVisibility = .hidden
       let center = NotificationCenter.default
-      observers = [
-        center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: nil) { [weak self] note in
-          MainActor.assumeIsolated {
-            guard let self, let closing = note.object as? NSWindow else { return }
-            var window: NSWindow? = self.sheet
-            while let current = window {
-              if current === closing { return self.answer(false) }
-              window = current === self.sheet ? self.host : current.sheetParent
-            }
-          }
-        },
-        center.addObserver(forName: NSWindow.didEndSheetNotification, object: host, queue: nil) { [weak self] _ in
-          MainActor.assumeIsolated { self?.answer(false) }
-        },
-      ]
+      observers = [NSWindow.willCloseNotification, NSWindow.didChangeOcclusionStateNotification].map { name in
+        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+          MainActor.assumeIsolated { self?.check(note) }
+        }
+      }
     }
 
-    func answer(_ yes: Bool) {
-      guard let continuation else { return }
-      self.continuation = nil
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    /// The windows this sheet sits on, nearest first: Add Account, then the main window.
+    private var parents: [NSWindow] {
+      Array(sequence(first: sheetParent) { $0?.sheetParent }.prefix { $0 != nil }.compactMap { $0 })
+    }
+
+    private func check(_ note: Notification) {
+      guard let window = note.object as? NSWindow, sheetParent != nil else { return }
+      let parents = parents
+      let closing = note.name == NSWindow.willCloseNotification && (window === self || parents.contains(window))
+      let hidden = window === parents.last && !window.isVisible
+      guard closing || hidden else { return }
       observers.forEach(NotificationCenter.default.removeObserver)
       observers = []
-      if let sheet, host.attachedSheet === sheet { host.endSheet(sheet) }
-      continuation.resume(returning: yes)
+      answer.give(false, closing: self)
+    }
+  }
+
+  /// A one-shot answer: the first `give` resumes the caller; freed without one, it resumes with no.
+  private final class SheetAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: (@Sendable (Bool) -> Void)?
+
+    init(_ continuation: @escaping @Sendable (Bool) -> Void) { self.continuation = continuation }
+    deinit { resume(false) }
+
+    @MainActor func give(_ yes: Bool, closing sheet: NSWindow?) {
+      if let sheet { sheet.sheetParent?.endSheet(sheet) }
+      resume(yes)
+    }
+
+    private func resume(_ yes: Bool) {
+      lock.lock()
+      let waiting = continuation
+      continuation = nil
+      lock.unlock()
+      waiting?(yes)
     }
   }
 }
