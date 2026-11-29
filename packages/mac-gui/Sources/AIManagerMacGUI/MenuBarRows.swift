@@ -89,8 +89,13 @@ enum MenuBarPresentation {
 
   static func expansionHeight(_ account: MenuBarAccountSnapshot, hasOpenTool: Bool = true) -> CGFloat {
     guard canExpand(account, hasOpenTool: hasOpenTool) else { return 0 }
-    let extra = max(0, lines(for: account, expanded: true).count - lines(for: account).count)
-    return actionHeight(account, hasOpenTool: hasOpenTool) + CGFloat(extra) * lineHeight
+    return actionHeight(account, hasOpenTool: hasOpenTool) + lineExpansionHeight(account)
+  }
+
+  static func lineExpansionHeight(_ account: MenuBarAccountSnapshot) -> CGFloat {
+    let shown = lines(for: account).count, total = lines(for: account, expanded: true).count
+    let topGap = account.barChoices.hasOrderedPicks && shown == 0 && total > 0 ? lineGap : 0
+    return CGFloat(max(0, total - shown)) * lineHeight + topGap
   }
 
   struct Line: Equatable {
@@ -111,6 +116,7 @@ enum MenuBarPresentation {
     var key: String? = nil
     /// Shown in the collapsed row; only Choose Bars picks set it false.
     var atGlance = true
+    var sourceWindow: UsageWindow? = nil
   }
 
   /// A window title split into its extra pool and its full period word.
@@ -165,11 +171,11 @@ enum MenuBarPresentation {
   /// The main pool's rows first (no heading), then each extra pool under its heading, in the
   /// reported order. An account whose rows all share one pool needs no heading.
   static func grouped(_ rows: [Line]) -> [Line] {
-    var pools: [String?] = []
-    for row in rows where !pools.contains(where: { $0 == row.pool }) { pools.append(row.pool) }
-    guard pools.count > 1 else { return rows }
-    pools = pools.filter { $0 == nil } + pools.filter { $0 != nil }  // the main pool first
-    return pools.flatMap { pool -> [Line] in
+    var groupOrder: [String?] = []
+    for row in rows where !groupOrder.contains(row.pool) { groupOrder.append(row.pool) }
+    guard groupOrder.count > 1 else { return rows }
+    groupOrder = groupOrder.filter { $0 == nil } + groupOrder.filter { $0 != nil }
+    return groupOrder.flatMap { pool -> [Line] in
       let own = rows.filter { $0.pool == pool }
       guard let pool else { return own }
       return [Line(label: pool, used: nil, resetsAt: nil, minutes: nil, balance: nil, isHeading: true)] + own
@@ -191,13 +197,21 @@ enum MenuBarPresentation {
   /// glance, every bar expanded. A picked glance bar always stays when expanded, and a heading is at a
   /// glance when one of its pool's bars is.
   static func chosen(_ rows: [Line], _ choices: MenuBarBarChoices, expanded: Bool) -> [Line] {
+    let rows = choices.pickList ? rows : arranged(rows, by: choices.order)
     guard !choices.isDefault else {
       let all = grouped(rows)
       return expanded ? all : collapsed(all)
     }
-    let rows = arranged(rows, choices)
     let atGlance = glanceKeys(rows.compactMap(\.key),
-      firstTwo: collapsed(grouped(rows)).filter { !$0.isHeading }.compactMap(\.key), choices)
+      firstTwo: collapsed(grouped(rows)).compactMap(\.key), choices)
+    if choices.hasOrderedPicks && !expanded {
+      return arranged(rows.filter { $0.key.map(atGlance.contains) ?? true }, by: choices.order).map { line in
+        guard let pool = line.pool, let label = line.label else { return line }
+        var line = line
+        line.label = "\(pool) \(label)"
+        return line
+      }
+    }
     let kept: [Line] = rows.compactMap { row in
       var row = row
       guard let key = row.key else { return row }  // a lone balance has no key and always shows
@@ -208,37 +222,24 @@ enum MenuBarPresentation {
       guard line.isHeading else { return line }
       var heading = line
       heading.atGlance = kept.contains { $0.pool == line.label && $0.atGlance }
-      heading.label = line.label.map { groupName($0, choices) }
       return heading
     }
     return expanded ? lines : lines.filter(\.atGlance)
   }
 
-  /// The bars at a glance: the stored pick list where those bars are reported now, else the first two.
+  /// An empty list starts with the first two bars. A nonempty list shows only its reported bars.
   /// Picks from before the list (one switch per bar) still apply until the first edit migrates them.
   static func glanceKeys(_ reported: [String], firstTwo: [String], _ choices: MenuBarBarChoices) -> Set<String> {
     if choices.pickList {
-      let picked = choices.order.filter(reported.contains)
-      return Set(picked.isEmpty ? firstTwo : picked)
+      return Set(choices.order.isEmpty ? firstTwo : choices.order.filter(reported.contains))
     }
     return Set(reported.filter { choices.glance[$0] ?? firstTwo.contains($0) })
   }
 
-  /// A moved bar takes its new Usage group, and bars follow the At a glance card's order.
-  static func arranged(_ rows: [Line], _ choices: MenuBarBarChoices) -> [Line] {
-    let moved = rows.map { row -> Line in
-      var row = row
-      if let pool = row.key.flatMap({ choices.pools[$0] }) { row.pool = pool.isEmpty ? nil : pool }
-      return row
-    }
-    guard !choices.order.isEmpty else { return moved }
-    func rank(_ row: Line) -> Int { row.key.flatMap { choices.order.firstIndex(of: $0) } ?? Int.max }
-    return moved.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
-  }
-
-  /// The group title the owner sees: their own name, else the pool ("Claude").
-  static func groupName(_ pool: String, _ choices: MenuBarBarChoices) -> String {
-    choices.names[pool] ?? (choices.groups.contains(pool) ? "New group" : pool)
+  private static func arranged(_ rows: [Line], by order: [String]) -> [Line] {
+    guard !order.isEmpty else { return rows }
+    func rank(_ row: Line) -> Int { row.key.flatMap { order.firstIndex(of: $0) } ?? Int.max }
+    return rows.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
   }
 
   /// Every bar title the service's accounts report, empty bars too, in popover order.
@@ -266,7 +267,7 @@ enum MenuBarPresentation {
       return .lines(chosen(visible.map {
         let name = windowName(minutes: $0.minutes, title: $0.title)
         return Line(label: name.label, used: $0.used, resetsAt: $0.resetsAt, minutes: $0.minutes,
-          balance: $0.balance, helpTitle: $0.title, pool: name.pool, key: $0.title)
+          balance: $0.balance, helpTitle: $0.title, pool: name.pool, key: $0.title, sourceWindow: $0.sourceWindow)
       }, account.barChoices, expanded: expanded))
     }
     var windows: [(title: String, used: Int?, reset: Date?, minutes: Int?, detail: String?)] = []
@@ -411,11 +412,11 @@ enum MenuBarPresentation {
   static func displayLabel(_ line: Line) -> String? { line.label ?? (line.balance == nil ? nil : balanceLabel) }
 
   static func accessibilityLabel(
-    _ account: MenuBarAccountSnapshot, showsUsed: Bool, now: Date, exact: Bool
+    _ account: MenuBarAccountSnapshot, expanded: Bool, showsUsed: Bool, now: Date, exact: Bool
   ) -> String {
     var parts = [account.identity, providerLabel(account)]
     if account.isActive { parts.append("Default") }
-    switch content(for: account) {
+    switch content(for: account, expanded: expanded) {
     case .signIn:
       parts.append("Needs sign in")
     case .lines(let lines):
@@ -423,7 +424,8 @@ enum MenuBarPresentation {
         let value = line.balance.map { "Balance \($0)" }
           ?? line.used.map { UsagePercentagePreferences.label(forUsed: $0, showsUsed: showsUsed) }
           ?? "Usage unknown"
-        parts.append([line.pool, line.label, value].compactMap { $0 }.joined(separator: " "))
+        let name = line.key.map(TrayPresentation.displayTitle) ?? line.label
+        parts.append([name, value].compactMap { $0 }.joined(separator: " "))
       }
       for line in lines where !line.isHeading {
         if let reset = line.resetsAt {
@@ -473,21 +475,22 @@ struct MenuBarRow: View, Equatable {
   private var actionHeight: CGFloat { P.actionHeight(account, hasOpenTool: store.actions.openTool != nil) }
 
   var body: some View {
+    let shown = P.lineCount(account)
     VStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: P.lineGap) {
+      VStack(alignment: .leading, spacing: 0) {
         header
-        if P.lineCount(account) > 0 { content }
+        if shown > 0 || account.barChoices.hasOrderedPicks {
+          content.padding(.top, shown > 0 ? P.lineGap : 0)
+        }
         if P.hasTokenCaption(account), let value = account.usage.flatMap(P.tokenCaption) {
           tokenLine(value)
-            .modifier(MenuBarRowMotion(store: store, id: account.id,
-              region: .token(CGFloat(max(0, P.lines(for: account, expanded: true).count
-                - P.lines(for: account).count)) * P.lineHeight)))
+            .modifier(MenuBarRowMotion(store: store, id: account.id, region: .token(P.lineExpansionHeight(account))))
+            .padding(.top, P.lineGap)
         }
         if let hit = account.reminder {
           reminderLine(hit)
-            .modifier(MenuBarRowMotion(store: store, id: account.id,
-              region: .token(CGFloat(max(0, P.lines(for: account, expanded: true).count
-                - P.lines(for: account).count)) * P.lineHeight)))
+            .modifier(MenuBarRowMotion(store: store, id: account.id, region: .token(P.lineExpansionHeight(account))))
+            .padding(.top, P.lineGap)
         }
       }
       .padding(.leading, P.rowPaddingH)
@@ -555,7 +558,7 @@ struct MenuBarRow: View, Equatable {
     .onTapGesture { store.toggleExpanded(account) }
     .contextMenu { menu }
     .accessibilityElement(children: isExpanded || account.showsPrompt ? .contain : .ignore)
-    .accessibilityLabel(P.accessibilityLabel(account, showsUsed: showsUsed, now: now, exact: exact))
+    .accessibilityLabel(P.accessibilityLabel(account, expanded: isExpanded, showsUsed: showsUsed, now: now, exact: exact))
     .accessibilityAddTraits(canExpand ? .isButton : [])
     .accessibilityRemoveTraits(canExpand ? [] : .isButton)
     .accessibilityHint(canExpand ? "Shows every usage window and account actions" : "")
@@ -676,8 +679,20 @@ struct MenuBarRow: View, Equatable {
         .padding(.leading, P.tileSize + P.tileSpacing)
         .padding(.trailing, account.isVerified ? 90 : 60)
     case .lines(let lines):
-      let shown = P.lines(for: account).count
-      if account.barChoices.isDefault {
+      let collapsed = P.lines(for: account)
+      let shown = collapsed.count
+      if account.barChoices.hasOrderedPicks {
+        let topGap = shown == 0 && !lines.isEmpty ? P.lineGap : 0
+        VStack(spacing: P.lineSpacing) {
+          ForEach(Array((isExpanded ? lines : collapsed).enumerated()), id: \.offset) { _, line in
+            if !isExpanded || line.atGlance { lineView(line) }
+            else { lineView(line).modifier(MenuBarRowMotion(store: store, id: account.id, region: .reveal)) }
+          }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(MenuBarRowMotion(store: store, id: account.id, region: .lines(shown, lines.count, topGap: topGap)))
+        .padding(.leading, P.tileSize + P.tileSpacing)
+      } else if account.barChoices.isDefault {
         VStack(spacing: P.lineSpacing) {
           ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
             if index < shown { lineView(line) }
@@ -711,7 +726,6 @@ struct MenuBarRow: View, Equatable {
 }
 
 /// One usage line of a popover row: a pool heading, a balance, or a bar with its percent and reset.
-/// The At a glance card draws its rows with it too, so both read the same.
 struct MenuBarLine: View {
   let line: MenuBarPresentation.Line
   let account: MenuBarAccountSnapshot
@@ -821,7 +835,7 @@ extension MenuBarRow {
 
 /// Only geometry and opacity observe the frame clock; text and controls keep their layout.
 private struct MenuBarRowMotion: ViewModifier {
-  enum Region { case actions, prompt, reveal, lines(Int, Int), token(CGFloat) }
+  enum Region { case actions, prompt, reveal, lines(Int, Int, topGap: CGFloat = 0), token(CGFloat) }
   let store: MenuBarPopoverStore
   let id: UUID
   let region: Region
@@ -853,11 +867,11 @@ private struct MenuBarRowMotion: ViewModifier {
         .offset(y: store.reduceMotion ? 0 : -P.expandedHeight * (expansion - visible))
     case .reveal:
       content.opacity(reveal).offset(y: store.reduceMotion ? 0 : 4 * (1 - reveal))
-    case .lines(let shown, let total):
-      content.frame(height: CGFloat(shown) * P.lineHeight
-        + CGFloat(max(0, total - shown)) * P.lineHeight * clip, alignment: .top).clipped()
-        .frame(height: CGFloat(shown) * P.lineHeight
-          + CGFloat(max(0, total - shown)) * P.lineHeight * expansion, alignment: .top).clipped()
+    case .lines(let shown, let total, let topGap):
+      let added = CGFloat(max(0, total - shown)) * P.lineHeight + topGap
+      content.padding(.top, topGap * clip)
+        .frame(height: CGFloat(shown) * P.lineHeight + added * clip, alignment: .top).clipped()
+        .frame(height: CGFloat(shown) * P.lineHeight + added * expansion, alignment: .top).clipped()
     case .token(let extra):
       content.offset(y: store.reduceMotion ? 0 : -extra * (expansion - min(reveal, expansion)))
     }

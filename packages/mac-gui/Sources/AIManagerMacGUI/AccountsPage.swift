@@ -221,7 +221,7 @@ private struct AccountDetail: View {
   var body: some View {
     AIMDetailPage {
       // The card hides itself when the popover shows no bars for this account.
-      ProviderGlancePanel(account: account, model: model)
+      ProviderGlancePanel(accountID: account.id)
       if account.identity.providerID == .codex {
         AccountUsagePanel(account: account, model: model)
       } else if ProviderUsagePanel.applies(to: account, in: model) {
@@ -276,6 +276,7 @@ private struct AccountDetail: View {
         }
       }
     }
+    .modifier(GlanceDragScope(account: account, model: model))
   }
 }
 
@@ -801,7 +802,7 @@ private struct AccountUsagePanel: View {
           MonthlyCreditsRow(accountID: account.id, credits: monthlyCredits) {
             Task { await model.refreshUsage(accountID: account.id) }
           }
-          .usageBarDrag(monthlyCredits.window.title)
+          .usageBarDrag(monthlyCredits.window.title, provider: .codex)
         }
 
         HiddenUsageRowsNote(
@@ -825,7 +826,6 @@ private struct AccountUsagePanel: View {
         }
       }
     }
-    .dropDestination(for: String.self) { items, _ in AtAGlance.removeFromCard(items, account, model) }
     if let snapshot {
       let accountFacts = UsagePresentation.accountFacts(snapshot)
       let summaryFacts = UsagePresentation.summaryFacts(snapshot.usage)
@@ -918,7 +918,8 @@ private struct UsageBucket: View {
         ForEach(rows.filter { !hidden.contains($0.id) }) { row in
           UsageMeter(window: row.usage)
             .usageRowMenu(accountID: accountID, rowID: row.id, refresh: refresh)
-            .usageBarDrag(MenuBarUsageSnapshot.codexKey(row.window, in: bucket, id: isMain ? nil : fallbackName))
+            .usageBarDrag(
+              MenuBarUsageSnapshot.codexKey(row.window, in: bucket, id: isMain ? nil : fallbackName), provider: .codex)
         }
       }
       let credits = UsagePresentation.credits(bucket.credits)
@@ -927,7 +928,7 @@ private struct UsageBucket: View {
         VStack(spacing: AIMTheme.rowSpacing) {
           if let credits {
             UsageFact(label: "Credits", value: credits)
-              .usageBarDrag(MenuBarUsageSnapshot.codexCreditsKey(bucket, id: isMain ? nil : fallbackName))
+              .usageBarDrag(MenuBarUsageSnapshot.codexCreditsKey(bucket, id: isMain ? nil : fallbackName), provider: .codex)
           }
           if let spendControl { UsageFact(label: "Spend control", value: spendControl) }
         }

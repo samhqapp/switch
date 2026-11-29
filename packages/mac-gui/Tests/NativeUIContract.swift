@@ -2830,7 +2830,6 @@ enum AIManagerNativeContract {
           ProviderWindowMeter(window: UsageWindow(id: window.id, title: window.title, usedPercent: 20,
             resetsAt: now.addingTimeInterval(3600)), providerID: go, now: now)
         }
-        Button {} label: { Label("New group", systemImage: "plus") }.buttonStyle(.plain)  // as in ProviderUsagePanel
       }.frame(width: 760)).fittingSize.height
       expect(abs(emptyHeight - populatedHeight) < 0.5,
         "OpenCode Go: empty Usage section height differs from the same provider with usage")

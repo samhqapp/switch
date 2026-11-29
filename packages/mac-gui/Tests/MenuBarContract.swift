@@ -90,7 +90,7 @@ enum AIManagerMenuBarContract {
       && name("Spark 30-day window") == .init(pool: "Spark", label: "30-day window")
       && name("Premium weekly") == .init(pool: "Premium", label: "Weekly")
       && name("Spark credits") == .init(pool: "Spark", label: "Credits"),
-      "Window pools are wrong")
+      "Natural window names are wrong")
     // Droid's six windows: the main pool, then Core under its own heading; no repeated name in a pool.
     let droidSix = MenuBarUsageSnapshot(providerUsage: ProviderUsage(windows: [
       .init(id: "session", title: "5-hour", usedPercent: 10, windowMinutes: 300),
@@ -123,6 +123,27 @@ enum AIManagerMenuBarContract {
     expect(picked(.init(glance: ["Core weekly": true], expanded: ["Monthly": false, "Weekly": false]), expanded: true)
         == ["5-hour", "Weekly", "#Core", "Core 5-hour", "Core weekly", "Core monthly"],
       "Expanded picks drop a glance bar or keep a hidden one")
+    let emptyPicks = MenuBarBarChoices(glance: ["Core weekly": true], pickList: true)
+    expect(picked(emptyPicks) == ["5-hour", "Weekly"], "An empty pick list changes the default bars")
+    let mixedPicks = MenuBarBarChoices(expanded: ["Weekly": false],
+      order: ["Core weekly", "5-hour", "Core 5-hour", "Weekly"], pickList: true)
+    var mixedDroid = account("droid", usage: droidSix)
+    mixedDroid.barChoices = mixedPicks
+    expect(picked(mixedPicks) == mixedPicks.order
+      && P.lines(for: mixedDroid).map(\.label) == ["Core Weekly", "Session", "Core Session", "Weekly"],
+      "Mixed picks lose their order or their natural names")
+    expect(picked(mixedPicks, expanded: true) == picked(.init(), expanded: true),
+      "Expanded picks change the natural group order or drop a picked bar")
+    var absentDroid = mixedDroid
+    absentDroid.barChoices = .init(order: ["Unknown"], pickList: true)
+    expect(P.lines(for: absentDroid).isEmpty && P.canExpand(absentDroid)
+      && P.lineExpansionHeight(absentDroid) == P.lineGap + CGFloat(droidRows.count) * P.lineHeight,
+      "Unavailable picks fall back to default bars or prevent the full list from expanding")
+    let emptyWindow = account("droid", usage: MenuBarUsageSnapshot(usedPercentage: nil,
+      providerWindows: [.init(title: "Weekly", used: nil, resetsAt: nil, minutes: 10_080)]))
+    expect(MenuBarBarsState.rows([emptyWindow], .init(order: ["Weekly"], pickList: true))
+      == [.init(title: "Weekly", glance: true, expanded: true)],
+      "Choose Bars loses a saved pick when its value is unavailable")
     let droidAccount = account("droid", usage: droidSix)
     let states = MenuBarBarsState.rows([droidAccount], .init(glance: ["5-hour": false]))
     expect(MenuBarBarsState.rows([droidAccount], .init()).map(\.glance) == [true, true, false, false, false, false]
@@ -155,23 +176,35 @@ enum AIManagerMenuBarContract {
     }
     expect(cardKeys(.init()) == ["5-hour", "Weekly"] && cardKeys(.init()) == popoverKeys(.init()),
       "At a glance does not start as the collapsed popover row: \(cardKeys(.init()))")
+    let exactWindow = UsageWindow(id: "session", title: "5-hour", usedPercent: 10.25,
+      resetsAt: Date(timeIntervalSince1970: 1_800_000_000), windowMinutes: 300, detail: "41 / 400 requests")
+    let exactCard = AtAGlance.account(UUID(), .droid, ProviderUsage(windows: [exactWindow]), .init())!
+    let exactLine = AtAGlance.lines(exactCard).first
+    expect(exactLine?.sourceWindow == exactWindow && exactLine?.used == 10,
+      "The card loses the original percentage, detail, or reset from the usage window")
+    let otherWindow = UsageWindow(id: "second-model", title: exactWindow.title, usedPercent: 55)
+    let sameTitle = AtAGlance.account(UUID(), .droid, ProviderUsage(windows: [exactWindow, otherWindow]), .init())!
+    expect(Set(AtAGlance.rows(sameTitle).map(\.id)).count == 2,
+      "Give each same-title quota a distinct drag row while sharing its bar preference")
     let added = AtAGlance.insert("Core 5-hour", before: nil, card(.init()))
-    let reordered = AtAGlance.insert("Weekly", before: "5-hour", card(added))
+    let reordered = AtAGlance.insert("Core 5-hour", before: "5-hour", card(added))
     let removed = AtAGlance.remove("Weekly", card(reordered))
     expect(cardKeys(added) == ["5-hour", "Weekly", "Core 5-hour"], "Adding a bar to At a glance fails: \(cardKeys(added))")
-    // Bars stay under their group's heading, so a reorder moves a bar inside its group.
-    expect(cardKeys(reordered) == ["Weekly", "5-hour", "Core 5-hour"], "Reordering At a glance fails: \(cardKeys(reordered))")
+    expect(P.barTitles([card(added)]) == P.barTitles([card(.init())]), "Adding a bar changes the available usage bars")
+    expect(cardKeys(reordered) == ["Core 5-hour", "5-hour", "Weekly"], "Reordering At a glance fails: \(cardKeys(reordered))")
     expect(cardKeys(removed) == cardKeys(reordered).filter { $0 != "Weekly" }, "Removing a bar fails: \(cardKeys(removed))")
-    expect(cardKeys(AtAGlance.remove("5-hour", card(AtAGlance.remove("Weekly", card(.init()))))) == ["5-hour"],
-      "At a glance can lose its last bar")
-    // Only the pick list is stored. A bar the service stops reporting is skipped, not saved as off.
+    let onlySession = AtAGlance.remove("Weekly", card(.init()))
+    let cleared = MenuBarBarsState.toggleGlance("5-hour", on: false, [card(onlySession)], onlySession)
+    expect(cleared.order.isEmpty && cardKeys(cleared) == ["5-hour", "Weekly"],
+      "Removing the last pick does not restore the default bars")
+    // A bar the service stops reporting stays picked for when it returns.
     let onlyWeekly = AtAGlance.remove("5-hour", card(.init()))
     let noWeekly = ProviderUsage(windows: droidUsage.windows.filter { $0.title != "Weekly" })
     let withoutWeekly = AtAGlance.account(UUID(), .droid, noWeekly, onlyWeekly)!
     let afterEdit = AtAGlance.insert("Monthly", before: nil, withoutWeekly)
     expect(onlyWeekly.order == ["Weekly"] && onlyWeekly.glance.isEmpty
-        && AtAGlance.keys(withoutWeekly) == ["5-hour", "Monthly"]
-        && afterEdit.order.contains("Weekly") && cardKeys(afterEdit).contains("Weekly"),
+        && AtAGlance.keys(withoutWeekly).isEmpty
+        && afterEdit.order == ["Weekly", "Monthly"] && cardKeys(afterEdit) == ["Weekly", "Monthly"],
       "A bar that is not reported wipes the picks: \(afterEdit.order)")
     // Older picks: an order from card drags plus on/off switches. They show as before, and the first edit
     // moves them into the pick list, keeping a switched-on bar that is not reported right now.
@@ -182,11 +215,13 @@ enum AIManagerMenuBarContract {
     let migratedCard = AtAGlance.account(UUID(), .droid, droidUsage, migrated)!
     expect(AtAGlance.keys(legacyCard) == ["Monthly"] && migrated.pickList && migrated.glance.isEmpty
         && migrated.order == ["Monthly", "Weekly", "5-hour"]
-        && Set(AtAGlance.keys(migratedCard)) == ["Monthly", "Weekly", "5-hour"]
+        && AtAGlance.keys(migratedCard) == ["Monthly", "Weekly", "5-hour"]
         && P.glanceKeys(["5-hour", "Weekly"], firstTwo: ["5-hour", "Weekly"], legacy) == ["Weekly"],
       "Older At a glance picks do not migrate: \(migrated.order) \(AtAGlance.keys(legacyCard))")
-    for choices in [added, reordered, removed] {
-      expect(cardKeys(choices) == popoverKeys(choices), "The popover's collapsed row differs from At a glance")
+    for choices in [added, reordered, removed, cleared, absentDroid.barChoices] {
+      expect(cardKeys(choices) == popoverKeys(choices)
+        && MenuBarBarsState.shown([card(choices)], choices) == cardKeys(choices),
+        "The popover's collapsed row or Choose Bars differs from At a glance")
     }
     MenuBarBarPreferences.set(removed, for: .droid, defaults: barDefaults)
     expect(MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults) == removed
@@ -235,37 +270,17 @@ enum AIManagerMenuBarContract {
     } else {
       expect(false, "The demo has no Droid account for the At a glance checks")
     }
-    // Usage groups: a rename shows on every account of the service; a new group takes moved bars.
-    let renamed = AtAGlance.rename("Core", to: "Core models", .init())
-    expect(AtAGlance.groups(droidUsage.windows.map(\.title), renamed).map { AtAGlance.name($0.pool, provider: .droid, renamed) }
-        == ["Droid", "Core models"], "Usage group names are wrong")
-    MenuBarBarPreferences.set(renamed, for: .droid, defaults: barDefaults)
-    let stored = MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults)
-    let headings = (0..<2).map { _ in
-      var row = account("droid", usage: MenuBarUsageSnapshot(providerUsage: droidUsage), provider: .droid)
-      row.barChoices = stored
-      return P.lines(for: row, expanded: true).filter(\.isHeading).compactMap(\.label)
-    }
-    expect(headings.allSatisfy { $0 == ["Core models"] }, "A group rename does not apply to every account: \(headings)")
-    let movedBar = AtAGlance.move("Monthly", to: "group-1", AtAGlance.newGroup(.init()))
-    expect(AtAGlance.groups(droidUsage.windows.map(\.title), movedBar).map(\.titles)
-        == [["5-hour", "Weekly"], ["Monthly"], ["Core 5-hour", "Core weekly"]]
-      && AtAGlance.groups([], AtAGlance.newGroup(.init())).map(\.pool) == ["", "group-1"],
-      "New groups or moved bars are wrong")
-    let coreEmptied = ["Core 5-hour", "Core weekly"].reduce(AtAGlance.newGroup(.init())) { AtAGlance.move($1, to: "group-1", $0) }
-    expect(AtAGlance.groups(droidUsage.windows.map(\.title), coreEmptied).map(\.pool) == ["", "Core", "group-1"],
-      "A built-in group whose bars moved out is no longer a drop target")
-    // An open window edits the picks as stored at write time, so it never erases another window's rename.
+    // An open window edits the picks as stored at write time, preserving another window's changes.
     MenuBarBarPreferences.set(.init(), for: .droid, defaults: barDefaults)
     let staleDialog = MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults)
-    AtAGlance.update(.droid, defaults: barDefaults) { AtAGlance.rename("Core", to: "Core models", $0) }
+    AtAGlance.update(.droid, defaults: barDefaults) { _ in reordered }
     let afterToggle = AtAGlance.update(.droid, defaults: barDefaults) { fresh in
       var fresh = fresh
       fresh.expanded["Monthly"] = !(staleDialog.expanded["Monthly"] ?? true)
       return fresh
     }
-    expect(afterToggle.names["Core"] == "Core models" && afterToggle.expanded["Monthly"] == false,
-      "A stale Choose Bars window erases a rename: \(afterToggle)")
+    expect(afterToggle.order == reordered.order && afterToggle.expanded["Monthly"] == false,
+      "A stale Choose Bars window erases the new order: \(afterToggle)")
     barDefaults.removePersistentDomain(forName: barSuite)
     if case .lines(let lines) = P.content(for: two) {
       expect(lines.map(\.label) == ["Session", "Weekly"] && lines.map(\.used) == [24, 59],
@@ -1149,6 +1164,8 @@ enum ServiceInteractionCheck {
     let description: String
   }
 
+  private enum Surface: String, CaseIterable { case popover, accounts, detail }
+
   static func failures() async -> [String] {
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     print("SERVICE_INTERACTION_FRONT before=\(front ?? -1)")
@@ -1161,18 +1178,18 @@ enum ServiceInteractionCheck {
       print("SERVICE_INTERACTION_FRONT after=\(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)")
     }
     var failures: [String] = []
-    for accounts in [false, true] {
+    for surface in Surface.allCases {
       do {
-        try await run(accounts: accounts, front: front)
+        try await run(surface)
       } catch {
-        failures.append("\(accounts ? "Accounts" : "popover"): \(error)")
+        failures.append("\(surface.rawValue): \(error)")
         if NSApp.isActive { break }
       }
     }
     return failures
   }
 
-  private static func run(accounts: Bool, front: pid_t?) async throws {
+  private static func run(_ surface: Surface) async throws {
     func require(_ condition: Bool, _ message: String) throws {
       if !condition { throw CheckFailure(description: message) }
     }
@@ -1180,17 +1197,35 @@ enum ServiceInteractionCheck {
     defaults.removeObject(forKey: MenuBarServicePreferences.orderKey)
     defaults.removeObject(forKey: MenuBarServicePreferences.hiddenKey)
     let model = AccountViewModel(scenario: .demo)
-    var seen: Set<ProviderID> = []
-    let fixtures = (model.status?.accounts ?? []).filter {
-      seen.count < 3 && seen.insert($0.identity.providerID).inserted
-    }
-    model.status = ManagerStatus(accounts: fixtures, defaultAccountID: nil,
-      sharedRoot: model.paths.sharedRoot, pendingRecovery: [])
     let snapshot = MenuBarPopoverPreviewData.sixAccountSnapshot
     let store = MenuBarPopoverStore(snapshot: snapshot,
       actions: MenuBarPopoverActions(openMainWindow: {}, switchAccount: { _ in }))
-    let size = NSSize(width: accounts ? 880 : MenuBarPopover.width, height: accounts ? 850 : store.contentHeight)
-    let root = accounts ? AnyView(AccountsPage(model: model, query: "")) : AnyView(MenuBarPopover(store: store))
+    let accounts = surface == .accounts
+    let size = surface == .popover ? NSSize(width: MenuBarPopover.width, height: store.contentHeight)
+      : NSSize(width: 880, height: 850)
+    let provider = ProviderID(rawValue: "cursor")
+    let barKey = MenuBarBarPreferences.key(provider)
+    let savedBars = defaults.object(forKey: barKey)
+    defer { if surface == .detail { defaults.set(savedBars, forKey: barKey) } }
+    let root: AnyView
+    switch surface {
+    case .accounts:
+      var seen: Set<ProviderID> = []
+      let fixtures = (model.status?.accounts ?? []).filter {
+        seen.count < 3 && seen.insert($0.identity.providerID).inserted
+      }
+      model.status = ManagerStatus(accounts: fixtures, defaultAccountID: nil,
+        sharedRoot: model.paths.sharedRoot, pendingRecovery: [])
+      root = AnyView(AccountsPage(model: model, query: ""))
+    case .popover:
+      root = AnyView(MenuBarPopover(store: store))
+    case .detail:
+      guard let fixture = model.status?.accounts.first(where: { $0.identity.providerID == provider }) else {
+        throw CheckFailure(description: "Missing synthetic Cursor account")
+      }
+      MenuBarBarPreferences.set(.init(order: ["This cycle credits", "Balance"], pickList: true), for: provider)
+      root = AnyView(ProviderAccountDetail(account: fixture, model: model, delete: {}))
+    }
     let controller = NSHostingController(rootView: root)
     controller.sizingOptions = []
     let host = controller.view
@@ -1217,12 +1252,13 @@ enum ServiceInteractionCheck {
     func views(_ view: NSView) -> [NSView] {
       [view] + view.subviews.flatMap(views)
     }
-    func headers() -> [(id: String, frame: NSRect)] {
+    func rows(_ prefix: String) -> [(id: String, frame: NSRect)] {
       views(host).compactMap { view in
-        guard let id = view.identifier?.rawValue, id.hasPrefix("service-header-") else { return nil }
-        return (String(id.dropFirst("service-header-".count)), view.convert(view.bounds, to: nil))
+        guard let id = view.identifier?.rawValue, id.hasPrefix(prefix) else { return nil }
+        return (String(id.dropFirst(prefix.count)), view.convert(view.bounds, to: nil))
       }.sorted { $0.frame.midY > $1.frame.midY }
     }
+    func headers() -> [(id: String, frame: NSRect)] { rows("service-header-") }
     func eyes() throws -> [String: NSBitmapImageRep] {
       var result: [String: NSBitmapImageRep] = [:]
       for view in views(host) {
@@ -1289,6 +1325,64 @@ enum ServiceInteractionCheck {
     }
 
     try await settle()
+    if surface == .detail {
+      let cardPrefix = "glance-row-", usagePrefix = "usage-row-"
+      func keys(_ prefix: String) -> [String] { rows(prefix).map(\.id) }
+      func frame(_ prefix: String, _ key: String) throws -> NSRect {
+        guard let frame = rows(prefix).first(where: { $0.id == key })?.frame, !frame.isEmpty else {
+          throw CheckFailure(description: "Missing rendered row \(prefix)\(key)")
+        }
+        return frame
+      }
+      func drag(_ start: NSPoint, _ end: NSPoint) async throws {
+        try send(.leftMouseDown, start)
+        for step in 1...10 {
+          let t = CGFloat(step) / 10
+          try send(.leftMouseDragged, NSPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+          try await settle(25)
+        }
+        try await settle()
+      }
+      func point(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+      func saved() -> [String] { MenuBarBarPreferences.choices(for: provider).order }
+      let usage = ["Included requests", "This cycle credits", "Balance"]
+      let before = ["This cycle credits", "Balance"], reordered = Array(before.reversed())
+      let sourceUsage = model.providerUsage
+      try require(keys(cardPrefix) == before && keys(usagePrefix) == usage,
+        "Unexpected initial rows: card \(keys(cardPrefix)), Usage \(keys(usagePrefix))")
+      let second = try frame(cardPrefix, before[1])
+      let below = NSPoint(x: second.midX, y: second.minY + 2)
+      try await drag(point(try frame(cardPrefix, before[0])), below)
+      try require(keys(cardPrefix) == reordered && (try frame(cardPrefix, before[1])).midY > second.midY + 3,
+        "The neighboring card row did not move before release")
+      try require(saved() == before, "The card saved the reorder before release")
+      try send(.leftMouseUp, below)
+      try await settle()
+      try require(saved() == reordered && keys(cardPrefix) == reordered, "The card did not save its visible order")
+
+      let key = usage[0]
+      let firstAfterReorder = try frame(cardPrefix, reordered[0])
+      let copyTarget = NSPoint(x: firstAfterReorder.midX, y: firstAfterReorder.maxY - 2)
+      try await drag(point(try frame(usagePrefix, key)), copyTarget)
+      try require(saved() == reordered, "Usage copied a bar before release")
+      try send(.leftMouseUp, copyTarget)
+      try await settle()
+      let copied = [key] + reordered
+      try require(keys(cardPrefix) == copied && saved() == copied,
+        "Usage copy expected \(copied), rendered \(keys(cardPrefix)), saved \(saved())")
+      try require(keys(usagePrefix) == usage && model.providerUsage == sourceUsage,
+        "Copying a Usage bar changed the source rows or their values")
+
+      let outside = point(try frame(usagePrefix, key))
+      try await drag(point(try frame(cardPrefix, key)), outside)
+      try require(saved() == copied, "Dragging out removed the bar before release")
+      try send(.leftMouseUp, outside)
+      try await settle()
+      try require(keys(cardPrefix) == reordered && saved() == reordered && keys(usagePrefix) == usage,
+        "Dropping outside did not remove only the card copy")
+      print("SERVICE_INTERACTION_GLANCE reorder=live copy=preserved-source drag-out=removed")
+      return
+    }
     let initial = headers()
     try require(initial.count >= 3, "Expected at least three rendered services, got \(initial.map(\.id))")
     let baseline = try eyes()
