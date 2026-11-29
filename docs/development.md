@@ -2,7 +2,7 @@
 
 Switch is a native Swift package. The Mac app requires macOS 14 or later and
 Xcode. Apple Silicon is the verified GUI target; an Intel GUI build still needs
-verification. The core library and CLI also run on Linux.
+verification. <!-- Mac only for now: The core library and CLI also run on Linux. -->
 
 ## Build and check
 
@@ -39,7 +39,9 @@ command -v ai-manager switch
 The installer replaces `ai-manager` atomically in `~/.local/bin` and refuses to overwrite an
 unrelated `switch` there. Put this directory before older command directories in `PATH`.
 It never changes `/usr/local/bin/switch`. Pass a second argument to choose another bin directory.
+<!-- Mac only for now:
 On Linux, pass the executable produced by `swift build --configuration release --product ai-manager`.
+-->
 
 Run the terminal interface from the repository root with `make tui`. The npm
 package is assembled and checked locally with:
@@ -55,8 +57,10 @@ Keep the version in `package.json` and `packages/tui/Sources/AIManagerTUI/BuildI
 Package preparation and the installed-package check reject a version mismatch.
 Complete the CLI publication and installation rule in `AGENTS.md` with each app update.
 
-On Linux, `scripts/check-linux.sh` checks the core, CLI, and isolated
-acceptance flow. The Swift package needs no Node.js, Electron, local server, or
+<!-- Mac only for now:
+On Linux, `scripts/check-linux.sh` checks the core, CLI, and isolated acceptance flow.
+-->
+The Swift package needs no Node.js, Electron, local server, or
 provider configuration. Codex CLI and Grok Build are optional for discovery and
 offline tests. Install the provider CLI for its live sign-in and launch flow;
 Codex CLI is also required for live usage checks.
@@ -167,24 +171,30 @@ checking the draft release.
 ## Install script
 
 `install.sh` downloads pinned release archives and checks their SHA-256 values.
-macOS also checks the developer signature and notarization before installing
-the app into `~/Applications`. Both systems install the CLI under
-`${XDG_DATA_HOME:-~/.local/share}/switch/cli/<version>` and link commands in
-`~/.local/bin`. Linux supports x86_64 and aarch64 (including the arm64 alias),
+It checks the developer signature and notarization before installing the app
+into `~/Applications`. It installs the CLI under
+`${XDG_DATA_HOME:-~/.local/share}/switch/cli/<version>` and links commands in
+`~/.local/bin`.
+<!-- Mac only for now:
+Linux supports x86_64 and aarch64 (including the arm64 alias),
 with glibc 2.38 or later, SQLite 3, and libcurl 4. Swift runtime libraries stay
 beside the executable; neither Linux archive is a static musl build.
+-->
 The installer does not need sudo, change shell profiles, or touch account data.
 Run `bash scripts/check-installer.sh` for isolated installation and failure checks.
 It currently installs the public Mac app 3.10.0 and CLI 3.9.1. Publish
-`Switch-cli-v<version>-darwin-arm64.tar.gz`,
-`Switch-cli-v<version>-linux-x86_64.tar.gz`, and
-`Switch-cli-v<version>-linux-aarch64.tar.gz`, plus `checksums.txt`, under the
+`Switch-cli-v<version>-darwin-arm64.tar.gz` and `checksums.txt` under the
 `cli-v<version>` release. Keep the app ZIP and its checksum under `v<version>`.
 Update the script's pinned versions only after publishing matching assets.
+
+<!-- Mac only for now:
+Publish `Switch-cli-v<version>-linux-x86_64.tar.gz` and
+`Switch-cli-v<version>-linux-aarch64.tar.gz` in the same release and checksums file.
 Build each Linux archive on its matching CPU architecture. Keep `ai-manager`,
 its required Swift `.so` libraries, `LICENSE`, and `SWIFT-LICENSE.txt` at the
 archive root. Use `$ORIGIN` library lookup and check the glibc requirements of
 the executable and bundled libraries before setting the installer minimum.
+-->
 
 ## README art
 

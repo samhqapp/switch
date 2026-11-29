@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/samhqapp/switch/releases/latest"><b>Download for Mac</b></a>, <a href="#windows"><b>Win</b></a>, <a href="#linux"><b>Linux</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/samhqapp/switch/releases/latest"><b>Download for Mac</b></a><!--, <a href="#windows"><b>Win</b></a>, <a href="#linux"><b>Linux</b></a>--> &nbsp;·&nbsp;
   <a href="https://switch.samhq.app">Website</a> &nbsp;·&nbsp;
   <a href="#installation">Installation</a> &nbsp;·&nbsp;
   <a href="https://github.com/samhqapp/switch/issues">Report a problem</a>
@@ -36,7 +36,7 @@ Switch keeps your coding accounts in one place and shows how much each one has l
 - **Careful.** It saves the old login and backs up what it replaces. Settings and local conversations stay.
 - **Clear.** See limits, reset times, and token use for every account.
 - **Private.** Hide email addresses or turn on Privacy mode. Switch does not read browser cookie stores.
-- **Native.** A small Mac app, plus a terminal app for macOS and Linux.
+- **Native.** A small Mac app, plus a terminal app.
 
 There is more: search local conversations, preview Cleanup before it moves anything to the trash, and back up chats and settings.
 
@@ -65,6 +65,7 @@ Then:
 
 </details>
 
+<!-- Mac only for now:
 <a id="windows"></a>
 <details>
 <summary><b>Windows</b></summary>
@@ -92,6 +93,7 @@ It installs the Switch CLI, a full terminal app, in `~/.local/bin`. Run it again
 Then run `switch`, choose **Add Account**, and follow the sign-in steps for your tool.
 
 </details>
+-->
 
 <details>
 <summary>Requirements and install locations</summary>
@@ -106,7 +108,7 @@ Install each coding tool separately. The Mac app goes in `~/Applications`, and t
 
 Overview, Accounts, Settings, History, Utilities, and the menu bar. Click one to see it full size.
 
-<sub>All three apps share one Swift core. The Linux and Windows apps are Qt ports and are still in progress. Every shot uses made-up sample data.</sub>
+<!-- <sub>All three apps share one Swift core. The Linux and Windows apps are Qt ports and are still in progress. Every shot uses made-up sample data.</sub> -->
 
 **Mac**
 
@@ -119,6 +121,7 @@ Overview, Accounts, Settings, History, Utilities, and the menu bar. Click one to
 <a href="docs/readme/shots/mac/menubar-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/menubar-dark.webp"><img src="docs/readme/shots/mac/menubar-light.webp" alt="Menu bar on Mac" width="120"></picture></a>
 </p>
 
+<!-- Mac only for now:
 **Linux**
 
 <p>
@@ -140,6 +143,8 @@ Overview, Accounts, Settings, History, Utilities, and the menu bar. Click one to
 <a href="docs/readme/shots/windows/utilities-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/utilities-dark.webp"><img src="docs/readme/shots/windows/utilities-light.webp" alt="Utilities on Windows" width="120"></picture></a>
 <a href="docs/readme/shots/windows/menubar-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/menubar-dark.webp"><img src="docs/readme/shots/windows/menubar-light.webp" alt="Menu bar on Windows" width="120"></picture></a>
 </p>
+
+-->
 
 ## Learn more
 
@@ -191,7 +196,7 @@ switch guard --provider codex --min-remaining 10
 switch help
 ```
 
-The npm package supports Apple Silicon Macs only. The shared core and CLI also run on Linux when [built from source](docs/development.md#build-and-check).
+The npm package supports Apple Silicon Macs only.
 
 </details>
 
