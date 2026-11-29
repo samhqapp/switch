@@ -7,7 +7,9 @@ import SwitchAppModel
 enum MenuBarReminder {
   static func windows(_ usage: MenuBarUsageSnapshot) -> [UsageReminder.Window] {
     if let windows = usage.providerWindows, !windows.isEmpty {
-      return windows.map { .init(title: $0.title, used: $0.used, resetsAt: $0.resetsAt, minutes: $0.minutes) }
+      return windows.map {
+        .init(title: $0.title, used: $0.used, resetsAt: $0.resetsAt, minutes: $0.minutes, id: $0.id)
+      }
     }
     return [
       .init(title: usage.primaryLabel, used: usage.usedPercentage, resetsAt: usage.resetsAt,
@@ -24,6 +26,15 @@ enum MenuBarReminder {
     return UsageReminder.hit(windows(usage), settings: .init(defaults: defaults), now: now) {
       UsageReminder.isHidden($0, provider: account.providerID.rawValue, account: account.id, in: hidden)
     }
+  }
+
+  /// The soonest time any account's reminder changes by itself; the app rebuilds the snapshot then.
+  static func nextChange(_ accounts: [MenuBarAccountSnapshot], defaults: UserDefaults = .standard,
+                         now: Date = Date()) -> Date? {
+    let settings = UsageReminder.Settings(defaults: defaults)
+    return accounts.filter(\.isVerified).compactMap(\.usage).compactMap {
+      UsageReminder.nextChange(windows($0), settings: settings, now: now)
+    }.min()
   }
 
   /// Saving the list rebuilds the snapshot, so the line and the menu bar "· 52h" go away together.

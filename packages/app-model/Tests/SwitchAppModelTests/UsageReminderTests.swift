@@ -62,9 +62,64 @@ final class UsageReminderTests: XCTestCase {
     func testHoursAndLineText() {
         XCTAssertEqual(R.hoursText(until: now.addingTimeInterval(52.9 * 3_600), now: now), "52h")
         XCTAssertEqual(R.hoursText(until: now.addingTimeInterval(1_800), now: now), "<1h")
-        let hit = R.Hit(title: "Weekly", used: 59, resetsAt: now.addingTimeInterval(52 * 3_600))
+        let hit = R.Hit(id: "w", title: "Weekly", used: 59, resetsAt: now.addingTimeInterval(52 * 3_600), kind: .weekly)
         XCTAssertEqual(R.lineText(hit, now: now), "41% unused, 52h left")
-        XCTAssertEqual(R.lineText(R.Hit(title: "Weekly", used: nil, resetsAt: hit.resetsAt), now: now), "52h left")
+        let bare = R.Hit(id: "w", title: "Weekly", used: nil, resetsAt: hit.resetsAt, kind: .weekly)
+        XCTAssertEqual(R.lineText(bare, now: now), "52h left")
+    }
+
+    func testThePeriodComesFromTheRealLength() {
+        let day = 24 * 60
+        XCTAssertEqual(R.kind(of: window("Usage", hours: 1, minutes: 7 * day)), .weekly)
+        XCTAssertEqual(R.kind(of: window("Weekly", hours: 1, minutes: 30 * day)), .monthly, "the length beats the title")
+        XCTAssertNil(R.kind(of: window("Requests", hours: 1, minutes: 14 * day)), "14 days is neither")
+        XCTAssertNil(R.kind(of: window("Weekly", hours: 1, minutes: 300)), "a 5-hour window is never weekly")
+        XCTAssertEqual(R.kind(of: window("Extra usage", hours: 24)), .monthly, "Cursor extra usage has no length")
+        XCTAssertEqual(R.kind(of: window("Credits", hours: 24)), .monthly, "MiMo credits have no length")
+        XCTAssertNil(R.kind(of: window("Requests", hours: 24)), "an untitled window with no length is not guessed")
+        XCTAssertEqual(R.kind(of: window("Weekly", hours: 24)), .weekly, "the title counts only with no length")
+    }
+
+    func testHidingIsByWindowIDNotTitle() {
+        let settings = R.Settings(scope: .weekly)
+        let reset = now.addingTimeInterval(20 * 3_600)
+        let first = R.Window(title: "Weekly", used: 10, resetsAt: reset, minutes: 10_080, id: "model-a")
+        let second = R.Window(title: "Weekly", used: 20, resetsAt: reset.addingTimeInterval(3 * 3_600),
+                              minutes: 10_080, id: "model-b")
+        let hit = R.hit([first, second], settings: settings, now: now)!
+        XCTAssertEqual(hit.id, "model-a")
+        let entries = R.hiding(hit, provider: "minimax", account: account, in: [], now: now)
+        let next = R.hit([first, second], settings: settings, now: now) {
+            R.isHidden($0, provider: "minimax", account: self.account, in: entries)
+        }
+        XCTAssertEqual(next?.id, "model-b", "hiding one MiniMax model quota hides only that one")
+    }
+
+    func testTheSameWindowShownTwiceHidesTogether() {
+        let reset = now.addingTimeInterval(3 * 86_400)
+        let window = R.Window(title: "Monthly", used: 40, resetsAt: reset, minutes: 43_200, id: "monthly")
+        let cost = R.Window(title: "Monthly credits", used: 40, resetsAt: reset.addingTimeInterval(60), minutes: nil)
+        let hit = R.hit([window, cost], settings: R.Settings(), now: now)!
+        let entries = R.hiding(hit, provider: "ollama", account: account, in: [], now: now)
+        XCTAssertNil(R.hit([window, cost], settings: R.Settings(), now: now) {
+            R.isHidden($0, provider: "ollama", account: self.account, in: entries)
+        }, "Ollama's monthly window and its cost row are one reminder")
+    }
+
+    func testTheNextChange() {
+        let settings = R.Settings(scope: .weekly, weeklyDays: 2)
+        let inside = window("Weekly", hours: 47.5, minutes: 10_080)
+        XCTAssertEqual(R.nextChange([inside], settings: settings, now: now), now.addingTimeInterval(0.5 * 3_600 + 1),
+                       "47h turns into 46h half an hour from now")
+        let last = window("Weekly", hours: 0.25, minutes: 10_080)
+        XCTAssertEqual(R.nextChange([last], settings: settings, now: now), now.addingTimeInterval(0.25 * 3_600 + 1),
+                       "under an hour, the next change is the reset itself")
+        let outside = window("Weekly", hours: 60, minutes: 10_080)
+        XCTAssertEqual(R.nextChange([outside], settings: settings, now: now), now.addingTimeInterval(12 * 3_600 + 1),
+                       "a window outside its days starts its reminder 48h before the reset")
+        XCTAssertEqual(R.nextChange([outside, inside], settings: settings, now: now),
+                       now.addingTimeInterval(0.5 * 3_600 + 1), "the soonest change wins")
+        XCTAssertNil(R.nextChange([window("5-hour", hours: 2, minutes: 300)], settings: settings, now: now))
     }
 
     func testSessionTitle() {
@@ -76,5 +131,7 @@ final class UsageReminderTests: XCTestCase {
 }
 
 private extension UsageReminder.Window {
-    var hit: UsageReminder.Hit { UsageReminder.Hit(title: title, used: used, resetsAt: resetsAt!) }
+    var hit: UsageReminder.Hit {
+        UsageReminder.Hit(id: id, title: title, used: used, resetsAt: resetsAt!, kind: UsageReminder.kind(of: self)!)
+    }
 }

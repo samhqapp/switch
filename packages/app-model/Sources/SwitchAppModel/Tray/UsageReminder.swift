@@ -53,43 +53,82 @@ public enum UsageReminder {
         public let used: Int?
         public let resetsAt: Date?
         public let minutes: Int?
+        /// The provider's window id; the title stands in when there is none.
+        public let id: String
 
-        public init(title: String, used: Int?, resetsAt: Date?, minutes: Int?) {
+        public init(title: String, used: Int?, resetsAt: Date?, minutes: Int?, id: String? = nil) {
             (self.title, self.used, self.resetsAt, self.minutes) = (title, used, resetsAt, minutes)
+            self.id = id ?? title
         }
     }
 
     /// The window a reminder is about.
     public struct Hit: Equatable, Sendable {
+        public let id: String
         public let title: String
         public let used: Int?
         public let resetsAt: Date
+        public let kind: Kind
+
+        public init(id: String, title: String, used: Int?, resetsAt: Date, kind: Kind) {
+            (self.id, self.title, self.used, self.resetsAt, self.kind) = (id, title, used, resetsAt, kind)
+        }
     }
 
-    /// Weekly or monthly from the window's period word, else from its length. Session and daily windows are neither.
+    /// Weekly or monthly by the window's real length. Only a window with no length falls back to its title,
+    /// and a title with no period word counts as a billing month only when it names credits or extra usage
+    /// (Cursor "Extra usage", MiMo "Credits"). Session, daily and other lengths are neither.
     public static func kind(of window: Window) -> Kind? {
-        switch TrayPresentation.windowName(minutes: window.minutes, title: window.title).label {
+        if let minutes = window.minutes, minutes > 0 {
+            switch minutes {
+            case 8_640...11_520: return .weekly // 6 to 8 days
+            case 38_880...44_640: return .monthly // 27 to 31 days
+            default: return nil
+            }
+        }
+        switch TrayPresentation.windowName(minutes: nil, title: window.title).label {
         case "Weekly": return .weekly
         case "Monthly": return .monthly
-        default: break
-        }
-        switch window.minutes ?? 0 {
-        case 10_080: return .weekly
-        case 40_320...44_640: return .monthly
-        default: return nil
+        case "Session", "Daily": return nil
+        default:
+            let title = window.title.lowercased()
+            let billing = ["credit", "extra usage", "on-demand", "budget"].contains { title.contains($0) }
+            return billing && window.resetsAt != nil ? .monthly : nil
         }
     }
 
-    /// The window that resets soonest among those inside their reminder days and not hidden.
+    /// Windows of one kind whose resets are within the tolerance are one window shown twice (Ollama's monthly
+    /// allowance is both a window and a cost row).
+    static func sameWindow(_ a: Hit, _ b: Hit) -> Bool {
+        a.kind == b.kind && abs(a.resetsAt.timeIntervalSince(b.resetsAt)) < resetTolerance
+    }
+
+    /// The one rule the menu bar and the popover both use: the window that resets soonest among those inside
+    /// their reminder days. Hiding a window also hides its duplicates.
     public static func hit(_ windows: [Window], settings: Settings, now: Date,
                            isHidden: (Hit) -> Bool = { _ in false }) -> Hit? {
-        windows.compactMap { window -> Hit? in
+        let candidates = windows.compactMap { window -> Hit? in
             guard let reset = window.resetsAt, reset > now, let kind = kind(of: window),
                   let days = settings.days(for: kind),
                   reset.timeIntervalSince(now) <= TimeInterval(days) * 86_400 else { return nil }
-            let hit = Hit(title: window.title, used: window.used, resetsAt: reset)
-            return isHidden(hit) ? nil : hit
-        }.min { $0.resetsAt < $1.resetsAt }
+            return Hit(id: window.id, title: window.title, used: window.used, resetsAt: reset, kind: kind)
+        }
+        let hidden = candidates.filter(isHidden)
+        return candidates.filter { hit in !hidden.contains { sameWindow($0, hit) } }
+            .min { $0.resetsAt < $1.resetsAt }
+    }
+
+    /// When the reminder can next change by itself: the hours text dropping a step, a reset passing, or a
+    /// window entering its days. The caller rebuilds then, so "52h" never goes stale and a reminder starts on time.
+    public static func nextChange(_ windows: [Window], settings: Settings, now: Date) -> Date? {
+        windows.compactMap { window -> Date? in
+            guard let reset = window.resetsAt, reset > now, let kind = kind(of: window),
+                  let days = settings.days(for: kind) else { return nil }
+            let start = reset.addingTimeInterval(-TimeInterval(days) * 86_400)
+            if start > now { return start }
+            let hours = Int(reset.timeIntervalSince(now) / 3_600)
+            return hours < 1 ? reset : reset.addingTimeInterval(-TimeInterval(hours) * 3_600)
+        }.min().map { $0.addingTimeInterval(1) }
     }
 
     /// Whole hours left, rounded down: "52h". Under an hour reads "<1h".
@@ -110,13 +149,13 @@ public enum UsageReminder {
     /// Providers move a reset by seconds or minutes between reads; one hour apart is still the same reset.
     static let resetTolerance: TimeInterval = 3_600
 
-    private static func entryPrefix(provider: String, account: UUID, title: String) -> String {
-        "\(provider)|\(account.uuidString)|\(title)|"
+    private static func entryPrefix(provider: String, account: UUID, id: String) -> String {
+        "\(provider)|\(account.uuidString)|\(id)|"
     }
 
-    /// Stored entries are "provider|account|window title|reset seconds since 1970".
+    /// Stored entries are "provider|account|window id|reset seconds since 1970".
     public static func isHidden(_ hit: Hit, provider: String, account: UUID, in entries: [String]) -> Bool {
-        let prefix = entryPrefix(provider: provider, account: account, title: hit.title)
+        let prefix = entryPrefix(provider: provider, account: account, id: hit.id)
         return entries.contains { entry in
             guard entry.hasPrefix(prefix), let seconds = Double(entry.dropFirst(prefix.count)) else { return false }
             return abs(seconds - hit.resetsAt.timeIntervalSince1970) < resetTolerance
@@ -129,7 +168,7 @@ public enum UsageReminder {
             guard let seconds = entry.split(separator: "|").last.flatMap({ Double($0) }) else { return false }
             return seconds + resetTolerance > now.timeIntervalSince1970
         }
-        let entry = entryPrefix(provider: provider, account: account, title: hit.title)
+        let entry = entryPrefix(provider: provider, account: account, id: hit.id)
             + String(Int(hit.resetsAt.timeIntervalSince1970))
         return kept.contains(entry) ? kept : kept + [entry]
     }

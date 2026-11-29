@@ -10,6 +10,8 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
     let resetsAt: Date?
     let minutes: Int?
     var balance: String? = nil
+    /// The provider's own window id, when it has one; two windows can share a title (MiniMax model quotas).
+    var id: String? = nil
   }
   let usedPercentage: Int?
   let secondaryUsedPercentage: Int?
@@ -80,7 +82,8 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
     let ordered = windows.filter(isSessionLike) + windows.filter { !isSessionLike($0) }
     var reported = ordered.map {
       Window(title: $0.title, used: $0.usedPercent.map { Int($0.rounded()) },
-        resetsAt: $0.resetsAt, minutes: $0.windowMinutes, balance: $0.usedPercent == nil ? $0.detail : nil)
+        resetsAt: $0.resetsAt, minutes: $0.windowMinutes, balance: $0.usedPercent == nil ? $0.detail : nil,
+        id: $0.id)
     }
     if let cost = usage.cost, let used = cost.used, let limit = cost.limit, limit > 0 {
       reported.append(Window(title: "\(cost.period ?? "Monthly") credits",
@@ -265,7 +268,8 @@ struct MenuBarSnapshot: Equatable, Sendable {
   var statusAccountGroups: [[MenuBarAccountSnapshot]] {
     var groups: [[MenuBarAccountSnapshot]] = []
     var eligible = orderedAccounts.filter {
-      $0.showsUsage && $0.isVerified && $0.remainingPercentage != nil && showsInTray($0)
+      // An account with a reminder but no percent (IBM Bob's monthly budget) still shows its "· 52h".
+      $0.showsUsage && $0.isVerified && ($0.remainingPercentage != nil || $0.reminder != nil) && showsInTray($0)
     }
     if onePerService {
       let chosen = Set(Dictionary(grouping: eligible, by: \.providerID).values.compactMap {
