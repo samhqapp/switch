@@ -1713,6 +1713,58 @@ struct AIMSegmentedPicker<Option: Hashable>: View {
   }
 }
 
+/// A number stepper in the field look: "−", the value with its unit, "+", split by hairlines. One 28 pt control
+/// with the field fill and rim; each end dims at its limit. The value column is fixed so the control never resizes.
+struct AIMStepper: View {
+  @Binding var value: Int
+  let range: ClosedRange<Int>
+  let accessibilityLabel: String
+  let label: (Int) -> String
+  var valueWidth: CGFloat = 64
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    HStack(spacing: 0) {
+      end("minus", "Decrease", enabled: value > range.lowerBound) { value -= 1 }
+      divider
+      Text(label(value)).aimFont(.body).monospacedDigit().lineLimit(1)
+        .contentTransition(.numericText()).animation(AIMMotion.fade(AIMMotion.state), value: value)
+        .frame(width: valueWidth).help(label(value))
+      divider
+      end("plus", "Increase", enabled: value < range.upperBound) { value += 1 }
+    }
+    .frame(height: AIMTheme.controlHeight)
+    .background(AIMTheme.controlFill, in: shape)
+    .aimBorder(AIMTheme.controlBorder, in: shape)
+    .uiLint(.control)
+    .fixedSize()
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(accessibilityLabel)
+    .accessibilityValue(label(value))
+    .accessibilityAdjustableAction { direction in
+      switch direction {
+      case .increment: if value < range.upperBound { value += 1 }
+      case .decrement: if value > range.lowerBound { value -= 1 }
+      @unknown default: break
+      }
+    }
+  }
+
+  private var divider: some View {
+    Rectangle().fill(AIMTheme.line).frame(width: 1, height: 16)
+  }
+
+  private func end(_ symbol: String, _ help: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol).aimFont(.secondary).fontWeight(.medium)
+        .foregroundStyle(Color.primary.opacity(enabled ? 1 : 0.3))
+        .frame(width: 30, height: AIMTheme.controlHeight).contentShape(Rectangle())
+    }
+    .buttonStyle(AIMSegmentFocusStyle()).focusEffectDisabled()
+    .disabled(!enabled).help(help)
+  }
+}
+
 private struct AIMSegmentFocusStyle: ButtonStyle {
   @Environment(\.isFocused) private var focused
   func makeBody(configuration: Configuration) -> some View {
