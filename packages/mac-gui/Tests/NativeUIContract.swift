@@ -854,6 +854,63 @@ enum AIManagerNativeContract {
   /// Settings > General > Version: the installed version on the right and, only with a newer build, an
   /// "Update available" button in the same row. Both states, Light and Dark: the value and button sit on
   /// the row's center line and end where the other General controls end. Measures the lint frames.
+  /// App sheet keys: Return never runs a danger action (it presses Cancel) but runs a normal one; a Droid
+  /// confirm whose window closes (⌘W on the main window) still answers, with no.
+  @MainActor static func appSheetFailures() async -> [String] {
+    var failures: [String] = []
+    func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+      if !condition() { failures.append(message) }
+    }
+    func pressReturn(tone: ButtonTone) -> (actions: Int, cancels: Int) {
+      var actions = 0, cancels = 0
+      let host = NSHostingView(rootView: AIMAppSheet(
+        icon: .app, title: "Check", actionTitle: "Go", tone: tone,
+        action: { actions += 1 }, cancel: { cancels += 1 }) { AIMSheetMessage(text: "Check") })
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 240), styleMask: .borderless,
+                            backing: .buffered, defer: false)
+      window.contentView = host
+      host.layoutSubtreeIfNeeded()
+      if let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+        _ = host.performKeyEquivalent(with: event)
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+      return (actions, cancels)
+    }
+    let danger = pressReturn(tone: .danger)
+    expect(danger.actions == 0, "Return runs the action of a danger app sheet")
+    expect(danger.cancels == 1, "Return does not press Cancel on a danger app sheet")
+    expect(pressReturn(tone: .primary).actions == 1, "Return does not run the action of a normal app sheet")
+
+    // ⌘W closes the main window: a confirm on it, or on a sheet over it (Add Account), still answers no.
+    for nested in [false, true] {
+      let main = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 500, height: 400),
+                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
+      main.isReleasedWhenClosed = false
+      main.orderBack(nil)
+      var host = main
+      if nested {
+        let middle = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        main.beginSheet(middle, completionHandler: nil)
+        host = middle
+      }
+      let confirm = Task { @MainActor [host] in
+        await AIMAppSheetPresenter.confirm(on: host, message: "Check", action: "Go", providerID: .droid)
+      }
+      try? await Task.sleep(for: .milliseconds(200))
+      main.close()
+      var answer: Bool?
+      let waiter = Task { @MainActor in answer = await confirm.value }
+      for _ in 0..<100 where answer == nil { try? await Task.sleep(for: .milliseconds(20)) }
+      if answer == nil { waiter.cancel() }
+      expect(answer == false,
+             "Closing the main window under a Droid confirm\(nested ? " on a sheet" : "") leaves the work blocked")
+    }
+    return failures
+  }
+
   @MainActor static func updateRowFailures() -> [String] {
     var failures: [String] = []
     func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
