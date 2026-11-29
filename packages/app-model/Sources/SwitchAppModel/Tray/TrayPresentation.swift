@@ -278,6 +278,14 @@ public enum TrayPresentation {
         return WindowName(pool: nil, label: title)
     }
 
+    /// A window title as people read it: the 5-hour window is "Session" ("Core 5-hour" reads "Core Session").
+    /// Every other title stays as the service reports it.
+    public static func displayTitle(_ title: String) -> String {
+        let name = windowName(minutes: nil, title: title)
+        guard name.label == "Session" else { return title }
+        return [name.pool, name.label].compactMap { $0 }.joined(separator: " ")
+    }
+
     /// The main pool's rows first, then each extra pool under its heading. One pool needs no heading.
     public static func grouped(_ rows: [Line]) -> [Line] {
         var pools: [String?] = []

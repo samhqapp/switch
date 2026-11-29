@@ -1,6 +1,7 @@
 import AIManagerCore
 import AppKit
 import SwiftUI
+import SwitchAppModel
 
 /// The account list (drag to reorder) beside the selected account's detail.
 struct AccountsPage: View {
@@ -2099,8 +2100,8 @@ struct UsageWindowBlock: View {
   var body: some View {
     VStack(alignment: .leading, spacing: spacing) {
       HStack(spacing: AIMTheme.rowSpacing) {
-        Text(window?.title ?? Self.emptyTitle).aimText(.body).lineLimit(1)
-          .help(window?.title ?? Self.emptyTitle)
+        Text(window.map { TrayPresentation.displayTitle($0.title) } ?? Self.emptyTitle).aimText(.body).lineLimit(1)
+          .help(window.map { TrayPresentation.displayTitle($0.title) } ?? Self.emptyTitle)
         Spacer(minLength: AIMTheme.rowSpacing)
         if window != nil {
           Text(value).aimText(.body).monospacedDigit().lineLimit(1).aimRolling(value)
