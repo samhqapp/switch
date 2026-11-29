@@ -262,11 +262,14 @@ struct ProviderUsagePanel: View {
   @ObservedObject var model: AccountViewModel
   /// Newline-joined ids of the rows this account hides (see `HiddenUsageRows`).
   @AppStorage private var hiddenRaw: String
+  /// The service's Choose Bars picks: the At a glance card, its order, and the Usage groups.
+  @State private var choices = MenuBarBarChoices()
 
   init(account: AccountRecord, model: AccountViewModel) {
     self.account = account
     self.model = model
     _hiddenRaw = AppStorage(wrappedValue: "", HiddenUsageRows.key(for: account.id))
+    _choices = State(initialValue: MenuBarBarPreferences.choices(for: account.identity.providerID))
   }
 
   /// Grok Build always shows the section; Claude Code profiles only once usage has arrived.
@@ -292,7 +295,24 @@ struct ProviderUsagePanel: View {
       || !usage.sections.isEmpty || !usage.charts.isEmpty
   }
 
+  private var provider: ProviderID { account.identity.providerID }
+
+  /// Edits the stored picks as they are now, never this view's copy.
+  private func save(_ change: (MenuBarBarChoices) -> MenuBarBarChoices) {
+    choices = AtAGlance.update(provider, change)
+  }
+
   var body: some View {
+    usageSection
+      .dropDestination(for: String.self) { items, _ in removeFromCard(items) }
+      .onChange(of: provider) { _, provider in choices = MenuBarBarPreferences.choices(for: provider) }
+      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        let stored = MenuBarBarPreferences.choices(for: provider)
+        if stored != choices { choices = stored }  // Choose Bars changed them
+      }
+  }
+
+  private var usageSection: some View {
     AIMSection("Usage", accessory: {
       if hasUsage, let usage {
         status(usage)
@@ -314,19 +334,10 @@ struct ProviderUsagePanel: View {
   // MARK: Populated
 
   @ViewBuilder private func populated(_ usage: ProviderUsage) -> some View {
-    let windows = HiddenUsageRows.visible(
-      usage.windows, hidden: HiddenUsageRows.parse(hiddenRaw), id: \.id)
-    ForEach(windows) { window in
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        ProviderWindowMeter(window: window, providerID: account.identity.providerID, now: context.date)
-          .usageRowMenu(accountID: account.id, rowID: window.id) {
-            Task { await model.refreshProviderUsage(accountID: account.id) }
-          }
-      }
-    }
+    groupedMeters(HiddenUsageRows.visible(usage.windows, hidden: HiddenUsageRows.parse(hiddenRaw), id: \.id), live: true)
 
     if let cost = usage.cost, ProviderCostRow.hasContent(cost) {
-      ProviderCostRow(cost: cost)
+      ProviderCostRow(cost: cost, hasWindows: !usage.windows.isEmpty)
     }
 
     ForEach(usage.charts, id: \.id) { chart in
@@ -343,6 +354,56 @@ struct ProviderUsagePanel: View {
        usage.charts.isEmpty {
       UsageUnavailableRow(text: "No usage values returned")
     }
+  }
+
+  /// The meters under their group titles, then "+ New group". Empty usage draws the same rows, not live.
+  @ViewBuilder private func groupedMeters(_ windows: [UsageWindow], live: Bool) -> some View {
+    let groups = AtAGlance.groups(windows.map(\.title), choices)
+    ForEach(groups, id: \.pool) { group in
+      if groups.count > 1 {
+        UsageGroupTitle(name: AtAGlance.name(group.pool, provider: provider, choices), provider: provider) {
+          let name = $0
+          save { AtAGlance.rename(group.pool, to: name, $0) }
+        }
+        .dropDestination(for: String.self) { items, _ in moveBar(items, to: group.pool) }
+      }
+      if group.titles.isEmpty {
+        Text("Drag bars here").aimText(.secondary)
+          .dropDestination(for: String.self) { items, _ in moveBar(items, to: group.pool) }
+      }
+      ForEach(windows.filter { group.titles.contains($0.title) }) { window in
+        if live {
+          TimelineView(.periodic(from: .now, by: 60)) { context in
+            ProviderWindowMeter(window: window, providerID: provider, now: context.date)
+              .usageRowMenu(accountID: account.id, rowID: window.id) {
+                Task { await model.refreshProviderUsage(accountID: account.id) }
+              }
+          }
+          .usageBarDrag(window.title)
+          .dropDestination(for: String.self) { items, _ in moveBar(items, to: group.pool) }
+        } else {
+          ProviderWindowMeter(window: window, providerID: provider, now: Date())
+        }
+      }
+    }
+    Button { save(AtAGlance.newGroup) } label: { Label("New group", systemImage: "plus") }
+      .buttonStyle(.plain).foregroundStyle(AIMTheme.blue)
+      .disabled(!live)  // shown while empty too, so the section keeps its height
+  }
+
+  /// A Usage bar dropped on a group joins it; an At a glance bar dropped anywhere on Usage leaves the card.
+  private func moveBar(_ items: [String], to pool: String) -> Bool {
+    if let title = items.first.flatMap({ AtAGlance.title($0, AtAGlance.barPrefix) }) {
+      save { AtAGlance.move(title, to: pool, $0) }
+      return true
+    }
+    return removeFromCard(items)
+  }
+
+  private func removeFromCard(_ items: [String]) -> Bool {
+    let done = AtAGlance.removeFromCard(items, account, model)
+    if done { choices = MenuBarBarPreferences.choices(for: provider) }
+    return done
   }
 
   @ViewBuilder private func status(_ usage: ProviderUsage) -> some View {
@@ -365,9 +426,7 @@ struct ProviderUsagePanel: View {
   // MARK: Empty, error, and sign-in states
 
   @ViewBuilder private var emptyState: some View {
-    ForEach(AccountUsageSummary.emptyWindows(for: account, model: model)) { window in
-      ProviderWindowMeter(window: window, providerID: account.identity.providerID, now: Date())
-    }
+    groupedMeters(AccountUsageSummary.emptyWindows(for: account, model: model), live: false)
   }
 
   @ViewBuilder private var refreshButton: some View {
@@ -478,7 +537,15 @@ struct ProviderWindowMeter: View {
 
 struct ProviderCostRow: View {
   let cost: UsageCost
+  /// The popover shows "Balance" as its own bar only beside usage windows.
+  var hasWindows = false
   @AppStorage(ResetDisplay.exactKey) private var resetIsExact = false
+
+  /// The popover's bar names for these rows, as `MenuBarUsageSnapshot(providerUsage:)` makes them.
+  private var creditsKey: String? {
+    guard cost.used != nil, (cost.limit ?? 0) > 0 else { return nil }
+    return "\(cost.period ?? "Monthly") credits"
+  }
 
   static func hasContent(_ cost: UsageCost) -> Bool {
     cost.used != nil || cost.balance != nil || cost.limit != nil
@@ -489,12 +556,14 @@ struct ProviderCostRow: View {
       VStack(spacing: AIMTheme.rowSpacing) {
         if let used = cost.used {
           UsageFact(label: cost.period.map { "Spent · \($0)" } ?? "Spent", value: spent(used))
+            .usageBarDrag(creditsKey)
         } else if let limit = cost.limit {
           UsageFact(label: cost.period.map { "Limit · \($0)" } ?? "Limit",
                     value: Fmt.money(limit, currency: cost.currency))
         }
         if let balance = cost.balance {
           UsageFact(label: "Balance", value: Fmt.money(balance, currency: cost.currency))
+            .usageBarDrag(hasWindows ? "Balance" : nil)
         }
         if let reset = cost.resetsAt {
           UsageFact(label: "Resets", value: UsageResetLabel.text(
@@ -554,6 +623,7 @@ struct ProviderAccountDetail: View {
 
   var body: some View {
     AIMDetailPage {
+      ProviderGlancePanel(account: account, model: model)
       ProviderUsagePanel(account: account, model: model)
       AIMSection("Account details") {
         DetailRow(label: "Saved sign-in", value: account.credentialFile.path)

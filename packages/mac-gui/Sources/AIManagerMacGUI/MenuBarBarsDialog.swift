@@ -51,7 +51,9 @@ struct MenuBarBarsSheet: View {
     _choices = State(initialValue: choices ?? MenuBarBarPreferences.choices(for: provider))
   }
 
-  private var accounts: [MenuBarAccountSnapshot] {
+  private var accounts: [MenuBarAccountSnapshot] { accounts(choices) }
+
+  private func accounts(_ choices: MenuBarBarChoices) -> [MenuBarAccountSnapshot] {
     store.snapshot.accounts.filter { $0.providerID == provider && $0.usage != nil }.map {
       var account = $0
       account.barChoices = choices
@@ -85,11 +87,15 @@ struct MenuBarBarsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
               eye(state.glance, view: "at a glance", title: state.title,
                 disabled: state.glance && glanceCount == 1 ? "One bar always stays at a glance" : nil) {
-                choices.glance[state.title] = !state.glance
+                save { MenuBarBarsState.toggleGlance(state.title, on: !state.glance, accounts($0), $0) }
               }
               eye(state.expanded, view: "expanded", title: state.title,
                 disabled: state.glance ? "Bars at a glance also show when expanded" : nil) {
-                choices.expanded[state.title] = !state.expanded
+                save { fresh in
+                  var fresh = fresh
+                  fresh.expanded[state.title] = !state.expanded
+                  return fresh
+                }
               }
             }
             .padding(.horizontal, 12).frame(height: 32)
@@ -108,7 +114,8 @@ struct MenuBarBarsSheet: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       AIMHairline()
       HStack(spacing: AIMTheme.rowSpacing) {
-        AIMButton(title: "Reset to Default", disabled: choices.isDefault) { choices = MenuBarBarChoices() }
+        // Resets the bars only; the Usage group names and moves stay.
+        AIMButton(title: "Reset to Default", disabled: choices == Self.barsReset(choices)) { save(Self.barsReset) }
         Spacer()
         AIMButton(title: "Done", tone: .primary, action: close)
           .keyboardShortcut(.defaultAction)
@@ -118,7 +125,20 @@ struct MenuBarBarsSheet: View {
     .frame(width: 440)
     .fixedSize(horizontal: false, vertical: true)
     .background(AIMTheme.page)
-    .onChange(of: choices) { _, choices in MenuBarBarPreferences.set(choices, for: provider) }
+    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+      let stored = MenuBarBarPreferences.choices(for: provider)
+      if stored != choices { choices = stored }  // the Accounts page renamed or moved bars
+    }
+  }
+
+  /// Every edit applies to the picks as stored now, so this window never writes a stale copy back.
+  private func save(_ change: (MenuBarBarChoices) -> MenuBarBarChoices) {
+    choices = AtAGlance.update(provider, change)
+  }
+
+  /// Resets the bars only; the Usage group names and moves stay.
+  static func barsReset(_ choices: MenuBarBarChoices) -> MenuBarBarChoices {
+    MenuBarBarChoices(names: choices.names, pools: choices.pools, groups: choices.groups)
   }
 
   /// The collapsed row of the first account (the default one first) with the picks applied.
@@ -182,14 +202,29 @@ enum MenuBarBarsState {
   struct Row: Equatable { let title: String; let glance: Bool; let expanded: Bool }
 
   static func rows(_ accounts: [MenuBarAccountSnapshot], _ choices: MenuBarBarChoices) -> [Row] {
-    let firstTwo = Set(accounts.flatMap { account -> [String] in
-      var plain = account
-      plain.barChoices = MenuBarBarChoices()
-      return MenuBarPresentation.lines(for: plain).compactMap(\.key)
-    })
+    let glance = Set(shown(accounts, choices))
     return MenuBarPresentation.barTitles(accounts).map { title in
-      let glance = choices.glance[title] ?? firstTwo.contains(title)
-      return Row(title: title, glance: glance, expanded: glance || choices.expanded[title] ?? true)
+      Row(title: title, glance: glance.contains(title),
+        expanded: glance.contains(title) || choices.expanded[title] ?? true)
     }
+  }
+
+  /// The bars the popover shows at a glance for these accounts, read from its own collapsed rows.
+  static func shown(_ accounts: [MenuBarAccountSnapshot], _ choices: MenuBarBarChoices) -> [String] {
+    var keys: [String] = []
+    for account in accounts {
+      var account = account
+      account.barChoices = choices
+      for key in AtAGlance.keys(account) where !keys.contains(key) { keys.append(key) }
+    }
+    return keys
+  }
+
+  /// Turns one bar's glance eye on or off, over the picks as stored now.
+  static func toggleGlance(_ title: String, on: Bool, _ accounts: [MenuBarAccountSnapshot],
+                           _ choices: MenuBarBarChoices) -> MenuBarBarChoices {
+    let shown = shown(accounts, choices)
+    return on ? AtAGlance.insert(title, before: nil, shown: shown, choices)
+      : AtAGlance.remove(title, shown: shown, choices)
   }
 }

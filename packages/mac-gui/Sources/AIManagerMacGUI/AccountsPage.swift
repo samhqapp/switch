@@ -220,6 +220,8 @@ private struct AccountDetail: View {
   }
   var body: some View {
     AIMDetailPage {
+      // The card hides itself when the popover shows no bars for this account.
+      ProviderGlancePanel(account: account, model: model)
       if account.identity.providerID == .codex {
         AccountUsagePanel(account: account, model: model)
       } else if ProviderUsagePanel.applies(to: account, in: model) {
@@ -757,7 +759,7 @@ private struct AccountUsagePanel: View {
     // Model buckets such as Spark from the ChatGPT backend, when the app-server did not list them.
     let titles = Set(result.map { Self.title(of: $0.1, key: $0.0) })
     for bucket in snapshot?.extras?.additionalBuckets ?? [] {
-      let key = bucket.id ?? bucket.name ?? "extra"
+      let key = MenuBarUsageSnapshot.codexExtraID(bucket)
       guard seen.insert(key).inserted, !titles.contains(Self.title(of: bucket, key: key)) else { continue }
       result.append((key, bucket))
     }
@@ -790,6 +792,7 @@ private struct AccountUsagePanel: View {
             bucket: item.value,
             fallbackName: item.key,
             accountID: account.id,
+            isMain: item.value == snapshot?.rateLimits.flatMap(MenuBarUsageSnapshot.mainBucket),
             refresh: { Task { await model.refreshUsage(accountID: account.id) } }
           )
         }
@@ -798,6 +801,7 @@ private struct AccountUsagePanel: View {
           MonthlyCreditsRow(accountID: account.id, credits: monthlyCredits) {
             Task { await model.refreshUsage(accountID: account.id) }
           }
+          .usageBarDrag(monthlyCredits.window.title)
         }
 
         HiddenUsageRowsNote(
@@ -821,6 +825,7 @@ private struct AccountUsagePanel: View {
         }
       }
     }
+    .dropDestination(for: String.self) { items, _ in AtAGlance.removeFromCard(items, account, model) }
     if let snapshot {
       let accountFacts = UsagePresentation.accountFacts(snapshot)
       let summaryFacts = UsagePresentation.summaryFacts(snapshot.usage)
@@ -876,13 +881,15 @@ private struct UsageBucket: View {
   let bucket: CodexRateLimitBucketSnapshot
   let fallbackName: String
   let accountID: UUID
+  let isMain: Bool
   let refresh: () -> Void
   @AppStorage private var hiddenRaw: String
 
   init(
-    bucket: CodexRateLimitBucketSnapshot, fallbackName: String, accountID: UUID,
+    bucket: CodexRateLimitBucketSnapshot, fallbackName: String, accountID: UUID, isMain: Bool,
     refresh: @escaping () -> Void
   ) {
+    self.isMain = isMain
     self.bucket = bucket
     self.fallbackName = fallbackName
     self.accountID = accountID
@@ -911,13 +918,17 @@ private struct UsageBucket: View {
         ForEach(rows.filter { !hidden.contains($0.id) }) { row in
           UsageMeter(window: row.usage)
             .usageRowMenu(accountID: accountID, rowID: row.id, refresh: refresh)
+            .usageBarDrag(MenuBarUsageSnapshot.codexKey(row.window, in: bucket, id: isMain ? nil : fallbackName))
         }
       }
       let credits = UsagePresentation.credits(bucket.credits)
       let spendControl = UsagePresentation.spendControl(bucket.spendControlReached)
       if credits != nil || spendControl != nil {
         VStack(spacing: AIMTheme.rowSpacing) {
-          if let credits { UsageFact(label: "Credits", value: credits) }
+          if let credits {
+            UsageFact(label: "Credits", value: credits)
+              .usageBarDrag(MenuBarUsageSnapshot.codexCreditsKey(bucket, id: isMain ? nil : fallbackName))
+          }
           if let spendControl { UsageFact(label: "Spend control", value: spendControl) }
         }
       }
@@ -979,7 +990,7 @@ private struct UsageMeter: View {
 }
 
 /// The team or enterprise monthly credit pool from the account's `individual_limit`.
-private struct MonthlyCreditsRow: View {
+struct MonthlyCreditsRow: View {
   static let rowID = "monthly-credits"
   let accountID: UUID
   let credits: CodexMonthlyCredits

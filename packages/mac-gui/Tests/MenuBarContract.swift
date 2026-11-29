@@ -137,6 +137,135 @@ enum AIManagerMenuBarContract {
       && MenuBarBarPreferences.choices(for: .codex, defaults: barDefaults).isDefault, "Bar picks do not persist per service")
     MenuBarBarPreferences.set(.init(), for: .droid, defaults: barDefaults)
     expect(barDefaults.object(forKey: MenuBarBarPreferences.key(.droid)) == nil, "Reset to Default leaves a stored pick")
+    // At a glance: the card is the popover's collapsed row, and its edits are the service's bar picks.
+    let droidUsage = ProviderUsage(windows: [
+      .init(id: "session", title: "5-hour", usedPercent: 10, windowMinutes: 300),
+      .init(id: "weekly", title: "Weekly", usedPercent: 20, windowMinutes: 10_080),
+      .init(id: "monthly", title: "Monthly", usedPercent: 30),
+      .init(id: "factory-core-5h", title: "Core 5-hour", usedPercent: 40, windowMinutes: 300),
+      .init(id: "factory-core-7d", title: "Core weekly", usedPercent: 50, windowMinutes: 10_080)])
+    func card(_ choices: MenuBarBarChoices) -> MenuBarAccountSnapshot {
+      AtAGlance.account(UUID(), .droid, droidUsage, choices)!
+    }
+    func cardKeys(_ choices: MenuBarBarChoices) -> [String] { AtAGlance.lines(card(choices)).compactMap(\.key) }
+    func popoverKeys(_ choices: MenuBarBarChoices) -> [String] {
+      var row = account("droid", usage: MenuBarUsageSnapshot(providerUsage: droidUsage), provider: .droid)
+      row.barChoices = choices
+      return P.lines(for: row).filter { !$0.isHeading }.compactMap(\.key)
+    }
+    expect(cardKeys(.init()) == ["5-hour", "Weekly"] && cardKeys(.init()) == popoverKeys(.init()),
+      "At a glance does not start as the collapsed popover row: \(cardKeys(.init()))")
+    let added = AtAGlance.insert("Core 5-hour", before: nil, card(.init()))
+    let reordered = AtAGlance.insert("Weekly", before: "5-hour", card(added))
+    let removed = AtAGlance.remove("Weekly", card(reordered))
+    expect(cardKeys(added) == ["5-hour", "Weekly", "Core 5-hour"], "Adding a bar to At a glance fails: \(cardKeys(added))")
+    // Bars stay under their group's heading, so a reorder moves a bar inside its group.
+    expect(cardKeys(reordered) == ["Weekly", "5-hour", "Core 5-hour"], "Reordering At a glance fails: \(cardKeys(reordered))")
+    expect(cardKeys(removed) == cardKeys(reordered).filter { $0 != "Weekly" }, "Removing a bar fails: \(cardKeys(removed))")
+    expect(cardKeys(AtAGlance.remove("5-hour", card(AtAGlance.remove("Weekly", card(.init()))))) == ["5-hour"],
+      "At a glance can lose its last bar")
+    // Only the pick list is stored. A bar the service stops reporting is skipped, not saved as off.
+    let onlyWeekly = AtAGlance.remove("5-hour", card(.init()))
+    let noWeekly = ProviderUsage(windows: droidUsage.windows.filter { $0.title != "Weekly" })
+    let withoutWeekly = AtAGlance.account(UUID(), .droid, noWeekly, onlyWeekly)!
+    let afterEdit = AtAGlance.insert("Monthly", before: nil, withoutWeekly)
+    expect(onlyWeekly.order == ["Weekly"] && onlyWeekly.glance.isEmpty
+        && AtAGlance.keys(withoutWeekly) == ["5-hour", "Monthly"]
+        && afterEdit.order.contains("Weekly") && cardKeys(afterEdit).contains("Weekly"),
+      "A bar that is not reported wipes the picks: \(afterEdit.order)")
+    // Older picks: an order from card drags plus on/off switches. They show as before, and the first edit
+    // moves them into the pick list, keeping a switched-on bar that is not reported right now.
+    let legacy = MenuBarBarChoices(glance: ["5-hour": false, "Monthly": true, "Weekly": true],
+      order: ["Monthly", "5-hour", "Weekly"])
+    let legacyCard = AtAGlance.account(UUID(), .droid, noWeekly, legacy)!
+    let migrated = AtAGlance.insert("5-hour", before: nil, legacyCard)
+    let migratedCard = AtAGlance.account(UUID(), .droid, droidUsage, migrated)!
+    expect(AtAGlance.keys(legacyCard) == ["Monthly"] && migrated.pickList && migrated.glance.isEmpty
+        && migrated.order == ["Monthly", "Weekly", "5-hour"]
+        && Set(AtAGlance.keys(migratedCard)) == ["Monthly", "Weekly", "5-hour"]
+        && P.glanceKeys(["5-hour", "Weekly"], firstTwo: ["5-hour", "Weekly"], legacy) == ["Weekly"],
+      "Older At a glance picks do not migrate: \(migrated.order) \(AtAGlance.keys(legacyCard))")
+    for choices in [added, reordered, removed] {
+      expect(cardKeys(choices) == popoverKeys(choices), "The popover's collapsed row differs from At a glance")
+    }
+    MenuBarBarPreferences.set(removed, for: .droid, defaults: barDefaults)
+    expect(MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults) == removed
+      && MenuBarBarPreferences.choices(for: .codex, defaults: barDefaults).isDefault,
+      "At a glance edits do not persist per service")
+    // Codex: the card reads the popover's Codex bars, and a dragged Usage bar names a bar the popover has.
+    let codexMain = CodexRateLimitBucketSnapshot(id: "codex", name: "Codex", plan: "Plus", model: nil,
+      primary: .init(usedPercent: 41, windowDurationMinutes: 300, resetsAt: nil),
+      secondary: .init(usedPercent: 88, windowDurationMinutes: 10_080, resetsAt: nil),
+      credits: nil, spendControlReached: nil)
+    let spark = CodexRateLimitBucketSnapshot(id: "spark", name: "GPT-5.3-Codex-Spark", plan: nil, model: "spark",
+      primary: .init(usedPercent: 63, windowDurationMinutes: 300, resetsAt: nil),
+      secondary: nil, credits: nil, spendControlReached: nil)
+    let codexUsage = MenuBarUsageSnapshot(bucket: codexMain, additionalBuckets: ["codex": codexMain, "spark": spark],
+      fetchedAt: Date())
+    let codexCard = AtAGlance.account(UUID(), .codex, codexUsage, .init())!
+    var codexRow = account("codex", usage: codexUsage, provider: .codex)
+    codexRow.barChoices = .init()
+    let sparkKey = MenuBarUsageSnapshot.codexKey(spark.windowRows()[0].window, in: spark, id: "spark")
+    let codexAdded = AtAGlance.account(UUID(), .codex, codexUsage, AtAGlance.insert(sparkKey, before: nil, codexCard))!
+    expect(AtAGlance.lines(codexCard).compactMap(\.key) == P.lines(for: codexRow).filter { !$0.isHeading }.compactMap(\.key)
+      && AtAGlance.keys(codexAdded).contains(sparkKey),
+      "The Codex At a glance card differs from the popover: \(AtAGlance.keys(codexAdded))")
+    // The card's account comes from the popover's builder: hidden rows, prompts, balances and credits match.
+    let demo = AccountViewModel(scenario: .demo)
+    if let record = demo.status?.accounts.first(where: { $0.identity.providerID == .droid }), let status = demo.status {
+      func built(_ state: ProviderUsageState) -> MenuBarAccountSnapshot {
+        var built = MenuBarAccountBuilder.account(record, status: status, providerUsage: [record.id: state],
+          usageSnapshots: [:], dailyUsage: [:], apiPrice: nil)
+        built.barChoices = .init()
+        return built
+      }
+      let hiddenKey = HiddenUsageRows.key(for: record.id)
+      UserDefaults.standard.set(HiddenUsageRows.encode(["session"]), forKey: hiddenKey)
+      let hiddenCard = built(ProviderUsageState(usage: droidUsage))
+      UserDefaults.standard.removeObject(forKey: hiddenKey)
+      expect(!AtAGlance.keys(hiddenCard).contains("5-hour"), "A hidden usage row shows on At a glance")
+      let access = built(ProviderUsageState(usage: droidUsage, needsKeychainAccess: true))
+      expect(access.showsPrompt && AtAGlance.lines(access).isEmpty, "At a glance shows usage beside the access prompt")
+      let balance = built(ProviderUsageState(usage: ProviderUsage(cost: UsageCost(balance: 12.4))))
+      expect(AtAGlance.lines(balance).first?.balance?.isEmpty == false, "At a glance drops a balance-only account")
+      var credits = built(ProviderUsageState(usage: ProviderUsage(windows: droidUsage.windows,
+        cost: UsageCost(used: 20, limit: 100, period: "Monthly"))))
+      credits.barChoices = AtAGlance.insert("Monthly credits", before: nil, credits)
+      expect(AtAGlance.keys(credits).contains("Monthly credits"), "Monthly credits do not join At a glance")
+    } else {
+      expect(false, "The demo has no Droid account for the At a glance checks")
+    }
+    // Usage groups: a rename shows on every account of the service; a new group takes moved bars.
+    let renamed = AtAGlance.rename("Core", to: "Core models", .init())
+    expect(AtAGlance.groups(droidUsage.windows.map(\.title), renamed).map { AtAGlance.name($0.pool, provider: .droid, renamed) }
+        == ["Droid", "Core models"], "Usage group names are wrong")
+    MenuBarBarPreferences.set(renamed, for: .droid, defaults: barDefaults)
+    let stored = MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults)
+    let headings = (0..<2).map { _ in
+      var row = account("droid", usage: MenuBarUsageSnapshot(providerUsage: droidUsage), provider: .droid)
+      row.barChoices = stored
+      return P.lines(for: row, expanded: true).filter(\.isHeading).compactMap(\.label)
+    }
+    expect(headings.allSatisfy { $0 == ["Core models"] }, "A group rename does not apply to every account: \(headings)")
+    let movedBar = AtAGlance.move("Monthly", to: "group-1", AtAGlance.newGroup(.init()))
+    expect(AtAGlance.groups(droidUsage.windows.map(\.title), movedBar).map(\.titles)
+        == [["5-hour", "Weekly"], ["Monthly"], ["Core 5-hour", "Core weekly"]]
+      && AtAGlance.groups([], AtAGlance.newGroup(.init())).map(\.pool) == ["", "group-1"],
+      "New groups or moved bars are wrong")
+    let coreEmptied = ["Core 5-hour", "Core weekly"].reduce(AtAGlance.newGroup(.init())) { AtAGlance.move($1, to: "group-1", $0) }
+    expect(AtAGlance.groups(droidUsage.windows.map(\.title), coreEmptied).map(\.pool) == ["", "Core", "group-1"],
+      "A built-in group whose bars moved out is no longer a drop target")
+    // An open window edits the picks as stored at write time, so it never erases another window's rename.
+    MenuBarBarPreferences.set(.init(), for: .droid, defaults: barDefaults)
+    let staleDialog = MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults)
+    AtAGlance.update(.droid, defaults: barDefaults) { AtAGlance.rename("Core", to: "Core models", $0) }
+    let afterToggle = AtAGlance.update(.droid, defaults: barDefaults) { fresh in
+      var fresh = fresh
+      fresh.expanded["Monthly"] = !(staleDialog.expanded["Monthly"] ?? true)
+      return fresh
+    }
+    expect(afterToggle.names["Core"] == "Core models" && afterToggle.expanded["Monthly"] == false,
+      "A stale Choose Bars window erases a rename: \(afterToggle)")
     barDefaults.removePersistentDomain(forName: barSuite)
     if case .lines(let lines) = P.content(for: two) {
       expect(lines.map(\.label) == ["Session", "Weekly"] && lines.map(\.used) == [24, 59],
