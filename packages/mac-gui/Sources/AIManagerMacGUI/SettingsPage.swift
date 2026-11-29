@@ -32,6 +32,10 @@ struct SettingsPage: View {
   @AppStorage(AutoSwitchPreferences.runningCLIsKey) private var autoSwitchCLIs = AutoSwitchPreferences.RunningCLIs.restart.rawValue
   @AppStorage(AutoSwitchPreferences.resumeMessageKey) private var autoSwitchResume = AutoSwitch.defaultResumeMessage
   @AppStorage(SettingsTab.key) private var tabRaw = SettingsTab.general.rawValue
+  @AppStorage(UsageReminder.scopeKey) private var reminderScope = UsageReminder.Scope.weeklyAndMonthly.rawValue
+  @AppStorage(UsageReminder.weeklyDaysKey) private var reminderWeeklyDays = UsageReminder.defaultWeeklyDays
+  @AppStorage(UsageReminder.monthlyDaysKey) private var reminderMonthlyDays = UsageReminder.defaultMonthlyDays
+  private static func daysText(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }
   @FocusState private var resumeFocused: Bool
   @State private var confirmsReset = false
   @State private var resetCount = 0
@@ -282,6 +286,41 @@ struct SettingsPage: View {
               Label("Notifications are turned off for Switch in System Settings.",
                     systemImage: AIMIcon.Name.warning.symbol)
                 .foregroundStyle(AIMTheme.amber)
+            }
+          }
+        }
+        .transition(.opacity)
+      }
+      if shows(SettingsCopy.reminderTitle, .notifications) {
+        AIMSection(SettingsCopy.reminderTitle) {
+          if filter.shows("reminder.scope") {
+            LabeledContent {
+              AIMSegmentedPicker(
+                options: UsageReminder.Scope.allCases.map(\.rawValue), selection: $reminderScope,
+                accessibilityLabel: SettingsCopy.reminderScope,
+                label: { UsageReminder.Scope(rawValue: $0)?.label ?? $0 })
+            } label: {
+              Text(SettingsCopy.reminderScope)
+              settingDetail(SettingsCopy.reminderScopeHelp)
+            }
+          }
+          if filter.shows("reminder.weekly") {
+            LabeledContent {
+              AIMStepper(value: $reminderWeeklyDays, range: UsageReminder.weeklyDayRange,
+                         accessibilityLabel: SettingsCopy.reminderWeekly, label: Self.daysText)
+            } label: {
+              Text(SettingsCopy.reminderWeekly)
+              settingDetail(SettingsCopy.reminderWeeklyHelp)
+            }
+          }
+          if filter.shows("reminder.monthly") {
+            LabeledContent {
+              AIMStepper(value: $reminderMonthlyDays, range: UsageReminder.monthlyDayRange,
+                         accessibilityLabel: SettingsCopy.reminderMonthly, label: Self.daysText)
+                .disabled(reminderScope == UsageReminder.Scope.weekly.rawValue)
+            } label: {
+              Text(SettingsCopy.reminderMonthly)
+              settingDetail(SettingsCopy.reminderMonthlyHelp)
             }
           }
         }
