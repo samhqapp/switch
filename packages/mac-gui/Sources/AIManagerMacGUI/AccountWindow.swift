@@ -110,7 +110,7 @@ final class AIManagerWindowController<Content: View>: NSWindowController, NSWind
   init(title: String, rootView: Content, placementDefaults: UserDefaults = .standard) {
     self.placementDefaults = placementDefaults
     AccountViewModel.presentDroidConfirm = { message, action in
-      await AIMAppSheetPresenter.confirm(message: message, action: action, providerID: .droid)
+      AIMAppSheetPresenter.confirm(message: message, action: action, providerID: .droid)
     }
     let defaultSize = AIManagerWindow.defaultSize
     let window = AIManagerWindow(

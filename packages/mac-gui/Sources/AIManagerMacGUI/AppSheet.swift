@@ -132,104 +132,45 @@ struct AIMSheetHelp: View {
   }
 }
 
-/// Shows an app sheet from code that waits for a yes or no (the Droid confirms run inside account work).
-/// It attaches to the visible main window, or to the sheet already on it, such as Add Account.
+/// Shows the app sheet for a Droid confirm and waits for yes or no. Like the old alert it is app-modal, so
+/// ⌘W, ⌘M and Add Account cannot go away while it is up. The panel sits centered over the main window.
 @MainActor
 enum AIMAppSheetPresenter {
   /// Nil when no main window is open; the caller then uses a standard alert.
-  static func confirm(message: String, action: String, providerID: ProviderID) async -> Bool? {
-    guard mainWindow() != nil else { return nil }
-    // The parent is looked up inside the continuation so this frame never keeps the window alive while it waits.
-    return await withCheckedContinuation { continuation in
-      guard var parent = mainWindow() else { return continuation.resume(returning: false) }
-      while let sheet = parent.attachedSheet { parent = sheet }
-      present(on: parent, message: message, action: action, providerID: providerID) {
-        continuation.resume(returning: $0)
-      }
+  static func confirm(message: String, action: String, providerID: ProviderID) -> Bool? {
+    guard let host = NSApp.windows.first(where: { $0 is AIManagerWindow && $0.isVisible }) else { return nil }
+    return runModal(over: host, message: message, action: action, providerID: providerID)
+  }
+
+  /// One answer path: the buttons and Esc stop the modal session, and its code is the answer.
+  static func runModal(over host: NSWindow, message: String, action: String, providerID: ProviderID) -> Bool {
+    let panel = ConfirmPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered,
+                             defer: true)
+    panel.isReleasedWhenClosed = false
+    panel.titlebarAppearsTransparent = true
+    panel.titleVisibility = .hidden
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      panel.standardWindowButton(button)?.isHidden = true
     }
-  }
-
-  private static func mainWindow() -> NSWindow? {
-    NSApp.windows.first { $0 is AIManagerWindow && $0.isVisible }
-  }
-
-  /// `answered` runs exactly once. The sheet window owns the answer, so however the sheet goes away (⌘W, ⌘M
-  /// with Minimize to Menubar, its parent closing or ending) the answer is freed with it and says no.
-  static func present(on host: NSWindow, message: String, action: String, providerID: ProviderID,
-                      answered: @escaping @Sendable (Bool) -> Void) {
-    let window = ConfirmSheetWindow(answer: SheetAnswer(answered))
     let view = AIMAppSheet(
       icon: .provider(providerID), title: providerID.guiName, actionTitle: action, returnCancels: true,
-      action: { [weak window] in window?.answer.give(true, closing: window) },
-      cancel: { [weak window] in window?.answer.give(false, closing: window) }
+      action: { NSApp.stopModal(withCode: .OK) }, cancel: { NSApp.stopModal(withCode: .cancel) }
     ) {
       AIMSheetMessage(text: message)
     }
     let controller = NSHostingController(rootView: view)
     controller.sizingOptions = .preferredContentSize
-    window.contentViewController = controller
-    host.beginSheet(window)
+    panel.contentViewController = controller
+    panel.setContentSize(controller.view.fittingSize)
+    panel.setFrameOrigin(NSPoint(x: host.frame.midX - panel.frame.width / 2,
+                                 y: host.frame.midY - panel.frame.height / 2))
+    let code = NSApp.runModal(for: panel)
+    panel.orderOut(nil)
+    return code == .OK
   }
 
-  /// The confirm's sheet window; it alone holds the answer strongly. AppKit keeps a sheet alive while it is on
-  /// screen, even after its parent closed, so the sheet also answers no when a window it sits on closes or its
-  /// main window is hidden. Only its own windows count: another sheet ending on the same parent does nothing.
-  private final class ConfirmSheetWindow: NSWindow {
-    let answer: SheetAnswer
-    private var observers: [NSObjectProtocol] = []
-
-    init(answer: SheetAnswer) {
-      self.answer = answer
-      super.init(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: true)
-      isReleasedWhenClosed = false
-      titlebarAppearsTransparent = true
-      titleVisibility = .hidden
-      let center = NotificationCenter.default
-      observers = [NSWindow.willCloseNotification, NSWindow.didChangeOcclusionStateNotification].map { name in
-        center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-          MainActor.assumeIsolated { self?.check(note) }
-        }
-      }
-    }
-
-    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-
-    /// The windows this sheet sits on, nearest first: Add Account, then the main window.
-    private var parents: [NSWindow] {
-      Array(sequence(first: sheetParent) { $0?.sheetParent }.prefix { $0 != nil }.compactMap { $0 })
-    }
-
-    private func check(_ note: Notification) {
-      guard let window = note.object as? NSWindow, sheetParent != nil else { return }
-      let parents = parents
-      let closing = note.name == NSWindow.willCloseNotification && (window === self || parents.contains(window))
-      let hidden = window === parents.last && !window.isVisible
-      guard closing || hidden else { return }
-      observers.forEach(NotificationCenter.default.removeObserver)
-      observers = []
-      answer.give(false, closing: self)
-    }
-  }
-
-  /// A one-shot answer: the first `give` resumes the caller; freed without one, it resumes with no.
-  private final class SheetAnswer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: (@Sendable (Bool) -> Void)?
-
-    init(_ continuation: @escaping @Sendable (Bool) -> Void) { self.continuation = continuation }
-    deinit { resume(false) }
-
-    @MainActor func give(_ yes: Bool, closing sheet: NSWindow?) {
-      if let sheet { sheet.sheetParent?.endSheet(sheet) }
-      resume(yes)
-    }
-
-    private func resume(_ yes: Bool) {
-      lock.lock()
-      let waiting = continuation
-      continuation = nil
-      lock.unlock()
-      waiting?(yes)
-    }
+  /// Esc says no even when no SwiftUI control has focus.
+  private final class ConfirmPanel: NSPanel {
+    override func cancelOperation(_ sender: Any?) { NSApp.stopModal(withCode: .cancel) }
   }
 }

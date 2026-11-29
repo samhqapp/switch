@@ -880,54 +880,42 @@ enum AIManagerNativeContract {
     expect(danger.cancels == 1, "Return does not press Cancel on a danger app sheet")
     expect(pressReturn(tone: .primary).actions == 1, "Return does not run the action of a normal app sheet")
 
-    final class Answer: @unchecked Sendable { var value: Bool? }
-    func window(_ size: CGFloat) -> NSWindow {
-      let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: size, height: size),
-                            styleMask: [.titled, .closable], backing: .buffered, defer: false)
-      window.isReleasedWhenClosed = false
-      return window
-    }
-    func settle(_ answer: Answer) async {
-      for _ in 0..<50 where answer.value == nil { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-    enum Exit: String, CaseIterable {
-      case close = "⌘W on the main window", nested = "⌘W on the main window under Add Account",
-           hide = "⌘M with Minimize to Menubar"
-    }
-    for exit in Exit.allCases {
-      let answer = Answer()
-      var main: NSWindow? = window(500)
-      main?.orderBack(nil)
-      var host = main!
-      if exit == .nested {
-        let middle = window(300)
-        main?.beginSheet(middle, completionHandler: nil)
-        host = middle
+    // The Droid confirm is app-modal like the old alert: while it is up no other window takes events, so ⌘W,
+    // ⌘M and Add Account cannot strand it. Return and Esc both say no, and the call returns once, after it closes.
+    let main = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 500, height: 500),
+                        styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    main.isReleasedWhenClosed = false
+    main.orderBack(nil)
+    for (keyCode, character, name) in [(UInt16(36), "\r", "Return"), (UInt16(53), "\u{1b}", "Esc")] {
+      var modal: NSWindow?
+      var aborted = false
+      let press = Timer(timeInterval: 0.3, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          modal = NSApp.modalWindow
+          guard let panel = modal, let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false,
+            keyCode: keyCode) else { return }
+          if keyCode == 36 { _ = panel.contentView?.performKeyEquivalent(with: event) } else { panel.sendEvent(event) }
+        }
       }
-      AIMAppSheetPresenter.present(on: host, message: "Check", action: "Go", providerID: .droid) { answer.value = $0 }
-      host = window(10)
-      try? await Task.sleep(for: .milliseconds(150))
-      if exit == .hide { main?.orderOut(nil) } else { main?.close() }
-      main = nil
-      await settle(answer)
-      expect(answer.value == false, "\(exit.rawValue) during a Droid confirm leaves the waiting work blocked")
+      let backstop = Timer(timeInterval: 3, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          guard NSApp.modalWindow != nil else { return }
+          aborted = true
+          NSApp.stopModal(withCode: .abort)
+        }
+      }
+      RunLoop.main.add(press, forMode: .modalPanel)
+      RunLoop.main.add(backstop, forMode: .modalPanel)
+      let answer = AIMAppSheetPresenter.runModal(over: main, message: "Check", action: "Go", providerID: .droid)
+      backstop.invalidate()
+      expect(modal != nil && modal !== main, "The Droid confirm is not app-modal, so ⌘W can close the window under it")
+      expect(!aborted, "\(name) does not close the Droid confirm")
+      expect(!answer, "\(name) says yes on a Droid confirm")
+      expect(NSApp.modalWindow == nil && modal?.isVisible != true, "The Droid confirm stays up after it answered")
     }
-
-    // Another sheet on the same window ending must not answer the confirm queued behind it.
-    let answer = Answer()
-    var main: NSWindow? = window(500)
-    main?.orderBack(nil)
-    let other = window(200)
-    main?.beginSheet(other, completionHandler: nil)
-    AIMAppSheetPresenter.present(on: main!, message: "Check", action: "Go", providerID: .droid) { answer.value = $0 }
-    try? await Task.sleep(for: .milliseconds(100))
-    main?.endSheet(other)
-    await settle(answer)
-    expect(answer.value == nil, "Another sheet ending answers a Droid confirm")
-    main?.close()
-    main = nil
-    await settle(answer)
-    expect(answer.value == false, "Closing the window with a Droid confirm on it leaves the waiting work blocked")
+    main.close()
     return failures
   }
 
