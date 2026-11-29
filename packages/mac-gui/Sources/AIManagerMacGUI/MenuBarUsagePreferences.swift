@@ -65,7 +65,17 @@ enum MenuBarServicePreferences {
 struct MenuBarBarChoices: Equatable, Sendable {
   var glance: [String: Bool] = [:]
   var expanded: [String: Bool] = [:]
-  var isDefault: Bool { glance.isEmpty && expanded.isEmpty }
+  /// The At a glance card's order of its bars; bars not listed keep the reported order after them.
+  var order: [String] = []
+  /// Usage group names the owner typed, by pool ("Claude" to "Claude models", "group-1" to "Fast").
+  var names: [String: String] = [:]
+  /// Bars moved to another Usage group: bar title to pool ("" is the main pool).
+  var pools: [String: String] = [:]
+  /// Groups made with "+ New group", in the order made: "group-1", "group-2".
+  var groups: [String] = []
+  var isDefault: Bool {
+    glance.isEmpty && expanded.isEmpty && order.isEmpty && names.isEmpty && pools.isEmpty && groups.isEmpty
+  }
 }
 
 enum MenuBarBarPreferences {
@@ -74,12 +84,15 @@ enum MenuBarBarPreferences {
   static func choices(for provider: ProviderID, defaults: UserDefaults = .standard) -> MenuBarBarChoices {
     let stored = defaults.dictionary(forKey: key(provider))
     return MenuBarBarChoices(glance: stored?["glance"] as? [String: Bool] ?? [:],
-      expanded: stored?["expanded"] as? [String: Bool] ?? [:])
+      expanded: stored?["expanded"] as? [String: Bool] ?? [:],
+      order: stored?["order"] as? [String] ?? [], names: stored?["names"] as? [String: String] ?? [:],
+      pools: stored?["pools"] as? [String: String] ?? [:], groups: stored?["groups"] as? [String] ?? [])
   }
 
   static func set(_ choices: MenuBarBarChoices, for provider: ProviderID, defaults: UserDefaults = .standard) {
     if choices.isDefault { defaults.removeObject(forKey: key(provider)); return }
-    defaults.set(["glance": choices.glance, "expanded": choices.expanded], forKey: key(provider))
+    defaults.set(["glance": choices.glance, "expanded": choices.expanded, "order": choices.order,
+      "names": choices.names, "pools": choices.pools, "groups": choices.groups], forKey: key(provider))
   }
 }
 

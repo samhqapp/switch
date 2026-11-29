@@ -95,7 +95,7 @@ enum MenuBarPresentation {
 
   struct Line: Equatable {
     /// Window name in the fixed first column.
-    let label: String?
+    var label: String?
     /// Nil uses the reported amount text, without a percentage bar.
     let used: Int?
     let resetsAt: Date?
@@ -191,9 +191,12 @@ enum MenuBarPresentation {
   /// glance, every bar expanded. A picked glance bar always stays when expanded, and a heading is at a
   /// glance when one of its pool's bars is.
   static func chosen(_ rows: [Line], _ choices: MenuBarBarChoices, expanded: Bool) -> [Line] {
-    let all = grouped(rows)
-    guard !choices.isDefault else { return expanded ? all : collapsed(all) }
-    let firstTwo = Set(collapsed(all).filter { !$0.isHeading }.compactMap(\.key))
+    guard !choices.isDefault else {
+      let all = grouped(rows)
+      return expanded ? all : collapsed(all)
+    }
+    let rows = arranged(rows, choices)
+    let firstTwo = Set(collapsed(grouped(rows)).filter { !$0.isHeading }.compactMap(\.key))
     let kept: [Line] = rows.compactMap { row in
       var row = row
       let key = row.key ?? ""
@@ -204,9 +207,27 @@ enum MenuBarPresentation {
       guard line.isHeading else { return line }
       var heading = line
       heading.atGlance = kept.contains { $0.pool == line.label && $0.atGlance }
+      heading.label = line.label.map { groupName($0, choices) }
       return heading
     }
     return expanded ? lines : lines.filter(\.atGlance)
+  }
+
+  /// A moved bar takes its new Usage group, and bars follow the At a glance card's order.
+  static func arranged(_ rows: [Line], _ choices: MenuBarBarChoices) -> [Line] {
+    let moved = rows.map { row -> Line in
+      var row = row
+      if let pool = row.key.flatMap({ choices.pools[$0] }) { row.pool = pool.isEmpty ? nil : pool }
+      return row
+    }
+    guard !choices.order.isEmpty else { return moved }
+    func rank(_ row: Line) -> Int { row.key.flatMap { choices.order.firstIndex(of: $0) } ?? Int.max }
+    return moved.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+  }
+
+  /// The group title the owner sees: their own name, else the pool ("Claude").
+  static func groupName(_ pool: String, _ choices: MenuBarBarChoices) -> String {
+    choices.names[pool] ?? (choices.groups.contains(pool) ? "New group" : pool)
   }
 
   /// Every bar title the service's accounts report, empty bars too, in popover order.

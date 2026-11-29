@@ -108,7 +108,9 @@ struct MenuBarBarsSheet: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       AIMHairline()
       HStack(spacing: AIMTheme.rowSpacing) {
-        AIMButton(title: "Reset to Default", disabled: choices.isDefault) { choices = MenuBarBarChoices() }
+        // Resets the bars only; the Usage group names and moves stay.
+        let reset = MenuBarBarChoices(names: choices.names, pools: choices.pools, groups: choices.groups)
+        AIMButton(title: "Reset to Default", disabled: choices == reset) { choices = reset }
         Spacer()
         AIMButton(title: "Done", tone: .primary, action: close)
           .keyboardShortcut(.defaultAction)

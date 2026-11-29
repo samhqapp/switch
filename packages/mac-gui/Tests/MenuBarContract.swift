@@ -137,6 +137,57 @@ enum AIManagerMenuBarContract {
       && MenuBarBarPreferences.choices(for: .codex, defaults: barDefaults).isDefault, "Bar picks do not persist per service")
     MenuBarBarPreferences.set(.init(), for: .droid, defaults: barDefaults)
     expect(barDefaults.object(forKey: MenuBarBarPreferences.key(.droid)) == nil, "Reset to Default leaves a stored pick")
+    // At a glance: the card is the popover's collapsed row, and its edits are the service's bar picks.
+    let droidUsage = ProviderUsage(windows: [
+      .init(id: "session", title: "5-hour", usedPercent: 10, windowMinutes: 300),
+      .init(id: "weekly", title: "Weekly", usedPercent: 20, windowMinutes: 10_080),
+      .init(id: "monthly", title: "Monthly", usedPercent: 30),
+      .init(id: "factory-core-5h", title: "Core 5-hour", usedPercent: 40, windowMinutes: 300),
+      .init(id: "factory-core-7d", title: "Core weekly", usedPercent: 50, windowMinutes: 10_080)])
+    func card(_ choices: MenuBarBarChoices) -> MenuBarAccountSnapshot {
+      AtAGlance.account(UUID(), .droid, droidUsage, choices)!
+    }
+    func cardKeys(_ choices: MenuBarBarChoices) -> [String] { AtAGlance.lines(card(choices)).compactMap(\.key) }
+    func popoverKeys(_ choices: MenuBarBarChoices) -> [String] {
+      var row = account("droid", usage: MenuBarUsageSnapshot(providerUsage: droidUsage), provider: .droid)
+      row.barChoices = choices
+      return P.lines(for: row).filter { !$0.isHeading }.compactMap(\.key)
+    }
+    expect(cardKeys(.init()) == ["5-hour", "Weekly"] && cardKeys(.init()) == popoverKeys(.init()),
+      "At a glance does not start as the collapsed popover row: \(cardKeys(.init()))")
+    let added = AtAGlance.insert("Core 5-hour", before: nil, card(.init()))
+    let reordered = AtAGlance.insert("Weekly", before: "5-hour", card(added))
+    let removed = AtAGlance.remove("Weekly", card(reordered))
+    expect(cardKeys(added) == ["5-hour", "Weekly", "Core 5-hour"], "Adding a bar to At a glance fails: \(cardKeys(added))")
+    // Bars stay under their group's heading, so a reorder moves a bar inside its group.
+    expect(cardKeys(reordered) == ["Weekly", "5-hour", "Core 5-hour"], "Reordering At a glance fails: \(cardKeys(reordered))")
+    expect(cardKeys(removed) == cardKeys(reordered).filter { $0 != "Weekly" }, "Removing a bar fails: \(cardKeys(removed))")
+    expect(AtAGlance.remove("5-hour", card(AtAGlance.remove("Weekly", card(.init())))).glance["5-hour"] == true,
+      "At a glance can lose its last bar")
+    for choices in [added, reordered, removed] {
+      expect(cardKeys(choices) == popoverKeys(choices), "The popover's collapsed row differs from At a glance")
+    }
+    MenuBarBarPreferences.set(removed, for: .droid, defaults: barDefaults)
+    expect(MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults) == removed
+      && MenuBarBarPreferences.choices(for: .codex, defaults: barDefaults).isDefault,
+      "At a glance edits do not persist per service")
+    // Usage groups: a rename shows on every account of the service; a new group takes moved bars.
+    let renamed = AtAGlance.rename("Core", to: "Core models", .init())
+    expect(AtAGlance.groups(droidUsage.windows.map(\.title), renamed).map { AtAGlance.name($0.pool, provider: .droid, renamed) }
+        == ["Droid", "Core models"], "Usage group names are wrong")
+    MenuBarBarPreferences.set(renamed, for: .droid, defaults: barDefaults)
+    let stored = MenuBarBarPreferences.choices(for: .droid, defaults: barDefaults)
+    let headings = (0..<2).map { _ in
+      var row = account("droid", usage: MenuBarUsageSnapshot(providerUsage: droidUsage), provider: .droid)
+      row.barChoices = stored
+      return P.lines(for: row, expanded: true).filter(\.isHeading).compactMap(\.label)
+    }
+    expect(headings.allSatisfy { $0 == ["Core models"] }, "A group rename does not apply to every account: \(headings)")
+    let movedBar = AtAGlance.move("Monthly", to: "group-1", AtAGlance.newGroup(.init()))
+    expect(AtAGlance.groups(droidUsage.windows.map(\.title), movedBar).map(\.titles)
+        == [["5-hour", "Weekly"], ["Monthly"], ["Core 5-hour", "Core weekly"]]
+      && AtAGlance.groups([], AtAGlance.newGroup(.init())).map(\.pool) == ["group-1"],
+      "New groups or moved bars are wrong")
     barDefaults.removePersistentDomain(forName: barSuite)
     if case .lines(let lines) = P.content(for: two) {
       expect(lines.map(\.label) == ["Session", "Weekly"] && lines.map(\.used) == [24, 59],

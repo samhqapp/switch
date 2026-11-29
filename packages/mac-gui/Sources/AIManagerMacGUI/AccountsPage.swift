@@ -223,6 +223,7 @@ private struct AccountDetail: View {
       if account.identity.providerID == .codex {
         AccountUsagePanel(account: account, model: model)
       } else if ProviderUsagePanel.applies(to: account, in: model) {
+        ProviderGlancePanel(account: account, model: model)
         ProviderUsagePanel(account: account, model: model)
       }
       if account.identity.providerID == .claudeCode {
