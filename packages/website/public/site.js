@@ -30,23 +30,24 @@
   document.querySelectorAll('[data-dl]').forEach(a => {
     a.href = DL;
     a.addEventListener('click', () => {
-      if (a.closest('[data-grab]')) return;
+      // Restore with the OS-specific buttons: if (a.closest('[data-grab]')) return;
       a.classList.remove('going'); void a.offsetWidth; a.classList.add('going');
       setTimeout(() => a.classList.remove('going'), 1200);
       say('Downloading Switch ' + (document.querySelector('[data-version]')?.textContent || ''), 'Open it from Downloads, then move it to Applications.');
     });
   });
 
-  // The split download button follows the visitor's OS; ?os=mac|linux|windows forces one for testing.
-  const CURL = 'curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh';
-  const plat = (navigator.userAgentData?.platform || navigator.platform || '') + ' ' + navigator.userAgent;
-  const os = new URLSearchParams(location.search).get('os')
-    || (/Android/i.test(plat) ? 'mac' : /Win/i.test(plat) ? 'windows' : /Linux|X11|CrOS/i.test(plat) && !/Mac/i.test(plat) ? 'linux' : 'mac');
   function say(t, s) {
     if (!dtoast) return;
     dtoast.querySelector('b').textContent = t; dtoast.querySelector('div span').textContent = s;
     dtoast.classList.add('show'); clearTimeout(timer); timer = setTimeout(() => dtoast.classList.remove('show'), 4800);
   }
+
+  /* Mac only for now: the split button used to follow the visitor's OS.
+  const CURL = 'curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh';
+  const plat = (navigator.userAgentData?.platform || navigator.platform || '') + ' ' + navigator.userAgent;
+  const os = new URLSearchParams(location.search).get('os')
+    || (/Android/i.test(plat) ? 'mac' : /Win/i.test(plat) ? 'windows' : /Linux|X11|CrOS/i.test(plat) && !/Mac/i.test(plat) ? 'linux' : 'mac');
   const mains = [...document.querySelectorAll('.dd > .bk1')];
   if (os !== 'mac') {
     const L = os === 'linux'
@@ -66,11 +67,13 @@
       b.firstElementChild.textContent = 'Or in a terminal:'; b.querySelector('code').textContent = CURL;
     });
   }
+  */
 
   const menu = document.querySelector('.dmenu');
   if (menu) {
     document.body.appendChild(menu);
-    menu.querySelectorAll(`[data-os="${os}"] b`).forEach((b, i) => { if (!i) b.closest('.dm-i').classList.add('you'); });
+    // Restore the “this computer” label with OS detection.
+    // menu.querySelectorAll(`[data-os="${os}"] b`).forEach((b, i) => { if (!i) b.closest('.dm-i').classList.add('you'); });
     const items = [...menu.querySelectorAll('.dm-i:not([aria-disabled])')];
     let owner = null, scrollAt = 0;
     const close = refocus => {
