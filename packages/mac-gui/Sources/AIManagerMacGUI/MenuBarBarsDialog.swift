@@ -63,7 +63,6 @@ struct MenuBarBarsSheet: View {
 
   var body: some View {
     let states = MenuBarBarsState.rows(accounts, choices)
-    let glanceCount = states.filter(\.glance).count
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
         VStack(alignment: .leading, spacing: 2) {
@@ -85,8 +84,7 @@ struct MenuBarBarsSheet: View {
               Text(TrayPresentation.displayTitle(state.title)).aimText(.body).lineLimit(1).truncationMode(.tail)
                 .help(TrayPresentation.displayTitle(state.title))
                 .frame(maxWidth: .infinity, alignment: .leading)
-              eye(state.glance, view: "at a glance", title: state.title,
-                disabled: state.glance && glanceCount == 1 ? "One bar always stays at a glance" : nil) {
+              eye(state.glance, view: "at a glance", title: state.title, disabled: nil) {
                 save { MenuBarBarsState.toggleGlance(state.title, on: !state.glance, accounts($0), $0) }
               }
               eye(state.expanded, view: "expanded", title: state.title,
@@ -114,8 +112,7 @@ struct MenuBarBarsSheet: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       AIMHairline()
       HStack(spacing: AIMTheme.rowSpacing) {
-        // Resets the bars only; the Usage group names and moves stay.
-        AIMButton(title: "Reset to Default", disabled: choices == Self.barsReset(choices)) { save(Self.barsReset) }
+        AIMButton(title: "Reset to Default", disabled: choices.isDefault) { save { _ in .init() } }
         Spacer()
         AIMButton(title: "Done", tone: .primary, action: close)
           .keyboardShortcut(.defaultAction)
@@ -127,18 +124,13 @@ struct MenuBarBarsSheet: View {
     .background(AIMTheme.page)
     .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
       let stored = MenuBarBarPreferences.choices(for: provider)
-      if stored != choices { choices = stored }  // the Accounts page renamed or moved bars
+      if stored != choices { choices = stored }
     }
   }
 
   /// Every edit applies to the picks as stored now, so this window never writes a stale copy back.
   private func save(_ change: (MenuBarBarChoices) -> MenuBarBarChoices) {
     choices = AtAGlance.update(provider, change)
-  }
-
-  /// Resets the bars only; the Usage group names and moves stay.
-  static func barsReset(_ choices: MenuBarBarChoices) -> MenuBarBarChoices {
-    MenuBarBarChoices(names: choices.names, pools: choices.pools, groups: choices.groups)
   }
 
   /// The collapsed row of the first account (the default one first) with the picks applied.
@@ -152,7 +144,7 @@ struct MenuBarBarsSheet: View {
           HStack(spacing: 6) {
             Text(line.isHeading ? (line.label ?? "") : (P.displayLabel(line) ?? ""))
               .aimText(line.isHeading ? .caption : .secondary, tint: P.secondaryInk).lineLimit(1)
-              .frame(width: 72, alignment: .leading)
+              .frame(width: max(72, P.labelColumnWidth(account, expanded: false)), alignment: .leading)
             if !line.isHeading {
               if let balance = line.balance {
                 Text(balance).aimText(.secondary).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
@@ -202,7 +194,7 @@ enum MenuBarBarsState {
   struct Row: Equatable { let title: String; let glance: Bool; let expanded: Bool }
 
   static func rows(_ accounts: [MenuBarAccountSnapshot], _ choices: MenuBarBarChoices) -> [Row] {
-    let glance = Set(shown(accounts, choices))
+    let glance = Set(choices.hasOrderedPicks ? choices.order : shown(accounts, choices))
     return MenuBarPresentation.barTitles(accounts).map { title in
       Row(title: title, glance: glance.contains(title),
         expanded: glance.contains(title) || choices.expanded[title] ?? true)

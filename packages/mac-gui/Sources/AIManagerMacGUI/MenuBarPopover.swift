@@ -12,6 +12,7 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
     var balance: String? = nil
     /// The provider's own window id, when it has one; two windows can share a title (MiniMax model quotas).
     var id: String? = nil
+    var sourceWindow: UsageWindow? = nil
   }
   let usedPercentage: Int?
   let secondaryUsedPercentage: Int?
@@ -83,7 +84,7 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
     var reported = ordered.map {
       Window(title: $0.title, used: $0.usedPercent.map { Int($0.rounded()) },
         resetsAt: $0.resetsAt, minutes: $0.windowMinutes, balance: $0.usedPercent == nil ? $0.detail : nil,
-        id: $0.id)
+        id: $0.id, sourceWindow: $0)
     }
     if let cost = usage.cost, let used = cost.used, let limit = cost.limit, limit > 0 {
       reported.append(Window(title: "\(cost.period ?? "Monthly") credits",
@@ -208,7 +209,7 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
     if let monthly = extras?.monthlyCredits, !hidden.contains(MonthlyCreditsRow.rowID) {
       let window = monthly.window
       reported.append(Window(title: window.title, used: window.usedPercent.map { Int($0.rounded()) },
-        resetsAt: window.resetsAt, minutes: nil))
+        resetsAt: window.resetsAt, minutes: nil, sourceWindow: window))
     }
     guard !reported.isEmpty else { return nil }
     self.init(
