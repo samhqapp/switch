@@ -1,6 +1,7 @@
 import AIManagerCore
 import AppKit
 import SwiftUI
+import SwitchAppModel
 
 struct DroidUsageKeyPanel: View {
   let account: AccountRecord
@@ -414,8 +415,8 @@ struct ProviderWindowMeter: View {
     let tick = UsagePace.paceTick(window, now: now, showingLeft: !showsUsed)
     VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
       HStack(alignment: .firstTextBaseline, spacing: AIMTheme.rowSpacing) {
-        Text(window.title).aimText(.body).lineLimit(1)
-          .help(window.title)
+        Text(TrayPresentation.displayTitle(window.title)).aimText(.body).lineLimit(1)
+          .help(TrayPresentation.displayTitle(window.title))
         if let label = UsagePace.label(state) {
           Badge(text: label, tint: color)
         } else {
@@ -450,7 +451,7 @@ struct ProviderWindowMeter: View {
     .frame(maxWidth: .infinity)
     .animation(reduceMotion ? nil : .easeOut(duration: AIMMotion.state), value: displayed)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(window.title)
+    .accessibilityLabel(TrayPresentation.displayTitle(window.title))
     .accessibilityValue(accessibilityValue(state))
     .accessibilityAction(named: "Switch between used and left") {
       UserDefaults.standard.set(!showsUsed, forKey: UsagePercentagePreferences.showsUsedKey)

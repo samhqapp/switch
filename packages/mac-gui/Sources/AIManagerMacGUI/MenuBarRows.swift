@@ -1,6 +1,7 @@
 import AppKit
 import AIManagerCore
 import SwiftUI
+import SwitchAppModel
 
 /// Pure rules of the popover: labels, bar colors, countdown text, geometry, keyboard order.
 /// Kept apart from the views so the contract can test them without a window.
@@ -157,7 +158,7 @@ enum MenuBarPresentation {
     if words.count > 1, words.last?.lowercased() == "credits" {
       return WindowName(pool: words.dropLast().joined(separator: " "), label: "Credits")
     }
-    if title.isEmpty, let minutes { return WindowName(pool: nil, label: minutes == 300 ? "Session" : "Weekly") }
+    if title.isEmpty, let minutes { return WindowName(pool: nil, label: TrayPresentation.periodLabel(minutes: minutes)) }
     return WindowName(pool: nil, label: title)
   }
 
@@ -305,6 +306,7 @@ enum MenuBarPresentation {
       height += lineGap + count * lineHeight + (count - 1) * lineSpacing
     }
     if hasTokenCaption(account) { height += lineGap + captionHeight }
+    if account.reminder != nil { height += lineGap + lineHeight }
     return height
   }
 
@@ -398,6 +400,7 @@ enum MenuBarPresentation {
         }
       }
     }
+    if let hit = account.reminder { parts.append(UsageReminder.lineText(hit, now: now)) }
     return parts.joined(separator: ", ")
   }
 }
@@ -444,6 +447,12 @@ struct MenuBarRow: View, Equatable {
         if P.lineCount(account) > 0 { content }
         if P.hasTokenCaption(account), let value = account.usage.flatMap(P.tokenCaption) {
           tokenLine(value)
+            .modifier(MenuBarRowMotion(store: store, id: account.id,
+              region: .token(CGFloat(max(0, P.lines(for: account, expanded: true).count
+                - P.lines(for: account).count)) * P.lineHeight)))
+        }
+        if let hit = account.reminder {
+          reminderLine(hit)
             .modifier(MenuBarRowMotion(store: store, id: account.id,
               region: .token(CGFloat(max(0, P.lines(for: account, expanded: true).count
                 - P.lines(for: account).count)) * P.lineHeight)))
@@ -525,10 +534,39 @@ struct MenuBarRow: View, Equatable {
       if canSwitch {
         Button("Switch") { store.select(account) }
       }
+      if account.reminder != nil {
+        Button("Hide reminder until reset") { MenuBarReminder.hide(account) }
+      }
       if account.showsUsage {
         Button(trayVisibilityTitle) { MenuBarServicePreferences.toggleAccountVisibility(account.id) }
       }
     }
+  }
+
+  /// The unused-limit reminder (F3): an orange clock and "41% unused, 52h left". The pointer on the row shows an
+  /// × that hides the line and the menu bar "· 52h" until that window resets.
+  private func reminderLine(_ hit: UsageReminder.Hit) -> some View {
+    HStack(spacing: 6) {
+      Image(systemName: "clock").aimFont(.secondary)
+      Text(UsageReminder.lineText(hit, now: now)).aimText(.secondary, tint: AIMTheme.amber)
+        .monospacedDigit().lineLimit(1)
+      Spacer(minLength: 0)
+      Button { MenuBarReminder.hide(account) } label: {
+        Image(systemName: "xmark").aimFont(.help).fontWeight(.bold).imageScale(.small)
+          .foregroundStyle(P.secondaryInk)
+          .frame(width: 16, height: 16)
+          .background(Circle().fill(Color.primary.opacity(0.08)))
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain).focusEffectDisabled()
+      .opacity(pointerInside ? 1 : 0).allowsHitTesting(pointerInside)
+      .animation(.easeOut(duration: 0.12), value: pointerInside)
+      .help("Hide until reset")
+      .accessibilityLabel("Hide reminder until reset")
+    }
+    .foregroundStyle(AIMTheme.amber)
+    .frame(height: P.lineHeight)
+    .padding(.leading, P.textIndent)
   }
 
   /// A label + value row: "Tokens" in the label column, the value from the bar column. One line.

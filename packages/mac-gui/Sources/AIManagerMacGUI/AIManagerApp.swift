@@ -11,6 +11,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private var instanceActivationObserver: NSObjectProtocol?
     private var appearanceObserver: NSObjectProtocol?
     private var modelObservers = Set<AnyCancellable>()
+    private var reminderTimer: Timer?
     private var quotaNotifier: QuotaNotifier?
     private var autoSwitch: AutoSwitchController?
     /// Set by a background launch (`open -g`): the main window waits for the first activation.
@@ -309,7 +310,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     ) -> MenuBarSnapshot {
         guard let status else { return .empty }
         let providerUsage = providerUsage ?? model.providerUsage
-        return MenuBarSnapshot(
+        let result = MenuBarSnapshot(
             accounts: status.accounts.map { account in
                 let providerID = account.identity.providerID
                 let isCodex = providerID == .codex
@@ -347,6 +348,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
                     needsDroidAccess: providerID == .droid && state?.needsKeychainAccess == true,
                     realName: account.identity.realAccountLabel)
                 snapshot.barChoices = MenuBarBarPreferences.choices(for: providerID)
+                snapshot.reminder = MenuBarReminder.hit(snapshot)
                 return snapshot
             },
             lastRefreshedAt: (usageSnapshots.values.map(\.fetchedAt)
@@ -355,6 +357,29 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             hiddenServices: MenuBarServicePreferences.hiddenServices(),
             hiddenAccounts: MenuBarServicePreferences.hiddenAccounts(),
             onePerService: MenuBarServicePreferences.showsOnePerService())
+        scheduleReminderRefresh(result.accounts)
+        return result
+    }
+
+    /// The reminder's "52h" and its start depend on the clock, not only on new usage: rebuild the snapshot
+    /// when the next one changes. Every rebuild comes back here and sets the next timer.
+    private func scheduleReminderRefresh(_ accounts: [MenuBarAccountSnapshot]) {
+        reminderTimer?.invalidate()
+        reminderTimer = nil
+        guard let next = MenuBarReminder.nextChange(accounts) else { return }
+        let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.statusItemController?.update(snapshot: self.menuBarSnapshot(
+                    status: self.model.status,
+                    usageSnapshots: self.model.usageSnapshots,
+                    dailyUsage: self.model.retainedDailyUsage,
+                    apiPrice: self.model.apiPrice))
+            }
+        }
+        timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
+        reminderTimer = timer
     }
 
     private func menuBarUsage(

@@ -1,6 +1,7 @@
 import AIManagerCore
 import AppKit
 import SwiftUI
+import SwitchAppModel
 
 /// Choose Bars: which usage bars one service shows in the popover's collapsed row and expanded row.
 /// A small window, so it opens the same way from the popover and from the Accounts page.
@@ -79,7 +80,8 @@ struct MenuBarBarsSheet: View {
           ForEach(Array(states.enumerated()), id: \.element.title) { index, state in
             AIMHairline()
             HStack(spacing: 0) {
-              Text(state.title).aimText(.body).lineLimit(1).truncationMode(.tail).help(state.title)
+              Text(TrayPresentation.displayTitle(state.title)).aimText(.body).lineLimit(1).truncationMode(.tail)
+                .help(TrayPresentation.displayTitle(state.title))
                 .frame(maxWidth: .infinity, alignment: .leading)
               eye(state.glance, view: "at a glance", title: state.title,
                 disabled: state.glance && glanceCount == 1 ? "One bar always stays at a glance" : nil) {

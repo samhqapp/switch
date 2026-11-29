@@ -1,5 +1,6 @@
 import AIManagerCore
 import Foundation
+import SwitchAppModel
 
 // Display preferences that are plain UserDefaults values: hidden usage rows, the menu-bar
 // refresh habit, and the Reset settings list. Reset times are in ResetDisplay.swift.
@@ -66,6 +67,7 @@ enum SettingsReset {
     QuotaNotificationSettings.availableAgainKey, QuotaNotificationSettings.signInAgainKey,
     ResetDisplay.exactKey, ResetDisplay.hourFormatKey, PopoverRefreshPreference.key,
     GlobalShortcutPreferences.key, SwitchAbout.animationKey,
+    UsageReminder.scopeKey, UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey,
   ] + AutoSwitchPreferences.keys
   /// Per-account keys share a prefix.
   static let prefixes = ["showAccountUsageInMenuBar.account.", "hiddenUsageRows."]

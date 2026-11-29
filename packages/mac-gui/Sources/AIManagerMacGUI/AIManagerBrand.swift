@@ -1,6 +1,7 @@
 import AIManagerCore
 import AppKit
 import SwiftUI
+import SwitchAppModel
 
 @MainActor
 enum AIManagerBrand {
@@ -282,10 +283,18 @@ enum AIManagerBrand {
   ) -> NSImage? {
     guard !groups.isEmpty else { return trayImage(in: bundle) }
     let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    let now = Date()
     let labels = groups.map { group in group.map { account in
-      NSAttributedString(
+      let label = NSMutableAttributedString(
         string: account.displayedPercentage(showsUsed: showsUsed).map { "\($0)%" } ?? "–",
         attributes: [.font: font, .foregroundColor: NSColor.black])
+      // The unused-limit reminder: a half-strength " · 52h" in the same template ink.
+      if let hit = account.reminder {
+        label.append(NSAttributedString(
+          string: " · " + UsageReminder.hoursText(until: hit.resetsAt, now: now),
+          attributes: [.font: font, .foregroundColor: NSColor.black.withAlphaComponent(0.5)]))
+      }
+      return label
     } }
     let glyphs = groups.map { providerIcon(for: $0[0].providerID, in: bundle) }
     let widths = labels.map { group in
@@ -536,15 +545,18 @@ final class AIManagerStatusItemController: NSObject {
       groups: snapshot.statusAccountGroups, showsUsed: showsUsed, in: bundle)
     let shownServices = Set(accounts.map(\.providerID))
     let omitted = snapshot.orderedAccounts.filter {
-      $0.showsUsage && snapshot.showsInTray($0) && (!$0.isVerified || $0.remainingPercentage == nil)
+      $0.showsUsage && snapshot.showsInTray($0)
+        && (!$0.isVerified || ($0.remainingPercentage == nil && $0.reminder == nil))
         && !(snapshot.onePerService && shownServices.contains($0.providerID))
     }
+    let now = Date()
     let description = (accounts + omitted).map { account in
       let quota = account.quotaUsedPercentage.map {
         UsagePercentagePreferences.label(forUsed: $0, showsUsed: showsUsed)
       } ?? (account.isVerified ? "no usage yet" : "needs sign-in")
       if !account.isVerified { return "\(account.providerID.guiName), \(account.identity), needs sign-in" }
-      return "\(account.providerID.guiName), \(account.identity), \(quota)"
+      let reminder = account.reminder.map { ", reminder: " + UsageReminder.lineText($0, now: now) } ?? ""
+      return "\(account.providerID.guiName), \(account.identity), \(quota)\(reminder)"
     }.joined(separator: "\n")
     button.toolTip = description.isEmpty ? applicationName : description
     button.setAccessibilityLabel(

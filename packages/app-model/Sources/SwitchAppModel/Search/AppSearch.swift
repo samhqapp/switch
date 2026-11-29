@@ -80,6 +80,15 @@ public enum SettingsSearch {
       Entry(id: "notify.\($0.key)", section: c.notificationsTitle, title: $0.title, help: $0.help,
             keywords: notificationKeywords)
     }
+    let reminder = "reminder unused limit reset weekly monthly days countdown"
+    list += [
+      Entry(id: "reminder.scope", section: c.reminderTitle, title: c.reminderScope, help: c.reminderScopeHelp,
+            keywords: reminder),
+      Entry(id: "reminder.weekly", section: c.reminderTitle, title: c.reminderWeekly, help: c.reminderWeeklyHelp,
+            keywords: reminder),
+      Entry(id: "reminder.monthly", section: c.reminderTitle, title: c.reminderMonthly, help: c.reminderMonthlyHelp,
+            keywords: reminder),
+    ]
     let folder = "folder path vault finder reveal"
     list += [
       Entry(id: "data.codex", section: "Data locations", title: "Codex home",
@@ -186,6 +195,13 @@ public enum SettingsCopy {
   public static let resetSettings = "Reset settings"
   public static let resetSettingsHelp =
     "Return every Settings choice, hidden usage row, and the menu shortcut to its default. Accounts stay."
+  public static let reminderTitle = "Unused limit reminder"
+  public static let reminderScope = "Remind for"
+  public static let reminderScopeHelp = "Which usage windows get a reminder."
+  public static let reminderWeekly = "Weekly windows"
+  public static let reminderWeeklyHelp = "Remind this long before a weekly window resets."
+  public static let reminderMonthly = "Monthly windows"
+  public static let reminderMonthlyHelp = "Remind this long before a monthly window resets."
   public static let notificationsTitle = "Notifications"
   /// Title, help text, and the settings key of each toggle (the Mac `QuotaNotificationSettings` keys). All off by
   /// default.
