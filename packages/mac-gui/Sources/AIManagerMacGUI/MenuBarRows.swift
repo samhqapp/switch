@@ -215,9 +215,9 @@ enum MenuBarPresentation {
   }
 
   /// The bars at a glance: the stored pick list where those bars are reported now, else the first two.
-  /// Picks from before the list (one switch per bar) still apply until the list is written.
+  /// Picks from before the list (one switch per bar) still apply until the first edit migrates them.
   static func glanceKeys(_ reported: [String], firstTwo: [String], _ choices: MenuBarBarChoices) -> Set<String> {
-    if !choices.order.isEmpty {
+    if choices.pickList {
       let picked = choices.order.filter(reported.contains)
       return Set(picked.isEmpty ? firstTwo : picked)
     }

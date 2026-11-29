@@ -623,6 +623,7 @@ struct ProviderAccountDetail: View {
 
   var body: some View {
     AIMDetailPage {
+      ProviderGlancePanel(account: account, model: model)
       ProviderUsagePanel(account: account, model: model)
       AIMSection("Account details") {
         DetailRow(label: "Saved sign-in", value: account.credentialFile.path)

@@ -116,57 +116,96 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
     limits.defaultBucket ?? limits.buckets.sorted(by: { $0.key < $1.key }).first?.value
   }
 
-  /// A Codex account's bars, as the popover and the At a glance card both show them.
-  init?(codex snapshot: CodexAccountUsageSnapshot, tokenPeriodLabel: String? = nil, tokens: Int64? = nil,
-        apiPrice: CodexAPIPrice? = nil) {
+  /// A Codex account's bars, as the popover and the At a glance card both show them. `hidden` holds the
+  /// Usage row ids the owner hid ("default/primary", "monthly-credits").
+  init?(codex snapshot: CodexAccountUsageSnapshot, hidden: Set<String> = [], tokenPeriodLabel: String? = nil,
+        tokens: Int64? = nil, apiPrice: CodexAPIPrice? = nil) {
     guard let limits = snapshot.rateLimits, let bucket = Self.mainBucket(limits) else { return nil }
-    self.init(bucket: bucket, additionalBuckets: limits.buckets, extras: snapshot.extras,
-      fetchedAt: snapshot.fetchedAt, tokenPeriodLabel: tokenPeriodLabel, tokens: tokens, apiPrice: apiPrice)
+    let mainID = limits.defaultBucket.map { $0.id ?? "default" }
+      ?? limits.buckets.sorted(by: { $0.key < $1.key }).first?.key ?? "default"
+    self.init(bucket: bucket, mainID: mainID, additionalBuckets: limits.buckets, extras: snapshot.extras,
+      hidden: hidden, fetchedAt: snapshot.fetchedAt, tokenPeriodLabel: tokenPeriodLabel, tokens: tokens,
+      apiPrice: apiPrice)
+  }
+
+  /// The main bucket's windows as the popover orders them: shorter first, unknown length last.
+  static func codexWindows(_ bucket: CodexRateLimitBucketSnapshot) -> [CodexRateLimitWindowSnapshot] {
+    [bucket.primary, bucket.secondary].compactMap { $0 }
+      .sorted { ($0.windowDurationMinutes ?? .max) < ($1.windowDurationMinutes ?? .max) }
+  }
+
+  /// A Codex model bucket's name in bar keys ("Spark").
+  static func codexBucketName(_ bucket: CodexRateLimitBucketSnapshot, id: String) -> String {
+    CodexBucketNaming.title(id: bucket.id ?? id, name: bucket.name, model: bucket.model, fallback: id)
+  }
+
+  /// The one key of a Codex bar, used by the popover rows and by every drag on the Accounts page:
+  /// the period alone in the main bucket ("Weekly"), "<bucket> <period>" in a model bucket.
+  /// `id` is the model bucket's id, nil for the main bucket.
+  static func codexKey(_ window: CodexRateLimitWindowSnapshot, in bucket: CodexRateLimitBucketSnapshot,
+                       id: String?) -> String {
+    guard let id else {
+      let index = codexWindows(bucket).firstIndex(of: window) ?? 0
+      return CodexBucketNaming.windowTitle(minutes: window.windowDurationMinutes,
+        fallback: index == 0 ? "Session" : "Weekly")
+    }
+    return "\(codexBucketName(bucket, id: id)) \(CodexBucketNaming.windowTitle(minutes: window.windowDurationMinutes, fallback: "Usage"))"
+  }
+
+  /// The key of a Codex bucket's credits line.
+  static func codexCreditsKey(_ bucket: CodexRateLimitBucketSnapshot, id: String?) -> String {
+    id.map { "\(codexBucketName(bucket, id: $0)) credits" } ?? "Credits"
+  }
+
+  /// The Accounts page's id for an extra model bucket; Usage hides its rows under it.
+  static func codexExtraID(_ bucket: CodexRateLimitBucketSnapshot) -> String {
+    bucket.id ?? bucket.name ?? "extra"
   }
 
   init?(
     bucket: CodexRateLimitBucketSnapshot,
+    mainID: String = "default",
     additionalBuckets: [String: CodexRateLimitBucketSnapshot] = [:],
     extras: CodexWhamExtras? = nil,
+    hidden: Set<String> = [],
     fetchedAt: Date,
     tokenPeriodLabel: String? = nil,
     tokens: Int64? = nil,
     apiPrice: CodexAPIPrice? = nil
   ) {
+    // A window the owner hid in Usage, matched by the Usage row id ("spark/primary").
+    func isHidden(_ window: CodexRateLimitWindowSnapshot, _ bucket: CodexRateLimitBucketSnapshot, _ id: String) -> Bool {
+      !hidden.isEmpty && bucket.windowRows(idPrefix: "\(id)/").contains { $0.window == window && hidden.contains($0.id) }
+    }
     // Shorter window first; a lone weekly window takes the primary slot.
-    let windows = [bucket.primary, bucket.secondary].compactMap { $0 }
-      .sorted { ($0.windowDurationMinutes ?? .max) < ($1.windowDurationMinutes ?? .max) }
+    let windows = Self.codexWindows(bucket)
     let first = windows.first
     let second = windows.dropFirst().first
-    var reported = windows.enumerated().map { index, window in
-      Window(title: CodexBucketNaming.windowTitle(minutes: window.windowDurationMinutes,
-        fallback: index == 0 ? "Session" : "Weekly"), used: window.usedPercent,
+    var reported = windows.filter { !isHidden($0, bucket, mainID) }.map { window in
+      Window(title: Self.codexKey(window, in: bucket, id: nil), used: window.usedPercent,
         resetsAt: window.resetsAt, minutes: window.windowDurationMinutes.map(Int.init))
     }
     if let credits = UsagePresentation.credits(bucket.credits) {
       reported.append(Window(title: "Credits", used: nil, resetsAt: nil, minutes: nil, balance: credits))
     }
     var allBuckets = additionalBuckets
-    var names = Set(additionalBuckets.map { CodexBucketNaming.title(id: $0.value.id ?? $0.key,
-      name: $0.value.name, model: $0.value.model, fallback: $0.key) })
+    var names = Set(additionalBuckets.map { Self.codexBucketName($0.value, id: $0.key) })
     for extra in extras?.additionalBuckets ?? [] {
-      let id = extra.id ?? extra.model ?? extra.name ?? "Usage"
-      let name = CodexBucketNaming.title(id: extra.id, name: extra.name, model: extra.model, fallback: id)
-      if allBuckets[id] == nil, names.insert(name).inserted { allBuckets[id] = extra }
+      let id = Self.codexExtraID(extra)
+      if allBuckets[id] == nil, names.insert(Self.codexBucketName(extra, id: id)).inserted { allBuckets[id] = extra }
     }
     for (id, scoped) in allBuckets.sorted(by: { $0.key < $1.key })
       where scoped != bucket && (bucket.id == nil || (scoped.id ?? id) != bucket.id) {
-      let name = CodexBucketNaming.title(id: scoped.id ?? id, name: scoped.name, model: scoped.model, fallback: id)
-      for window in [scoped.primary, scoped.secondary].compactMap({ $0 }) {
-        let period = CodexBucketNaming.windowTitle(minutes: window.windowDurationMinutes, fallback: "Usage")
-        reported.append(Window(title: "\(name) \(period)", used: window.usedPercent,
+      for window in [scoped.primary, scoped.secondary].compactMap({ $0 }) where !isHidden(window, scoped, id) {
+        reported.append(Window(title: Self.codexKey(window, in: scoped, id: id), used: window.usedPercent,
           resetsAt: window.resetsAt, minutes: window.windowDurationMinutes.map(Int.init)))
       }
       if let credits = UsagePresentation.credits(scoped.credits) {
-        reported.append(Window(title: "\(name) credits", used: nil, resetsAt: nil, minutes: nil, balance: credits))
+        reported.append(Window(title: Self.codexCreditsKey(scoped, id: id), used: nil, resetsAt: nil, minutes: nil,
+          balance: credits))
       }
     }
-    if let monthly = extras?.monthlyCredits {
+    if let monthly = extras?.monthlyCredits, !hidden.contains(MonthlyCreditsRow.rowID) {
       let window = monthly.window
       reported.append(Window(title: window.title, used: window.usedPercent.map { Int($0.rounded()) },
         resetsAt: window.resetsAt, minutes: nil))

@@ -66,6 +66,7 @@ enum MenuBarAccountBuilder {
     let period = MenuBarTokenPeriod.selected()
     return MenuBarUsageSnapshot(
       codex: snapshot,
+      hidden: HiddenUsageRows.hidden(for: account.id),
       tokenPeriodLabel: rows.isEmpty ? nil : period.summaryLabel,
       tokens: rows.isEmpty ? nil : period.tokens(in: rows, usage: snapshot),
       apiPrice: apiPrice)

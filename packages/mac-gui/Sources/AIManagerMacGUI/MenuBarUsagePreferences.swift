@@ -65,7 +65,8 @@ enum MenuBarServicePreferences {
 struct MenuBarBarChoices: Equatable, Sendable {
   var glance: [String: Bool] = [:]
   var expanded: [String: Bool] = [:]
-  /// The At a glance card's order of its bars; bars not listed keep the reported order after them.
+  /// The bars at a glance, in card order, once `pickList` is set. Older builds stored only the order here
+  /// and the on/off picks in `glance`; the first edit moves those into this list.
   var order: [String] = []
   /// Usage group names the owner typed, by pool ("Claude" to "Claude models", "group-1" to "Fast").
   var names: [String: String] = [:]
@@ -73,8 +74,11 @@ struct MenuBarBarChoices: Equatable, Sendable {
   var pools: [String: String] = [:]
   /// Groups made with "+ New group", in the order made: "group-1", "group-2".
   var groups: [String] = []
+  /// True once `order` is the pick list itself.
+  var pickList = false
   var isDefault: Bool {
     glance.isEmpty && expanded.isEmpty && order.isEmpty && names.isEmpty && pools.isEmpty && groups.isEmpty
+      && !pickList
   }
 }
 
@@ -86,13 +90,15 @@ enum MenuBarBarPreferences {
     return MenuBarBarChoices(glance: stored?["glance"] as? [String: Bool] ?? [:],
       expanded: stored?["expanded"] as? [String: Bool] ?? [:],
       order: stored?["order"] as? [String] ?? [], names: stored?["names"] as? [String: String] ?? [:],
-      pools: stored?["pools"] as? [String: String] ?? [:], groups: stored?["groups"] as? [String] ?? [])
+      pools: stored?["pools"] as? [String: String] ?? [:], groups: stored?["groups"] as? [String] ?? [],
+      pickList: stored?["pickList"] as? Bool ?? false)
   }
 
   static func set(_ choices: MenuBarBarChoices, for provider: ProviderID, defaults: UserDefaults = .standard) {
     if choices.isDefault { defaults.removeObject(forKey: key(provider)); return }
     defaults.set(["glance": choices.glance, "expanded": choices.expanded, "order": choices.order,
-      "names": choices.names, "pools": choices.pools, "groups": choices.groups], forKey: key(provider))
+      "names": choices.names, "pools": choices.pools, "groups": choices.groups, "pickList": choices.pickList],
+      forKey: key(provider))
   }
 }
 

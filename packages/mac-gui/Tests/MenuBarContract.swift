@@ -173,6 +173,18 @@ enum AIManagerMenuBarContract {
         && AtAGlance.keys(withoutWeekly) == ["5-hour", "Monthly"]
         && afterEdit.order.contains("Weekly") && cardKeys(afterEdit).contains("Weekly"),
       "A bar that is not reported wipes the picks: \(afterEdit.order)")
+    // Older picks: an order from card drags plus on/off switches. They show as before, and the first edit
+    // moves them into the pick list, keeping a switched-on bar that is not reported right now.
+    let legacy = MenuBarBarChoices(glance: ["5-hour": false, "Monthly": true, "Weekly": true],
+      order: ["Monthly", "5-hour", "Weekly"])
+    let legacyCard = AtAGlance.account(UUID(), .droid, noWeekly, legacy)!
+    let migrated = AtAGlance.insert("5-hour", before: nil, legacyCard)
+    let migratedCard = AtAGlance.account(UUID(), .droid, droidUsage, migrated)!
+    expect(AtAGlance.keys(legacyCard) == ["Monthly"] && migrated.pickList && migrated.glance.isEmpty
+        && migrated.order == ["Monthly", "Weekly", "5-hour"]
+        && Set(AtAGlance.keys(migratedCard)) == ["Monthly", "Weekly", "5-hour"]
+        && P.glanceKeys(["5-hour", "Weekly"], firstTwo: ["5-hour", "Weekly"], legacy) == ["Weekly"],
+      "Older At a glance picks do not migrate: \(migrated.order) \(AtAGlance.keys(legacyCard))")
     for choices in [added, reordered, removed] {
       expect(cardKeys(choices) == popoverKeys(choices), "The popover's collapsed row differs from At a glance")
     }
@@ -193,8 +205,7 @@ enum AIManagerMenuBarContract {
     let codexCard = AtAGlance.account(UUID(), .codex, codexUsage, .init())!
     var codexRow = account("codex", usage: codexUsage, provider: .codex)
     codexRow.barChoices = .init()
-    let sparkKey = AtAGlance.codexKey(spark.windowRows()[0].usage.title, bucket: spark, fallbackName: "spark",
-      isMain: false)
+    let sparkKey = MenuBarUsageSnapshot.codexKey(spark.windowRows()[0].window, in: spark, id: "spark")
     let codexAdded = AtAGlance.account(UUID(), .codex, codexUsage, AtAGlance.insert(sparkKey, before: nil, codexCard))!
     expect(AtAGlance.lines(codexCard).compactMap(\.key) == P.lines(for: codexRow).filter { !$0.isHeading }.compactMap(\.key)
       && AtAGlance.keys(codexAdded).contains(sparkKey),

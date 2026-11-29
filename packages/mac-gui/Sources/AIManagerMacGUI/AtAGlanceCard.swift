@@ -20,13 +20,6 @@ enum AtAGlance {
     return account
   }
 
-  /// The popover's name for a Codex Usage bar: "<bucket> <period>" in a model bucket, the period alone in
-  /// the main one.
-  static func codexKey(_ period: String, bucket: CodexRateLimitBucketSnapshot, fallbackName: String,
-                       isMain: Bool) -> String {
-    isMain ? period : "\(CodexBucketNaming.title(id: bucket.id, name: bucket.name, model: bucket.model, fallback: fallbackName)) \(period)"
-  }
-
   /// The card's rows: exactly the popover's collapsed row, headings included.
   static func lines(_ account: MenuBarAccountSnapshot) -> [MenuBarPresentation.Line] {
     MenuBarPresentation.lines(for: account)
@@ -38,9 +31,12 @@ enum AtAGlance {
   }
 
   /// The pick list to edit: the stored one (bars not reported now stay in it), then any bar shown by
-  /// default. Empty picks start from what shows.
+  /// default. Older on/off picks migrate once: what shows now, then bars switched on that are not
+  /// reported right now.
   static func picks(_ choices: MenuBarBarChoices, shown: [String]) -> [String] {
-    choices.order + shown.filter { !choices.order.contains($0) }
+    let stored = choices.pickList ? choices.order
+      : shown + choices.glance.filter { $0.value && !shown.contains($0.key) }.map(\.key).sorted()
+    return stored + shown.filter { !stored.contains($0) }
   }
 
   /// Puts a bar at a glance before `target`, or at the end. Moving a card bar is the same call.
@@ -70,6 +66,7 @@ enum AtAGlance {
     var choices = choices
     choices.order = keys
     choices.glance = [:]
+    choices.pickList = true
     return choices
   }
 
