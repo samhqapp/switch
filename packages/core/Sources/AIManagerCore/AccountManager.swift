@@ -1319,10 +1319,14 @@ public actor AccountManager {
             ?? ((try? claudeProfiles.accounts().contains { $0.id == accountID }) == true ? ProviderID.claudeCode.rawValue : nil)
     }
 
-    private func usageHistoryCache() throws -> CodexUsageStatisticsCache {
+    public static let usageRefreshInterval: TimeInterval = 3 * 60
+
+    /// Shares the quota samples and retained activity ledger with the account model.
+    public func usageHistoryCache() throws -> CodexUsageStatisticsCache {
         if let retainedUsageCache { return retainedUsageCache }
         let cache = try CodexUsageStatisticsCache(
             databaseURL: paths.applicationSupport.appending(path: "cache/account-usage.sqlite"),
+            policy: .init(staleAfter: Self.usageRefreshInterval),
             activityDatabaseURL: paths.applicationSupport.appending(path: "activity/daily.sqlite"))
         retainedUsageCache = cache
         return cache

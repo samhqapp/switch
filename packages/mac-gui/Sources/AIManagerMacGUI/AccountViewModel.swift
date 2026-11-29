@@ -118,7 +118,7 @@ enum AccountModalMode {
 
 @MainActor
 final class AccountViewModel: ObservableObject {
-    static let usageRefreshInterval: TimeInterval = 3 * 60
+    static let usageRefreshInterval = AccountManager.usageRefreshInterval
 
     static func automaticUsageRefreshIsDue(
         fetchedAt: Date?,
@@ -244,7 +244,6 @@ final class AccountViewModel: ObservableObject {
     private var usageCache: CodexUsageStatisticsCache?
     private let usageDatabaseURL: URL?
     private let pricingResolver: CodexAPIPricingResolver?
-    private var didPrepareUsageCache = false
     private let providerUsageCacheURL: URL?
     private var providerUsageCacheLoaded = false
     private let statusPoller = ProviderStatusPoller()
@@ -324,7 +323,6 @@ final class AccountViewModel: ObservableObject {
         usageCache = nil
         usageDatabaseURL = nil
         pricingResolver = nil
-        didPrepareUsageCache = true
         chatHistoryProvider = nil
         chatHistoryMonitor = nil
         self.scenario = scenario
@@ -2310,19 +2308,11 @@ final class AccountViewModel: ObservableObject {
     }
 
     private func prepareUsageCache() async {
-        guard !didPrepareUsageCache, let usageDatabaseURL else { return }
-        didPrepareUsageCache = true
-        let activityURL = paths.applicationSupport.appending(path: "activity/daily.sqlite")
-        let refreshInterval = Self.usageRefreshInterval
+        guard usageCache == nil, let manager else { return }
         do {
-            usageCache = try await Task.detached(priority: .utility) {
-                try CodexUsageStatisticsCache(
-                    databaseURL: usageDatabaseURL,
-                    policy: CodexUsageStatisticsCachePolicy(
-                        staleAfter: refreshInterval),
-                    activityDatabaseURL: activityURL)
-            }.value
-            if let usageCache { await chatHistoryProvider?.attachActivityCache(usageCache) }
+            let cache = try await manager.usageHistoryCache()
+            usageCache = cache
+            await chatHistoryProvider?.attachActivityCache(cache)
         } catch {
             usageError = "Usage history is unavailable. \(error.localizedDescription)"
             usageErrorAccountID = nil
