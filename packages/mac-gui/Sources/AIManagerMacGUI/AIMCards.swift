@@ -226,7 +226,7 @@ private struct CardScrollTag: ViewModifier {
 }
 
 /// Which page margin a card touches. A full-width card touches both; the two cards that share a
-/// row (Conversations) touch one each. The lint checks the edges.
+/// row touch one each. The lint checks the edges.
 enum AIMCardEdges { case both, start, end }
 
 private struct WellBody: ViewModifier {
