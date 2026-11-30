@@ -7,6 +7,9 @@ fail() { printf 'RELEASE_NOT_READY: %s\n' "$1" >&2; exit 1; }
 preview=0
 adhoc=0
 xcode=0
+# Gates skip when they already passed on this clean commit (scripts/gate-stamp.sh); --fresh-gates reruns all.
+export GATE_USE_STAMPS=1
+if [[ "${1:-}" == --fresh-gates ]]; then GATE_USE_STAMPS=0; shift; fi
 case "${1:-}" in
   --preview) preview=1; adhoc=1; shift ;;
   --adhoc) adhoc=1; shift ;;

@@ -9,6 +9,8 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$repo_root/scripts/gate-stamp.sh"
+gate_begin contract
 build_path="${AI_MANAGER_BUILD_PATH:-/private/tmp/ai-manager-build}"
 app_path="$build_path/mac-gui-acceptance/Switch Mac GUI Acceptance.app"
 executable="$app_path/Contents/MacOS/AIManagerMacGUIAcceptance"
@@ -250,3 +252,4 @@ for page_args in "--page-check" "--page-check --page-switch-only" "--page-check 
     "$executable" --contract-only $page_args
   printf 'MAC_GUI_CONTRACT_PASS pages %s\n' "$page_args"
 done
+gate_pass

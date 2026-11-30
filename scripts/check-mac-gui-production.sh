@@ -3,6 +3,8 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$repo_root/scripts/gate-stamp.sh"
+(( $# )) || gate_begin production
 build_path="${AI_MANAGER_BUILD_PATH:-/private/tmp/ai-manager-build}"
 output_path="$build_path/mac-gui-production-check"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/switch-mac-gui-production.XXXXXX")"
@@ -65,3 +67,4 @@ CODEX_HOME="$test_root/codex-home" \
 AI_MANAGER_ROOT="$test_root/manager" \
 TMPDIR="$test_root/tmp" \
   "$output_path" "$@"
+gate_pass

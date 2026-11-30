@@ -2,6 +2,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+source "$root/scripts/gate-stamp.sh"
+gate_begin installer
 work="$(mktemp -d "${AGENT_DATA_DIR:-${TMPDIR:-/tmp}}/switch-installer-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/mock" "$work/assets" "$work/cli" "$work/app/Switch.app/Contents"
@@ -120,3 +122,4 @@ unset BAD_SIGNATURE
 test "$(cat "$HOME/Applications/Switch.app/Contents/Info.plist")" = 'fixture app'
 test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
 printf 'INSTALLER_FIXTURES_PASS: Mac install, repeat, checksum, wrong version, download, unrelated command, running app, signature, Linux rejection\n'
+gate_pass

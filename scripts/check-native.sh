@@ -8,6 +8,9 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$repo_root/scripts/gate-stamp.sh"
+gate_begin native
+bash "$repo_root/scripts/gate-stamp.sh" --self-test
 build_path="${AI_MANAGER_BUILD_PATH:-/private/tmp/ai-manager-build}"
 
 export CLANG_MODULE_CACHE_PATH="$build_path/module-cache/clang"
@@ -24,3 +27,4 @@ bash "$repo_root/scripts/check-mac-gui-production.sh"
 bash "$repo_root/scripts/check-mac-gui-contract.sh"
 bash "$repo_root/scripts/check-mac-gui-single-instance.sh"
 git -C "$repo_root" diff --check
+gate_pass

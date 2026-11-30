@@ -28,6 +28,8 @@ fi
 
 folders=("$@")
 if (( ${#folders[@]} == 0 )); then
+  source "$repo_root/scripts/gate-stamp.sh"
+  gate_begin hidden
   folders=("$repo_root/packages/mac-gui/Tests" "$repo_root/packages/mac-gui/UnitTests")
 fi
 status=0
@@ -42,4 +44,5 @@ while IFS= read -r file; do
     status=1
   fi
 done < <(rg -l '^\s*@main\b' "${folders[@]}" --glob '*.swift' || true)
+if (( status == 0 )) && declare -F gate_pass >/dev/null; then gate_pass; fi
 exit "$status"

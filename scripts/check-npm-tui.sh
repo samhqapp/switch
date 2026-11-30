@@ -3,6 +3,8 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$repo_root/scripts/gate-stamp.sh"
+gate_begin npm
 bash "$repo_root/packages/tui/Tests/install.sh"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/switch-npm-test.XXXXXX")"
 trap 'find "$test_root" -depth -delete' EXIT
@@ -45,3 +47,4 @@ printf 'q\n' | AI_MANAGER_ROOT="$test_root/npx-home" \
   | rg -F 'Discover accounts' >/dev/null
 
 printf '%s\n' 'NPM_TUI_PACKAGE_PASS'
+gate_pass
