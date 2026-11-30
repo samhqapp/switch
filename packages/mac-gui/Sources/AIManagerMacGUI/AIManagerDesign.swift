@@ -221,9 +221,6 @@ enum AIMTheme {
   /// The grouped container fill: the same faint system fill a grouped Form draws.
   static let container = Color(nsColor: .quaternarySystemFill)
   static let panel = Color(nsColor: .controlBackgroundColor)
-  static let chatUserSurface = Color.primary.opacity(0.07)
-  static let chatAssistantSurface = Color.primary.opacity(0.045)
-  static let chatCodeSurface = Color.primary.opacity(0.06)
   static let chatOtherSurface = Color.primary.opacity(0.08)
   static let line = Color(nsColor: .separatorColor)
   static let blue = Color.accentColor
@@ -679,7 +676,7 @@ struct AIMCopyCursor: NSViewRepresentable {
 
 struct AIMIcon: View {
   enum Name: CaseIterable {
-    case overview, account, settings, history, maintenance, backup, cleanup, search, plus, more, refresh, close, minimize
+    case overview, account, settings, maintenance, backup, cleanup, search, plus, more, refresh, close, minimize
     case chevron, check, circle, square, checkSquare, folder, play, copy, trash, warning, info, success, terminal, openApp, menuBar
     case link
     case ellipsis, chart, clock, calendar, database, arrowRight
@@ -697,7 +694,6 @@ struct AIMIcon: View {
       case .link: "arrow.up.right.square"
       case .account: "person.2.fill"
       case .settings: "gearshape.fill"
-      case .history: "ellipsis.message.fill"
       case .maintenance: "wrench.and.screwdriver.fill"
       case .backup: "archivebox"
       case .cleanup: "eraser"

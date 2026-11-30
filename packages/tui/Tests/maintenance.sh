@@ -30,8 +30,6 @@ expect_failure "$binary" cleanup trash grok-build --unknown --yes --json
 "$binary" cleanup samples --json | jq -e 'length == 0' >/dev/null
 expect_failure "$binary" cleanup samples --older-than invalid --json
 expect_failure "$binary" cleanup remove-samples --sample 1 --yes --json
-expect_failure "$binary" cleanup clear-index --json
-"$binary" cleanup clear-index --yes --json | jq -e '.cleared == "conversation-index"' >/dev/null
 "$binary" cleanup scan grok-build --json >"$test_root/scan.json"
 item="$(jq -r '.categories[] | select(.id == "logs") | .items[] | select(.item.path == "logs/old.log") | .id' "$test_root/scan.json")"
 [[ "$item" == '0:logs/old.log' ]]

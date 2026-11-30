@@ -3,32 +3,11 @@ import Combine
 import Foundation
 import AIManagerCore
 
-private actor CountingChatHistoryProvider: ChatHistoryProviding {
-    private var refreshes = 0
-    private(set) var cache: CodexUsageStatisticsCache?
-
-    func attachActivityCache(_ cache: CodexUsageStatisticsCache) { self.cache = cache }
-
-    func refresh(query: String) async throws -> ChatHistorySnapshot {
-        refreshes += 1
-        return ChatHistorySnapshot()
-    }
-
-    func search(query: String) async -> ChatHistorySnapshot { ChatHistorySnapshot() }
-    func detail(for id: String) async throws -> ChatThreadDetail? { nil }
-    func clearCache() async throws {}
-    func refreshCount() -> Int { refreshes }
-}
-
 private final class FireCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     func increment() { lock.lock(); count += 1; lock.unlock() }
     var value: Int { lock.lock(); defer { lock.unlock() }; return count }
-}
-
-private struct SilentChatHistoryMonitor: ChatHistoryMonitoring {
-    func changes() -> AsyncStream<Void> { AsyncStream { _ in } }
 }
 
 @main
@@ -136,106 +115,6 @@ struct ProductionAccountViewModelCheck {
             .write(to: fullSessions.appending(path: "full.jsonl"))
 
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
-        let countingHistory = CountingChatHistoryProvider()
-        let stableHistoryModel = AccountViewModel(
-            paths: paths,
-            manager: manager,
-            chatHistoryProvider: countingHistory,
-            chatHistoryMonitor: SilentChatHistoryMonitor())
-        let historyWatch = Task { await stableHistoryModel.watchActivity() }
-        for _ in 0..<1_000 where await countingHistory.refreshCount() == 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let initialRefreshCount = await countingHistory.refreshCount()
-        try expect(initialRefreshCount == 1,
-                   "Chat History did not perform its initial scan")
-        try await Task.sleep(for: .milliseconds(40))
-        var idlePublicationCount = 0
-        let idlePublication = stableHistoryModel.objectWillChange.sink {
-            idlePublicationCount += 1
-        }
-        try await Task.sleep(for: .milliseconds(1_600))
-        historyWatch.cancel()
-        await historyWatch.value
-        let idleRefreshCount = await countingHistory.refreshCount()
-        try expect(idleRefreshCount == 1,
-                   "Chat History refreshed an unchanged library on a timer")
-        try expect(idlePublicationCount == 0,
-                   "Chat History republished its view while the library was unchanged")
-        withExtendedLifetime(idlePublication) {}
-
-        // The debouncer alone, with no fseventsd: a burst of pokes inside the quiet window fires
-        // once, and a poke after the window fires again.
-        let debounceQueue = DispatchQueue(label: "com.switch.debounce-check")
-        let debounceFires = FireCounter()
-        let debouncer = ChatHistoryDebouncer(queue: debounceQueue, quiet: .milliseconds(400)) {
-            debounceFires.increment()
-        }
-        for _ in 0..<8 {
-            debounceQueue.sync { debouncer.poke() }
-            usleep(10_000)
-        }
-        try await Task.sleep(for: .milliseconds(900))
-        try expect(debounceFires.value == 1,
-                   "A burst of pokes did not fire the debouncer once (\(debounceFires.value))")
-        debounceQueue.sync { debouncer.poke() }
-        try await Task.sleep(for: .milliseconds(900))
-        try expect(debounceFires.value == 2,
-                   "A poke after a quiet window did not fire the debouncer (\(debounceFires.value))")
-        debounceQueue.sync { debouncer.poke(); debouncer.cancel() }
-        try await Task.sleep(for: .milliseconds(300))
-        try expect(debounceFires.value == 2, "A cancelled debouncer still fired")
-
-        let eventHistory = CountingChatHistoryProvider()
-        let eventHistoryModel = AccountViewModel(
-            paths: paths, manager: manager, chatHistoryProvider: eventHistory)
-        let eventWatch = Task { await eventHistoryModel.watchActivity() }
-        for _ in 0..<1_000 where await eventHistory.refreshCount() == 0 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let initialEventRefreshCount = await eventHistory.refreshCount()
-        try Data("irrelevant".utf8).write(
-            to: paths.sharedRoot.appending(path: "history-event-probe"))
-        try await Task.sleep(for: .milliseconds(750))
-        let afterIrrelevantEventCount = await eventHistory.refreshCount()
-        try expect(afterIrrelevantEventCount == initialEventRefreshCount,
-                   "An unrelated shared-home write refreshed Chat History")
-        let eventDirectory = paths.sharedRoot.appending(
-            path: "sessions/2026/09/14", directoryHint: .isDirectory)
-        try fileManager.createDirectory(at: eventDirectory, withIntermediateDirectories: true)
-        let eventFile = eventDirectory.appending(path: "history-event.jsonl")
-        try Data().write(to: eventFile)
-        let eventHandle = try FileHandle(forWritingTo: eventFile)
-        // Eight writes in quick succession. The exact refresh count for them is up to fseventsd,
-        // which can deliver the batches of one burst more than the 500 ms quiet window apart on a
-        // busy machine (750 ms seen under disk load). The debouncer check above pins the exact
-        // coalescing; here the real monitor must refresh at least once and must coalesce.
-        let burstWrites = 8
-        for index in 0..<burstWrites {
-            try eventHandle.seekToEnd()
-            try eventHandle.write(contentsOf: Data("{\"event\":\(index)}\n".utf8))
-            usleep(5_000)
-        }
-        try eventHandle.close()
-        // Wait for the first refresh, then for a quiet period longer than the monitor's debounce
-        // and the event latency. Both waits end at a bounded deadline (10 s), not at a fixed sleep.
-        for _ in 0..<1_000 where await eventHistory.refreshCount() < initialEventRefreshCount + 1 {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        var lastRefreshCount = await eventHistory.refreshCount()
-        var quietTicks = 0
-        for _ in 0..<1_000 where quietTicks < 150 {
-            try await Task.sleep(for: .milliseconds(10))
-            let count = await eventHistory.refreshCount()
-            if count == lastRefreshCount { quietTicks += 1 } else { lastRefreshCount = count; quietTicks = 0 }
-        }
-        let eventRefreshCount = lastRefreshCount - initialEventRefreshCount
-        eventWatch.cancel()
-        await eventWatch.value
-        try expect(eventRefreshCount >= 1 && eventRefreshCount < burstWrites,
-                   "A burst of conversation writes did not coalesce into a few history refreshes (\(eventRefreshCount))")
-        try fileManager.removeItem(at: eventFile)
-
         let model = AccountViewModel(paths: paths, manager: manager)
         try expect(!model.isUnavailable, "Production model was unavailable")
         try expect(model.selectedProviderID == .codex, "Codex was not the selected provider")
@@ -257,19 +136,6 @@ struct ProductionAccountViewModelCheck {
         withExtendedLifetime(activationUpdates) {}
         try expect(activationPublications == 0,
                    "Unchanged activation republishes the interface \(activationPublications) times")
-        await model.refreshChatHistory(query: "shared chat")
-        try expect(model.chatHistory.totalThreadCount == 1, "Production chat index missed its transcript")
-        try expect(model.chatHistory.matchingThreadCount == 1, "Production chat search missed its transcript")
-        try expect(model.selectedChat?.messages.map(\.role) == [.user, .assistant],
-                   "Production chat detail did not decode user and assistant messages")
-        try expect(
-            model.chatPresentations.values.contains { presentation in
-                presentation.blocks.contains {
-                    if case let .paragraph(_, text) = $0 { return String(text.characters) == "The synthetic chat is readable." }
-                    return false
-                }
-            },
-            "Production chat detail did not prepare Markdown before publication")
 
         // Maintenance source picker: one shared Codex home, with the chosen source remembered.
         let maintenance = model.maintenance
@@ -295,7 +161,7 @@ struct ProductionAccountViewModelCheck {
         try expect(!scanned.contains { ["config.toml", "auth.json"].contains(($0.path as NSString).lastPathComponent) },
                    "Cleanup listed a settings or login file")
         let cleanupPlan = try await model.reviewCleanup(codexSource, found)
-        try await model.applyCleanup(codexSource, plan: cleanupPlan, samples: [], clearIndex: false)
+        try await model.applyCleanup(codexSource, plan: cleanupPlan, samples: [])
         let trashed = try await model.cleanupTrash(codexSource)
         let leftover = try await cleanupConversations()
         try expect(leftover.isEmpty && trashed.count == 1,
@@ -662,12 +528,11 @@ struct ProductionAccountViewModelCheck {
             orcaAccountsRoot: testRoot.appending(path: "orca"),
             codexExecutable: URL(fileURLWithPath: "/usr/bin/true"), isolationRoot: testRoot)
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
-        let history = CountingChatHistoryProvider()
-        let model = AccountViewModel(paths: paths, manager: manager, chatHistoryProvider: history)
+        let model = AccountViewModel(paths: paths, manager: manager)
         await model.load()
-        let attached = await history.cache
+        await model.prepareUsageCache()
         let retained = try await manager.usageHistoryCache()
-        try expect(attached === retained, "Attach the manager's usage cache to the model and chat history")
+        try expect(model.usageCache === retained, "Attach the manager's usage cache to the model")
         let saved = await model.addProviderAccount(
             providerID: ProviderID(rawValue: "openrouter"), fields: ["apiKey": "sk-or-synthetic-0001"])
         try expect(saved && model.errorMessage == nil, "Saving a typed credential failed: \(model.errorMessage ?? "")")
@@ -1115,8 +980,7 @@ struct ProductionAccountViewModelCheck {
                 isolationRoot: isolated ? base : nil)
             let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
             let model = AccountViewModel(
-                paths: paths, manager: manager, chatHistoryProvider: CountingChatHistoryProvider(),
-                chatHistoryMonitor: SilentChatHistoryMonitor())
+                paths: paths, manager: manager)
             var posted: [String] = []
             model.messagePoster = { posted.append($0) }
             return (model, { posted })

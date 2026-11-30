@@ -125,7 +125,7 @@ struct AIManagerCLI {
             if code != 0 { exit(code) }
         case "history": try await LimitsCommands.history(input, manager: manager)
         case "cleanup", "backup": try await MaintenanceCommands.run(input, manager: manager)
-        case "conversations", "missions", "claude-shell", "droid-usage-key", "auto-switch":
+        case "missions", "claude-shell", "droid-usage-key", "auto-switch":
             try await WorkflowCommands.run(input, manager: manager)
         case "rename":
             try WorkflowCommands.validate(input, flags: ["--yes", "--json"], options: ["--name"], arguments: 1...1)
@@ -1313,7 +1313,6 @@ struct AIManagerCLI {
       ai-manager resolve-recovery <operation-uuid> (--keep-current|--restore-backup) [--yes] [--json]
       ai-manager inspect-links [account-uuid] [--json]
       ai-manager repair-link <account-uuid> <settings-path> --fingerprint <sha256> [--yes] [--json]
-      ai-manager conversations [list|show|export] [thread-id] [--query text] [--limit n] [--offset n] [--role all|prompts|responses|tools|other] [--json]
       ai-manager missions [list|owner|plan|resume|start] [mission-id] [--account UUID] [--yes] [--json]
                                                             Resume and start run in this terminal, without --json
       ai-manager claude-shell [status|enable|disable] [--yes] [--json]
@@ -1322,7 +1321,7 @@ struct AIManagerCLI {
       ai-manager cleanup sources|scan <source>|trash <source> --item <id>...|trash-list <source>|restore <source> <batch-uuid>|purge <source> <batch-uuid> [--yes] [--json]
       ai-manager cleanup review <source> --item <id>... [--json]
       ai-manager cleanup samples [--older-than ISO8601] [--json]
-      ai-manager cleanup remove-samples --sample <id>...|clear-index [--yes] [--json]
+      ai-manager cleanup remove-samples --sample <id>... [--yes] [--json]
       ai-manager backup list|configure <source> --destination <folder> [--include-logins|--exclude-logins] [--prompts-only|--full-content] [--schedule off|daily|weekly] [--keep N]|retire <source>|run <set-uuid>|history <set-uuid>|restore <set-uuid> <snapshot-id> [--destination folder] [--item path] [--include-logins] [--yes] [--json]
       ai-manager interactive
 

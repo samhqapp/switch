@@ -323,9 +323,7 @@ extension AccountManager {
         _ = try await usageHistoryAccounts()
         let cache = try usageHistoryCache()
         if target.identity.providerID == .codex {
-            let index = ChatHistoryIndex(home: target.home)
-            await index.attachActivityCache(cache)
-            _ = try await index.refresh()
+            try await CodexTokenScanner.scan(paths: paths, accounts: accounts, ledger: cache)
         } else if target.identity.providerID == .claudeCode {
             let projects = target.home.appending(path: "projects", directoryHint: .isDirectory)
             let scanner = ClaudeCostScanner(roots: [projects], cacheURL: nil, pricing: { [:] })

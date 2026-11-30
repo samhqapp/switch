@@ -63,34 +63,6 @@ fi
 "$binary" claude-shell enable --yes --json | jq -e '.enabled == true' >/dev/null
 "$binary" claude-shell disable --yes --json | jq -e '.enabled == false' >/dev/null
 
-cat > "$test_root/default-home/sessions/conversation.jsonl" <<'JSONL'
-{"type":"session_meta","timestamp":"2026-10-01T00:00:00Z","payload":{"id":"synthetic-thread","cwd":"/synthetic","source":"cli","originator":"codex-tui"}}
-{"type":"response_item","timestamp":"2026-10-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Synthetic CLI question"}]}}
-{"type":"response_item","timestamp":"2026-10-01T00:00:02Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic CLI answer"}]}}
-JSONL
-"$binary" conversations list --query 'Synthetic CLI' --json > "$test_root/conversations.json"
-jq -e '.matching == 1 and .threads[0].title == "Synthetic CLI question"' "$test_root/conversations.json" >/dev/null
-thread_id="$(jq -r '.threads[0].id' "$test_root/conversations.json")"
-for option in '--offset 1' '--role prompts'; do
-  if "$binary" conversations list $option --json > "$test_root/invalid.log" 2>&1; then
-    printf '%s\n' 'Message-only options were accepted for the conversation list.' >&2; exit 1
-  fi
-done
-if "$binary" conversations show "$thread_id" --limit 201 --json > "$test_root/invalid.log" 2>&1; then
-  printf '%s\n' 'Conversation page limit was silently truncated.' >&2; exit 1
-fi
-"$binary" conversations show "$thread_id" --limit 1 --json > "$test_root/page.json"
-jq -e '.messages | length == 1' "$test_root/page.json" >/dev/null
-offset="$(jq -r '.nextOffset' "$test_root/page.json")"
-"$binary" conversations show "$thread_id" --offset "$offset" --json | jq -e '.messages[0].role == "assistant"' >/dev/null
-"$binary" conversations show "$thread_id" --role prompts --json | jq -e '.matching == 1 and .messages[0].role == "user"' >/dev/null
-"$binary" conversations export "$thread_id" > "$test_root/export.txt"
-rg -F 'Synthetic CLI question' "$test_root/export.txt" >/dev/null
-rg -F 'Synthetic CLI answer' "$test_root/export.txt" >/dev/null
-if "$binary" conversations show "$thread_id" --offset -1 > "$test_root/invalid.log" 2>&1; then
-  printf '%s\n' 'Negative conversation offset was accepted.' >&2; exit 1
-fi
-
 mission_id='11111111-2222-4333-8444-555555555555'
 mkdir -p "$test_root/.factory/missions/$mission_id"
 jq -n --arg directory "$test_root/project" '{state:"paused",workingDirectory:$directory,createdAt:"2026-10-01T00:00:00Z"}' > "$test_root/.factory/missions/$mission_id/state.json"

@@ -267,6 +267,7 @@ extension AccountViewModel {
                 Task { await self.loadUsageHistory(maxAge: 0) }
             }
         }
+        await tokenIngest?.value
         await prepareUsageCache()
         let accounts = status?.accounts ?? []
         let historyAccounts: [HistoricalUsageAccount]
@@ -295,32 +296,49 @@ extension AccountViewModel {
         usageHistoryLoadedAt = Date()
     }
 
+    /// Keeps token_usage current with no window open: every pass reads only the logs that changed
+    /// since their cursor and builds no chart. Runs until its task is cancelled.
+    func watchTokenUsage(every interval: Duration = .seconds(300)) async {
+        #if AI_MANAGER_PREVIEW
+        if isDemo { return }
+        #endif
+        while !Task.isCancelled {
+            await ingestTokenUsage()
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    func ingestTokenUsage() async {
+        guard let manager, hasLoaded, !isUsageHistoryLoading, tokenIngest == nil else { return }
+        let task = Task { @MainActor in
+            await prepareUsageCache()
+            guard let usageCache, let historyAccounts = try? await manager.usageHistoryAccounts() else { return }
+            let accounts = status?.accounts ?? []
+            let usage = providerUsage.compactMapValues(\.usage)
+            await Task.detached(priority: .background) { [paths, claudeScanner, claudePricing] in
+                let sources = UsageHistorySourceList.make(paths: paths, accounts: accounts, historyAccounts: historyAccounts,
+                    ledger: usageCache, providerUsage: usage, claudeScanner: claudeScanner, pricing: claudePricing?.loader())
+                await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
+                try? await UsageHistory.ingestNative(sources, into: usageCache, now: Date())
+            }.value
+        }
+        tokenIngest = task
+        await task.value
+        tokenIngest = nil
+    }
+
     /// What the Overview day sheet needs for one UTC day, read off the main actor: the day's history
-    /// points, its sessions (nil when no engine ran), and the transcripts Conversations still holds
-    /// for the Codex sessions, by thread id.
+    /// points and its sessions (nil when no engine ran).
     func loadUsageDay(_ day: String) async -> OverviewDayInput {
         #if AI_MANAGER_PREVIEW
         if isDemo { return DemoData.usageDay(day, points: usageHistory?.points ?? []) }
         #endif
         let points = usageHistory?.points
         let engine = usageEngine
-        let provider = chatHistoryProvider
         return await Task.detached(priority: .userInitiated) {
             let dayPoints = (points ?? []).filter { $0.day == day }
-            guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil, threads: [:]) }
-            let sessions = await engine.daySessions(day: day)
-            var threads: [String: ChatThreadSummary] = [:]
-            let wanted = sessions.compactMap(\.threadID)
-            if !wanted.isEmpty, let provider {
-                for thread in (try? await provider.refresh(query: ""))?.threads ?? [] { threads[thread.threadID] = thread }
-                // Older than the newest threads the list holds: ask for the id itself.
-                for id in wanted where threads[id] == nil {
-                    if let thread = await provider.search(query: id).threads.first(where: { $0.threadID == id }) {
-                        threads[id] = thread
-                    }
-                }
-            }
-            return OverviewDayInput(points: dayPoints, sessions: sessions, threads: threads)
+            guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
+            return OverviewDayInput(points: dayPoints, sessions: await engine.daySessions(day: day))
         }.value
     }
 
@@ -506,7 +524,6 @@ extension AccountViewModel {
         do {
             let cache = try await manager.usageHistoryCache()
             usageCache = cache
-            await chatHistoryProvider?.attachActivityCache(cache)
         } catch {
             usageError = "Usage history is unavailable. \(error.localizedDescription)"
             usageErrorAccountID = nil
@@ -525,7 +542,6 @@ extension AccountViewModel {
 
     func rebuildableCacheSizes() async -> RebuildableCacheSizes {
         let usageURL = usageDatabaseURL
-        let conversationURL = paths.applicationSupport.appending(path: "cache/chat-history-v1.json")
         return await Task.detached(priority: .utility) {
             let usageBytes = usageURL.map { databaseURL in
                 ["", "-wal", "-shm"].reduce(Int64(0)) { total, suffix in
@@ -533,9 +549,7 @@ extension AccountViewModel {
                         at: URL(fileURLWithPath: databaseURL.path + suffix))
                 }
             } ?? 0
-            return RebuildableCacheSizes(
-                usageBytes: usageBytes,
-                conversationBytes: Self.regularFileSize(at: conversationURL))
+            return RebuildableCacheSizes(usageBytes: usageBytes)
         }.value
     }
 

@@ -59,7 +59,7 @@ enum AppearanceOverride {
 enum SettingsReset {
   static let keys = [
     "appearanceMode", AppearanceOverride.key, "launchPlace", EmailPrivacy.domainsKey, EmailPrivacy.privacyModeKey,
-    "usageTokenPeriod", ChatFilterPersistence.defaultsKey,
+    "usageTokenPeriod",
     AIManagerWindowBehavior.minimizeToTrayKey,
     MenuBarUsagePreferences.defaultKey, MenuBarTokenPeriod.preferenceKey, MenuBarServicePreferences.onePerServiceKey,
     UsagePercentagePreferences.showsUsedKey, ProviderStatusPoller.enabledKey, EmailPrivacy.key,

@@ -94,7 +94,7 @@ mkdir -p "$run_root/home" "$run_root/codex" "$run_root/claude" "$run_root/grok" 
 app="$run_root/Switch Lint.app"
 mkdir -p "$app/Contents/MacOS"
 swiftc "${flags[@]}" "${sources[@]}" "$repo_root/packages/mac-gui/Tests/NativeUIContract.swift" \
-  "$repo_root/packages/mac-gui/Tests/MenuBarContract.swift" "$repo_root/packages/mac-gui/Tests/ConversationsCheck.swift" \
+  "$repo_root/packages/mac-gui/Tests/MenuBarContract.swift" "$repo_root/packages/mac-gui/Tests/PageCheck.swift" \
   "$repo_root/packages/mac-gui/Tests/PrivacyModeCheck.swift" "$repo_root/packages/mac-gui/Tests/AcceptanceApp.swift" \
   -o "$app/Contents/MacOS/check"
 install -m 0644 "$repo_root/packaging/macos/Info.plist" "$app/Contents/Info.plist"
@@ -102,9 +102,9 @@ install -m 0644 "$repo_root/packaging/macos/Info.plist" "$app/Contents/Info.plis
 /usr/bin/plutil -replace CFBundleIdentifier -string com.mandalsuraj.switch.ui-lint "$app/Contents/Info.plist"
 status=0
 for appearance in light dark; do
-  for page in overview accounts conversations maintenance cleanup settings settings-update; do
+  for page in overview accounts maintenance cleanup settings settings-update; do
     args=()
-    case "$page" in accounts) args=(--accounts);; conversations) args=(--history);; maintenance) args=(--backup);; cleanup) args=(--cleanup);; settings) args=(--settings);; settings-update) args=(--settings --update-available);; esac
+    case "$page" in accounts) args=(--accounts);; maintenance) args=(--backup);; cleanup) args=(--cleanup);; settings) args=(--settings);; settings-update) args=(--settings --update-available);; esac
     run_offscreen env HOME="$run_root/home" CFFIXED_USER_HOME="$run_root/home" \
       CODEX_HOME="$run_root/codex" CLAUDE_CONFIG_DIR="$run_root/claude" GROK_HOME="$run_root/grok" \
       AI_MANAGER_ROOT="$run_root/manager" AI_MANAGER_ORCA_ACCOUNTS_ROOT="$run_root/manager/orca-accounts" \

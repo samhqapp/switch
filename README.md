@@ -38,7 +38,7 @@ Switch keeps your coding accounts in one place and shows how much each one has l
 - **Private.** Hide email addresses or turn on Privacy mode. Switch does not read browser cookie stores.
 - **Native.** A small Mac app, plus a terminal app.
 
-There is more: search local conversations, preview Cleanup before it moves anything to the trash, and back up chats and settings.
+There is more: preview Cleanup before it moves anything to the trash, and back up chats and settings.
 
 ## Installation
 
@@ -84,7 +84,6 @@ Overview, Accounts, Settings, History, Utilities, and the menu bar. Click one to
 <a href="docs/readme/shots/mac/overview-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/overview-dark.webp"><img src="docs/readme/shots/mac/overview-light.webp" alt="Overview on Mac" width="120"></picture></a>
 <a href="docs/readme/shots/mac/accounts-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/accounts-dark.webp"><img src="docs/readme/shots/mac/accounts-light.webp" alt="Accounts on Mac" width="120"></picture></a>
 <a href="docs/readme/shots/mac/settings-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/settings-dark.webp"><img src="docs/readme/shots/mac/settings-light.webp" alt="Settings on Mac" width="120"></picture></a>
-<a href="docs/readme/shots/mac/history-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/history-dark.webp"><img src="docs/readme/shots/mac/history-light.webp" alt="History on Mac" width="120"></picture></a>
 <a href="docs/readme/shots/mac/utilities-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/utilities-dark.webp"><img src="docs/readme/shots/mac/utilities-light.webp" alt="Utilities on Mac" width="120"></picture></a>
 <a href="docs/readme/shots/mac/menubar-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/menubar-dark.webp"><img src="docs/readme/shots/mac/menubar-light.webp" alt="Menu bar on Mac" width="120"></picture></a>
 </p>
@@ -148,7 +147,7 @@ The npm package supports Apple Silicon Macs only.
 
 <br>
 
-Search local conversations and review token use by account, model, or project. Preview Cleanup changes before moving conversations and caches to recoverable trash. Back up chats and settings to a folder or drive, or export your prompts as Markdown.
+Review token use by account, model, or project. Preview Cleanup changes before moving conversations and caches to recoverable trash. Back up chats and settings to a folder or drive, or export your prompts as Markdown.
 
 Hide email addresses or use Privacy mode for stable account aliases. Switch does not read the macOS Keychain or browser cookie stores. Providers that need a browser session accept a pasted session instead.
 

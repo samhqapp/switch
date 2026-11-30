@@ -134,7 +134,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         case .onFirstActivation: presentsWindowOnActivation = true
         case .none: break
         }
-        startActivity(load: model.load, watch: model.watchActivity)
+        startActivity(load: model.load, watch: { [model] in await model.watchTokenUsage() })
         UpdateChecker.shared.start()
     }
 

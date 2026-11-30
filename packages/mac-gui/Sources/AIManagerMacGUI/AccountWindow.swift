@@ -245,7 +245,6 @@ extension AIManagerPage {
     switch self {
     case .overview: .overview
     case .accounts: .account
-    case .conversations: .history
     case .maintenance: .maintenance
     case .settings: .settings
     }
@@ -400,7 +399,6 @@ struct AccountWindow: View {
           show(target)
         }
       case .accounts: AccountsPage(model: model, query: searchQuery)
-      case .conversations: HistoryPage(model: model)
       case .maintenance: MaintenancePage(model: model, section: $maintenanceSection)
       case .settings: SettingsPage(model: model, query: searchQuery)
       }
@@ -451,7 +449,7 @@ struct AccountWindow: View {
     .frame(height: AIMTheme.topBarHeight)
   }
 
-  // MARK: Search drop-down (Overview, Maintenance, Conversations)
+  // MARK: Search drop-down (Overview, Maintenance)
 
   /// The drop-down shows while the field has focus (or the pointer is on the panel, since a click on a
   /// row first takes focus from the field) and the search has text.

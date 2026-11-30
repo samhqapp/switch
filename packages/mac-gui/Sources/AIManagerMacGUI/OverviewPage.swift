@@ -338,13 +338,6 @@ struct OverviewPage: View {
     .sheet(item: $daySheet) { pick in
       OverviewDaySheet(
         pick: pick, load: { await model.loadUsageDay($0) }, accounts: accounts, hideEmails: hideEmails,
-        openChat: { id in
-          daySheet = nil
-          Task {
-            await model.selectChat(id)
-            navigate(.conversations)
-          }
-        },
         close: { daySheet = nil })
         .tint(AIMTheme.passiveIcon)
     }

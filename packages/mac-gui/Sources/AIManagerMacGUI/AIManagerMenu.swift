@@ -7,12 +7,10 @@ enum AIManagerPage: String, CaseIterable {
   case overview = "Overview"
   case accounts = "Accounts"
   case settings = "Settings"
-  case conversations = "Conversations"
   case maintenance = "Maintenance"
 
   var title: String {
     switch self {
-    case .conversations: "History"
     case .maintenance: "Utilities"
     default: rawValue
     }
@@ -93,7 +91,6 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   @objc func showSettings(_ sender: Any?) { navigate(to: .settings) }
   @objc func showOverview(_ sender: Any?) { navigate(to: .overview) }
   @objc func showAccounts(_ sender: Any?) { navigate(to: .accounts) }
-  @objc func showConversations(_ sender: Any?) { navigate(to: .conversations) }
   @objc func showMaintenance(_ sender: Any?) { navigate(to: .maintenance) }
   @objc func focusSearch(_ sender: Any?) {
     presentWindow()
@@ -175,8 +172,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
       item("Overview", #selector(showOverview(_:)), key: "1", target: self),
       item("Accounts", #selector(showAccounts(_:)), key: "2", target: self),
       item("Settings", #selector(showSettings(_:)), key: "3", target: self),
-      item("History", #selector(showConversations(_:)), key: "4", target: self),
-      item("Utilities", #selector(showMaintenance(_:)), key: "5", target: self),
+      item("Utilities", #selector(showMaintenance(_:)), key: "4", target: self),
     ]
   }
 

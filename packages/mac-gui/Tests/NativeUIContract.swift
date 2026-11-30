@@ -333,20 +333,13 @@ enum AIManagerNativeContract {
       && mondayHeatmap.selection(after: "a") == nil,
       "Heatmap keyboard selection skips a day or escapes the filtered date range")
 
-    let codeHost = NSHostingView(rootView: ChatCodeBlock(
-      language: "swift", preview: String(repeating: "longCodeLine", count: 40),
-      expandedText: nil, sourceWasTruncated: false).frame(width: 300))
-    codeHost.frame = NSRect(x: 0, y: 0, width: 300, height: 120)
-    codeHost.layoutSubtreeIfNeeded()
-    expect(!views(in: codeHost).contains(where: { $0 is NSScrollView }),
-      "Code blocks capture vertical scrolling instead of letting the chat reader scroll")
     let pagingScroll = AIMOwnedScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 160))
     pagingScroll.documentView = PaginationTestDocument(frame: NSRect(x: 0, y: 0, width: 300, height: 1_000))
     var endCalls = 0
     pagingScroll.onReachEnd = { endCalls += 1 }
     pagingScroll.contentView.scroll(to: .zero)
     pagingScroll.reflectScrolledClipView(pagingScroll.contentView)
-    expect(endCalls == 0, "Conversation pagination loads before the reader reaches the end")
+    expect(endCalls == 0, "List pagination loads before the reader reaches the end")
     pagingScroll.contentView.scroll(to: NSPoint(x: 0, y: 840))
     pagingScroll.reflectScrolledClipView(pagingScroll.contentView)
     expect(endCalls > 0, "Native scrolling does not request the next message page")
@@ -1355,264 +1348,10 @@ enum AIManagerNativeContract {
     return failures
   }
 
-  static func chatPresentationFailures() -> [String] {
-    var failures: [String] = []
-    for source in ChatThreadSource.allCases {
-      for model in [nil, "gpt-6.1-sol", String(repeating: "long-model", count: 20)] as [String?] {
-        let thread = ChatThreadSummary(
-          id: "row-contract", threadID: "row-contract", title: String(repeating: "Long title ", count: 40),
-          preview: "", workingDirectory: nil, updatedAt: Date(timeIntervalSince1970: 0),
-          archived: false, messageCount: 0, fileByteCount: 0,
-          source: URL(fileURLWithPath: "/synthetic/session.jsonl"), unreadableRecordCount: 0,
-          appSource: source, model: model)
-        let host = NSHostingView(rootView: ChatThreadRow(thread: thread).frame(width: 264))
-        host.frame = NSRect(x: 0, y: 0, width: 264, height: 44)
-        host.layoutSubtreeIfNeeded()
-        if host.fittingSize.width > 264 || host.fittingSize.height > 44 {
-          failures.append("Conversation row wraps or exceeds its fixed size for \(source.displayLabel)")
-        }
-      }
-    }
-    let markdown = """
-      # Heading
-
-      A **bold** paragraph.
-
-      > Quoted text
-
-      - First
-      - Second
-
-      1. One
-      2. Two
-
-      ```swift
-      let answer = 42
-      ```
-      """
-    let message = ChatMessage(id: "markdown", role: .assistant, text: markdown, timestamp: nil)
-    let table = ChatPresentationBlock.table(0, headers: [AttributedString("Input"), AttributedString("Location")],
-      rows: [[AttributedString("Source"), AttributedString("/Projects/" + String(repeating: "longpath", count: 30))]])
-    let tableHost = NSHostingController(rootView: ChatPresentationBlockView(
-      block: table, bare: false, expanded: false, toggle: {}))
-    let narrowTable = tableHost.sizeThatFits(in: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
-    let wideTable = tableHost.sizeThatFits(in: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
-    let dimensions = [narrowTable.width, narrowTable.height, wideTable.width, wideTable.height]
-    if dimensions.contains(where: { !$0.isFinite || $0 <= 0 })
-      || narrowTable.width > 300.5 || wideTable.width > 600.5
-      || narrowTable.height > 2_000 || wideTable.height > 2_000
-      || narrowTable.height <= wideTable.height {
-      failures.append("A Markdown table with a long path has invalid layout: narrow \(narrowTable), wide \(wideTable)")
-    }
-    do {
-      let presentation = try ChatMessagePresenter.parse(message)
-      if !presentation.blocks.contains(where: { if case .heading = $0 { true } else { false } }) {
-        failures.append("Chat presentation did not preserve a Markdown heading")
-      }
-      if !presentation.blocks.contains(where: { if case .quote = $0 { true } else { false } }) {
-        failures.append("Chat presentation did not preserve a Markdown quote")
-      }
-      if !presentation.blocks.contains(where: { if case .unorderedList = $0 { true } else { false } }) {
-        failures.append("Chat presentation did not preserve an unordered list")
-      }
-      if !presentation.blocks.contains(where: { if case .orderedList = $0 { true } else { false } }) {
-        failures.append("Chat presentation did not preserve an ordered list")
-      }
-      if !presentation.blocks.contains(where: {
-        if case let .code(_, language, text, _, _) = $0 {
-          return language == "swift" && text == "let answer = 42"
-        }
-        return false
-      }) {
-        failures.append("Chat presentation did not preserve a fenced Swift code block")
-      }
-    } catch {
-      failures.append("Chat presentation could not parse structured Markdown: \(error)")
-    }
-
-    // Code shows in full up to the bound; only a block past it is compacted behind a button.
-    let shortCode = ChatMessage(
-      id: "short-code", role: .assistant,
-      text: "```text\n" + (0..<(ChatMessagePresenter.compactCodeLines - 1)).map { "line \($0)" }.joined(separator: "\n") + "\n```",
-      timestamp: nil)
-    if let presentation = try? ChatMessagePresenter.parse(shortCode),
-      !presentation.blocks.contains(where: {
-        if case let .code(_, _, preview, expanded, _) = $0 {
-          return expanded == nil && preview.split(separator: "\n").count == ChatMessagePresenter.compactCodeLines - 1
-        }
-        return false
-      })
-    {
-      failures.append("Chat presentation compacts code that is within the bound")
-    }
-    // A longer fence holds a shorter one, and tool output keeps its line breaks.
-    let nested = ChatMessage(
-      id: "nested", role: .assistant,
-      text: "Before\n\n````markdown\n```swift\nlet nested = 1\n```\n````\n\nAfter", timestamp: nil)
-    if let presentation = try? ChatMessagePresenter.parse(nested) {
-      let codes = presentation.blocks.compactMap { block -> String? in
-        if case let .code(_, language, preview, _, _) = block, language == "markdown" { return preview }
-        return nil
-      }
-      if codes != ["```swift\nlet nested = 1\n```"] || presentation.blocks.count != 3 {
-        failures.append("Chat presentation does not keep a nested fence inside its outer fence")
-      }
-    }
-    let toolText = "name\n  indented line\n\nlast"
-    if let presentation = try? ChatMessagePresenter.parse(
-      ChatMessage(id: "tool", role: .tool, text: toolText, timestamp: nil)),
-      presentation.blocks.count != 1 || !presentation.blocks.contains(where: {
-        if case let .code(_, nil, preview, _, _) = $0 { return preview == toolText }
-        return false
-      })
-    {
-      failures.append("Tool output is not shown as one preformatted block")
-    }
-    if let presentation = try? ChatMessagePresenter.parse(
-      ChatMessage(id: "breaks", role: .assistant, text: "one\ntwo", timestamp: nil)),
-      case let .paragraph(_, text)? = presentation.blocks.first, !String(text.characters).contains("\n")
-    {
-      failures.append("Chat presentation joins the author's line breaks")
-    }
-    let placeSuite = "Switch.ChatPlaceContract.\(UUID().uuidString)"
-    if let defaults = UserDefaults(suiteName: placeSuite) {
-      defer { defaults.removePersistentDomain(forName: placeSuite) }
-      ChatPlace.saveSelected("thread-a", defaults)
-      ChatPlace.saveMessageQuery("needle", for: "thread-a", defaults)
-      ChatPlace.saveAnchor(ChatScrollAnchor(messageID: "m7", offset: 12.5), for: "thread-a", defaults)
-      ChatPlace.saveAnchor(ChatScrollAnchor(messageID: "m2", offset: 3), for: "thread-b", defaults)
-      if ChatPlace.selectedID(defaults) != "thread-a"
-        || ChatPlace.messageQuery(for: "thread-a", defaults) != "needle"
-        || ChatPlace.messageQuery(for: "thread-b", defaults) != ""
-        || ChatPlace.anchor(for: "thread-a", defaults) != ChatScrollAnchor(messageID: "m7", offset: 12.5)
-        || ChatPlace.anchor(for: "thread-b", defaults) != ChatScrollAnchor(messageID: "m2", offset: 3)
-        || ChatPlace.anchor(for: "thread-c", defaults) != nil
-      {
-        failures.append("Conversations do not remember the selected chat, its search, or its reading place")
-      }
-    }
-    let longCode = (0..<(ChatMessagePresenter.compactCodeLines + 30)).map { "line \($0)" }.joined(separator: "\n")
-    let bounded = ChatMessage(
-      id: "bounded", role: .assistant,
-      text: "```text\n\(longCode)\n```\n"
-        + String(repeating: "x", count: ChatMessagePresenter.maximumSourceCharacters + 1),
-      timestamp: nil)
-    do {
-      let presentation = try ChatMessagePresenter.parse(bounded)
-      if !presentation.sourceWasTruncated {
-        failures.append("Chat presentation did not report its source bound")
-      }
-      if !presentation.blocks.contains(where: {
-        if case let .code(_, _, preview, expanded, _) = $0 {
-          return preview.split(separator: "\n").count == ChatMessagePresenter.compactCodeLines
-            && expanded != nil
-        }
-        return false
-      }) {
-        failures.append("Chat presentation did not compact long code")
-      }
-    } catch {
-      failures.append("Chat presentation could not apply its content bounds: \(error)")
-    }
-
-    let suiteName = "Switch.ChatFilterContract.\(UUID().uuidString)"
-    if let defaults = UserDefaults(suiteName: suiteName) {
-      defer { defaults.removePersistentDomain(forName: suiteName) }
-      let selected: ChatMessageFilter = [.prompts, .tools]
-      ChatFilterPersistence.save(selected, to: defaults)
-      if ChatFilterPersistence.load(from: defaults) != selected {
-        failures.append("Chat message filters do not persist their multi-selection")
-      }
-      for mask in 1...15 {
-        let filter = ChatMessageFilter(rawValue: mask)
-        ChatFilterPersistence.save(filter, to: defaults)
-        if ChatFilterPersistence.load(from: defaults) != filter {
-          failures.append("Chat message filters lose selection \(mask)")
-        }
-        for bit in [1, 2, 4, 8] {
-          let next = ChatFilterPersistence.toggling(ChatMessageFilter(rawValue: bit), in: filter)
-          let expected = mask == bit ? mask : mask ^ bit
-          if next.rawValue != expected {
-            failures.append("Chat toggle \(bit) changed selection \(mask) incorrectly")
-          }
-        }
-      }
-      defaults.set(0, forKey: ChatFilterPersistence.defaultsKey)
-      if ChatFilterPersistence.load(from: defaults) != .all {
-        failures.append("An empty saved chat filter leaves the reader blank")
-      }
-      defaults.set(Int.max, forKey: ChatFilterPersistence.defaultsKey)
-      if ChatFilterPersistence.load(from: defaults) != .all {
-        failures.append("Chat message filters do not discard unsupported saved bits")
-      }
-    } else {
-      failures.append("Chat message filter persistence test store is unavailable")
-    }
-
-    // History list filter: matching, toggling, and persistence across launches.
-    let historySuite = "Switch.HistoryFilterContract.\(UUID().uuidString)"
-    if let defaults = UserDefaults(suiteName: historySuite) {
-      defer { defaults.removePersistentDomain(forName: historySuite) }
-      let present: Set<ChatThreadSource> = [.cli, .app, .vscode]
-      if !HistoryThreadFilter.load(from: defaults).isEmpty {
-        failures.append("A fresh History filter does not start at All")
-      }
-      HistoryThreadFilter.save([.cli, .vscode], to: defaults)
-      if HistoryThreadFilter.load(from: defaults) != [.cli, .vscode] {
-        failures.append("The History filter does not persist its selection")
-      }
-      defaults.set(["cli", "retired-app"], forKey: HistoryThreadFilter.defaultsKey)
-      if HistoryThreadFilter.load(from: defaults) != [.cli] {
-        failures.append("The History filter keeps unknown saved apps")
-      }
-      let thread = { (source: ChatThreadSource) in
-        ChatThreadSummary(id: source.rawValue, threadID: source.rawValue, title: "t", preview: "", workingDirectory: nil,
-          updatedAt: Date(timeIntervalSince1970: 0), archived: false, messageCount: 0, fileByteCount: 0,
-          source: URL(fileURLWithPath: "/synthetic/session.jsonl"), unreadableRecordCount: 0, appSource: source)
-      }
-      if !HistoryThreadFilter.matches(thread(.exec), []) || !HistoryThreadFilter.matches(thread(.cli), [.cli])
-        || HistoryThreadFilter.matches(thread(.app), [.cli]) {
-        failures.append("The History filter shows the wrong conversations")
-      }
-      let cases: [(Set<ChatThreadSource>, Set<ChatThreadSource>, Set<ChatThreadSource>, String)] = [
-        ([.cli], [], [.app, .vscode], "unchecking one app from All"),
-        ([.cli], [.app, .vscode], [], "checking the last app back"),
-        ([.cli], [.cli], [.cli], "unchecking the only app left"),
-        (present, [], [], "unchecking the whole provider from All"),
-        (present, [.cli], [], "checking the whole provider"),
-      ]
-      for (toggle, selection, expected, name) in cases
-        where HistoryThreadFilter.toggling(toggle, in: selection, present: present) != expected {
-        failures.append("The History filter breaks when \(name)")
-      }
-      // Claude Code is its own provider, and the watcher wakes for its session files only.
-      if HistoryThreadFilter.toggling([.claude], in: [], present: present.union([.claude])) != present
-        || HistoryThreadFilter.provider(.claude) != .claudeCode || HistoryThreadFilter.provider(.cli) != .codex {
-        failures.append("The History filter does not keep Claude Code apart from Codex")
-      }
-      let claude = ["/c/projects"]
-      let wakes = { (path: String) in
-        ChatHistoryEventPolicy.shouldRefresh(homePath: "/codex", path: path, flags: 0, claudeFolders: claude)
-      }
-      if !wakes("/c/projects/-p/s.jsonl") || wakes("/c/projects/-p/s/subagents/a.jsonl")
-        || wakes("/c/projects/-p/notes.txt") || wakes("/other/s.jsonl") || !wakes("/codex/sessions/x.jsonl") {
-        failures.append("The History watcher wakes for the wrong Claude files")
-      }
-    } else {
-      failures.append("History filter persistence test store is unavailable")
-    }
-
-    let roles: [ChatMessageRole] = [.user, .assistant, .tool, .other]
-    if roles.map(\.displayName) != ["Prompt", "Response", "Tool", "Other"] {
-      failures.append("Chat message category labels are unstable")
-    }
-    return failures
-  }
-
   @MainActor static func menuFailures(in mainMenu: NSMenu?, applicationName: String) -> [String] {
     guard let mainMenu else { return ["Main menu is unavailable"] }
     var failures: [String] = []
-    let expectedPages = ["Overview", "Accounts", "Settings", "History", "Utilities"]
+    let expectedPages = ["Overview", "Accounts", "Settings", "Utilities"]
     if AIManagerPage.allCases.map(\.title) != expectedPages {
       failures.append("The sidebar and View menu page order is incorrect")
     }
@@ -1620,8 +1359,8 @@ enum AIManagerNativeContract {
     if Array(viewTitles.suffix(expectedPages.count)) != expectedPages {
       failures.append("View menu pages \(viewTitles) do not follow the sidebar order")
     }
-    if AIManagerPage.conversations.rawValue != "Conversations" || AIManagerPage.maintenance.rawValue != "Maintenance" {
-      failures.append("Renaming History or Utilities changed its saved navigation identifier")
+    if AIManagerPage.maintenance.rawValue != "Maintenance" {
+      failures.append("Renaming Utilities changed its saved navigation identifier")
     }
     if let saved = UserDefaults(suiteName: "switch-contract-saved-page") {
       saved.set("Maintenance", forKey: AIMPlace.lastPageKey)
@@ -1630,7 +1369,7 @@ enum AIManagerNativeContract {
       }
       saved.removePersistentDomain(forName: "switch-contract-saved-page")
     }
-    let expectedSymbols = ["house.fill", "person.2.fill", "gearshape.fill", "ellipsis.message.fill", "wrench.and.screwdriver.fill"]
+    let expectedSymbols = ["house.fill", "person.2.fill", "gearshape.fill", "wrench.and.screwdriver.fill"]
     if AIManagerPage.allCases.map(\.icon.symbol) != expectedSymbols
       || expectedSymbols.contains(where: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil })
     {
@@ -2585,53 +2324,6 @@ enum AIManagerNativeContract {
     return failures
   }
 
-  @MainActor static func chatCopyFailures() -> [String] {
-    guard #available(macOS 14.4, *) else { return [] }
-    let previous = ChatPasteboard.previewName
-    let name = NSPasteboard.Name("switch-history-copy-\(UUID().uuidString)")
-    let pasteboard = NSPasteboard(name: name)
-    ChatPasteboard.previewName = name
-    defer { pasteboard.releaseGlobally(); ChatPasteboard.previewName = previous }
-    let messages = [
-      ChatMessage(id: "prompt", role: .user, text: "# Goal\n\nKeep **raw Markdown**.", timestamp: nil),
-      ChatMessage(id: "response", role: .assistant, text: "Hidden response", timestamp: nil),
-      ChatMessage(id: "tool", role: .tool, text: "Hidden tool output", timestamp: nil)
-    ]
-    let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let menu = NSHostingMenu(rootView: ChatFilteredCopyButton(
-      messages: messages.filter { ChatMessageFilter.prompts.includes($0.role) }))
-    menu.update()
-    // The control is icon-only, so its menu item has no title; it is the menu's one item.
-    let index = menu.numberOfItems == 1 ? 0 : menu.indexOfItem(withTitle: "Copy conversation")
-    guard index >= 0, menu.item(at: index)?.isEnabled == true else {
-      return ["The actual History Copy control is missing or disabled"]
-    }
-    menu.performActionForItem(at: index)
-    guard pasteboard.string(forType: .string) == "[Prompt | Unknown time]\n# Goal\n\nKeep **raw Markdown**." else {
-      return ["The History Copy control did not copy only the visible raw messages"]
-    }
-    // The right-click menu of a conversation copies each part on its own.
-    let thread = ChatThreadSummary(
-      id: "copy-row", threadID: "019f-copy", title: "A long synthetic title", preview: "",
-      workingDirectory: "/synthetic/project", updatedAt: Date(timeIntervalSince1970: 0), archived: false,
-      messageCount: 0, fileByteCount: 0, source: URL(fileURLWithPath: "/synthetic/session.jsonl"),
-      unreadableRecordCount: 0, model: "gpt-synthetic")
-    let rowMenu = NSHostingMenu(rootView: ChatThreadCopyItems(thread: thread))
-    rowMenu.update()
-    for (title, text) in [("Copy Title", thread.title), ("Copy Path", "/synthetic/project"),
-                          ("Copy Thread ID", "019f-copy"), ("Copy Model", "gpt-synthetic")] {
-      let item = rowMenu.indexOfItem(withTitle: title)
-      guard item >= 0 else { return ["The History row menu has no \(title) item"] }
-      rowMenu.performActionForItem(at: item)
-      if pasteboard.string(forType: .string) != text { return ["History \(title) copied the wrong text"] }
-    }
-    if NSApp.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier != foreground {
-      return ["The private History copy check changed focus"]
-    }
-    print("HISTORY_COPY_PASS")
-    return []
-  }
-
   @MainActor static func accountSignInMenuFailures() async -> [String] {
     guard #available(macOS 14.4, *) else { return [] }
     let model = AccountViewModel(scenario: .demo)
@@ -3050,7 +2742,7 @@ enum AIManagerNativeContract {
           }.padding(16).background(AIMTheme.page)), NSSize(width: 520, height: 220)),
           ("overview-day", AnyView(OverviewDaySheet(
             pick: OverviewDayPick(day: data.yearDays[day], tokens: data.yearTotals[day]), load: { _ in input },
-            accounts: accounts, hideEmails: false, openChat: { _ in }, close: {}, detail: detail)
+            accounts: accounts, hideEmails: false, close: {}, detail: detail)
             .background(Color(nsColor: .windowBackgroundColor))), OverviewDaySheet.size),
         ]
         for (label, view, size) in views {
@@ -3070,7 +2762,7 @@ enum AIManagerNativeContract {
       }
       let sheet = NSHostingView(rootView: OverviewDaySheet(
         pick: OverviewDayPick(day: "2026-10-03", tokens: 1), load: { _ in input }, accounts: accounts, hideEmails: false,
-        openChat: { _ in }, close: {}, detail: detail))
+        close: {}, detail: detail))
       expect(sheet.fittingSize.width > 0, "The Overview day sheet collapsed")
     }
 
@@ -3103,12 +2795,7 @@ enum AIManagerNativeContract {
   /// Cold launch: the Overview is already on screen while the accounts still load. The history
   /// must arrive and rebuild the page with no page change (the load task is keyed on `hasLoaded`).
   @MainActor static func overviewColdLoadFailures() async -> [String] {
-    let cached = AccountViewModel(scenario: .demo)
-    var loadingChanges = 0
-    let observer = cached.$isChatHistoryLoading.dropFirst().sink { _ in loadingChanges += 1 }
-    await cached.refreshChatHistory(query: "")
-    var failures = loadingChanges == 0 ? [] : ["Refreshing cached conversations toggles the initial loader"]
-    withExtendedLifetime(observer) {}
+    var failures: [String] = []
     let root = FileManager.default.temporaryDirectory
       .appending(path: "switch-overview-cold-\(UUID().uuidString)", directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -3120,7 +2807,6 @@ enum AIManagerNativeContract {
     guard (try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)) != nil,
       let manager = try? AccountManager(paths: paths) else { return ["The Overview cold-load fixture failed"] }
     let model = AccountViewModel(paths: paths, manager: manager)
-    if !model.isChatHistoryLoading { failures.append("Conversations shows an empty state before its first task starts") }
     for scheme in [ColorScheme.light, .dark] {
       let rows = NSHostingView(rootView: AIMLoadingRows(count: 2)
         .environment(\.colorScheme, scheme).frame(width: 300))
@@ -3210,7 +2896,7 @@ enum AIManagerNativeContract {
       && abs(waffleHeight - (OverviewWaffle.cellSide(split.waffle) * 10 + OverviewWaffle.gap * 9)) < 0.001
       && OverviewWaffle.rect(199, side: 10).origin == CGPoint(x: 19 * (10 + OverviewWaffle.gap), y: 9 * (10 + OverviewWaffle.gap)),
       "The waffle is not 40% of the width, 20 by 10 cells")
-    // The Overview day sheet: totals, sessions with removed transcripts marked, and no sheet for a zero day.
+    // The Overview day sheet: totals, session titles and tools, and no sheet for a zero day.
     let dayInput = OverviewDayInput(
       points: [
         UsageHistoryPoint(day: "2026-10-03", service: "codex", accountID: "a1", tokens: 1_000),
@@ -3222,27 +2908,20 @@ enum AIManagerNativeContract {
         UsageDaySession(id: "codex:t1", service: "codex", threadID: "t1", project: "/work/app", tokens: 500, costUSD: 1),
         UsageDaySession(id: "codex:t2", service: "codex", threadID: "t2", project: "/work/app", tokens: 300, costUSD: 0.5),
         UsageDaySession(id: "claude-code:c1", service: "claude-code", project: "/work/web", tokens: 400, costUSD: 0.5),
-      ],
-      threads: ["t1": ChatThreadSummary(
-        id: "/codex/t1.jsonl", threadID: "t1", title: "Fix the parser", preview: "", workingDirectory: "/work/app",
-        updatedAt: Date(), archived: false, messageCount: 2, fileByteCount: 10,
-        source: URL(fileURLWithPath: "/codex/t1.jsonl"), unreadableRecordCount: 0)])
+      ])
     let sheet = OverviewDayDetail.make(day: "2026-10-03", tokens: 1_200, input: dayInput, accounts: [])
     expect(OverviewDay.title("2026-10-03") == "Saturday, October 3" && sheet?.cost == 2 && sheet?.byCost == true
       && sheet?.sessions?.count == 3 && sheet?.byModel.map(\.id) == ["gpt-5", "sonnet"] && sheet?.byAccount.count == 2,
       "The day sheet totals or cost split are wrong")
     let rows = Dictionary(uniqueKeysWithValues: (sheet?.sessions ?? []).map { ($0.id, $0) })
-    expect(rows["codex:t1"]?.chatID == "/codex/t1.jsonl" && rows["codex:t1"]?.removed == false
-      && rows["codex:t1"]?.title == "Fix the parser" && rows["codex:t1"]?.tool == "Codex CLI"
-      && rows["codex:t2"]?.chatID == nil && rows["codex:t2"]?.removed == true && rows["codex:t2"]?.title == "app"
-      && rows["claude-code:c1"]?.chatID == nil && rows["claude-code:c1"]?.removed == false
-      && rows["claude-code:c1"]?.tool == "Claude Code",
-      "The day sheet does not mark a missing transcript as removed or open an existing one")
+    expect(rows["codex:t1"]?.title == "app" && rows["codex:t1"]?.tool == "Codex CLI"
+      && rows["claude-code:c1"]?.title == "web" && rows["claude-code:c1"]?.tool == "Claude Code",
+      "The day sheet session rows do not show the project and tool")
     expect(OverviewDayDetail.make(day: "2026-10-03", tokens: 0, input: dayInput, accounts: []) == nil
       && OverviewDayDetail.make(day: "2026-10-03", tokens: 5,
-        input: OverviewDayInput(points: dayInput.points, sessions: nil, threads: [:]), accounts: [])?.sessions == nil
+        input: OverviewDayInput(points: dayInput.points, sessions: nil), accounts: [])?.sessions == nil
       && OverviewDayDetail.make(day: "2026-10-03", tokens: 5,
-        input: OverviewDayInput(points: dayInput.points, sessions: [], threads: [:]), accounts: [])?.sessions == nil,
+        input: OverviewDayInput(points: dayInput.points, sessions: []), accounts: [])?.sessions == nil,
       "A zero day opens a sheet, or a day with no session data lists sessions")
     // A zero day between two busy days stays on its baseline: the curve never dips below it.
     var curve = Path()
@@ -3322,7 +3001,7 @@ enum AIManagerNativeContract {
       && removed.yearTokens == 120 && !removed.ridgeSummary.isEmpty,
       "Overview or Trends lost the last removed account's history or provider")
     let removedDay = OverviewDayDetail.make(day: "2026-10-03", tokens: 120,
-      input: OverviewDayInput(points: removedHistory.points, sessions: nil, threads: [:]), accounts: [])
+      input: OverviewDayInput(points: removedHistory.points, sessions: nil), accounts: [])
     expect(removedDay?.tokens == 120 && removedDay?.cost == 3.5
       && removedDay?.byAccount.first?.label == "Removed account" && removedDay?.byAccount.first?.service == "openrouter",
       "The day sheet lost a removed account's statistics or provider")
@@ -3536,24 +3215,9 @@ enum AIManagerNativeContract {
     return failures
   }
 
-  static func historySearchFieldsMatch(in root: NSView) -> Bool {
-    let placeholders = Set(views(in: root).compactMap {
-      ($0 as? NSTextField)?.placeholderString
-    })
-    return placeholders.contains("Search conversations") && placeholders.contains("Search this chat")
-  }
-
-  static func virtualHistoryScrollCount(in root: NSView) -> Int {
-    views(in: root).filter { $0 is AIMVirtualTableView }.count
-  }
-
-  /// Native List tables: the sidebar and the Conversations thread list.
+  /// Native List tables, such as the sidebar.
   static func listTableCount(in root: NSView) -> Int {
     views(in: root).filter { $0 is NSTableView && !($0 is AIMVirtualTableView) }.count
-  }
-
-  static func realizedVirtualRowCount(in root: NSView) -> Int {
-    views(in: root).filter { $0 is NSTableRowView }.count
   }
 
   static func scrollAppearancesMatch(in root: NSView, appearance: NSAppearance) -> Bool {

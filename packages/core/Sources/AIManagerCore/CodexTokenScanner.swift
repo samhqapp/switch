@@ -92,7 +92,7 @@ public enum CodexTokenScanner {
         return files.sorted { $0.url.path < $1.url.path }
     }
 
-    /// The summary index still uses this small accumulator until Conversations is retired.
+    /// Running total for one transcript; the prompt backup reader also fills it.
     struct Totals: Codable, Sendable {
         var previous: Int64 = 0
         var count = 0

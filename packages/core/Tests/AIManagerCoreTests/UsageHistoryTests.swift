@@ -86,9 +86,7 @@ final class UsageHistoryTests: XCTestCase {
 
     func testSharedTranscriptsGroupByModelAndProjectNeverByAccount() async throws {
         let ledger = try ledger()
-        let index = ChatHistoryIndex(home: try codexHome())
-        await index.attachActivityCache(ledger)
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: try codexHome(), ledger: ledger)
         try await ledger.upsertSuccess(accountID: UUID(uuidString: accountA)!, snapshot: .init(
             account: nil, requiresOpenAIAuthentication: nil, rateLimits: nil, usage: nil,
             dailyUsage: [.init(startDate: utcDay(-1), tokens: 900)], fetchedAt: now))
@@ -124,10 +122,8 @@ final class UsageHistoryTests: XCTestCase {
     func testIncrementalScanNeverDoubleCountsAndModelsSurviveResume() async throws {
         let ledger = try ledger()
         let home = try codexHome()
-        let index = ChatHistoryIndex(home: home, cacheFile: root.appending(path: "chat.json"))
-        await index.attachActivityCache(ledger)
-        _ = try await index.refresh()
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
         let before = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
         XCTAssertEqual(before.map(\.tokens).reduce(0, +), 2_200)
 
@@ -137,10 +133,8 @@ final class UsageHistoryTests: XCTestCase {
             tokens(2_100, input: 1_600, cached: 1_100, output: 500, at: "2026-03-10T10:00:00Z")))
         data.append(0x0A)
         try data.write(to: alpha)
-        _ = try await index.refresh()
-        let metrics = await index.refreshMetrics()
-        XCTAssertEqual(metrics.incrementallyParsedFileCount, 1)
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
 
         let after = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
         XCTAssertEqual(after.map(\.tokens).reduce(0, +), 2_500)

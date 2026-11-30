@@ -248,102 +248,6 @@ enum DemoData {
         orcaAccountsRoot: URL(fileURLWithPath: "/Demo/Orca", isDirectory: true)
     )
 
-    static let chatThreads = [
-        chatThread(
-            id: "demo-chat-accounts", threadID: "019f4b6d-accounts",
-            title: "Polish the account import flow so long source paths and workspace names never push the row past the card edge",
-            preview: "The source rows now stay aligned and the review step is ready.",
-            project: "/Projects/Switch", minutesAgo: 8, messages: 10, tokens: 15_200,
-            appSource: .app, model: "gpt-6.2-sol"),
-        chatThread(
-            id: "demo-chat-release", threadID: "019f4b6d-release",
-            title: "Verify the Mac release build",
-            preview: "The Mac app and CLI passed their release checks.",
-            project: "/Projects/Switch", minutesAgo: 74, messages: 3, appSource: .cli, model: "gpt-6.2-sol"),
-        chatThread(
-            id: "demo-chat-claude-history", threadID: "5b0e2c1a-history",
-            title: "Show Claude Code sessions in History",
-            preview: "Claude sessions now sit beside Codex chats, newest first.",
-            project: "/Projects/Switch", minutesAgo: 31, messages: 5, appSource: .claude, model: "claude-opus-5-5"),
-        chatThread(
-            id: "demo-chat-claude-site", threadID: "5b0e2c1a-site",
-            title: "Tighten the pricing section spacing",
-            preview: "The cards now share one baseline at every width.",
-            project: "/Projects/Website", minutesAgo: 312, messages: 3, appSource: .claude,
-            model: "claude-sonnet-5-5"),
-        chatThread(
-            id: "demo-chat-icon", threadID: "019f4b6d-icon",
-            title: "Trace the final Switch icon",
-            preview: "The approved pixel trace is packaged for light and dark appearances.",
-            project: "/Projects/Switch", minutesAgo: 1_460, messages: 4, archived: true, appSource: .vscode),
-    ]
-
-    static let stressChatThreads: [ChatThreadSummary] = chatThreads + (chatThreads.count..<1_717).map {
-        chatThread(
-            id: "stress-chat-\($0)",
-            threadID: "synthetic-\($0)",
-            title: "Synthetic chat \(String(format: "%04d", $0))",
-            preview: "A bounded synthetic row used to verify virtual chat rendering.",
-            project: "/Tests/Chat History",
-            minutesAgo: $0 + 1,
-            messages: 8)
-    }
-
-    static func chatDetail(_ id: String) -> ChatThreadDetail? {
-        guard let thread = chatThreads.first(where: { $0.id == id }) else { return nil }
-        let copy: [(ChatMessageRole, String)]
-        switch id {
-        case "demo-chat-accounts":
-            copy = [
-                (.user, "Make the Codex account import flow compact and easy to scan."),
-                (.assistant, "I aligned the provider, source, and scope sections to one grid."),
-                (.tool, "read_file\nAccountWindow.swift"),
-                (.other, "Checked the modal grid and row spacing."),
-                (.user, "Keep every source row visible and give the groups more breathing room."),
-                (.assistant, "The import step now groups each source with its location and chat count. The choice stays visible while the review panel updates below it.\n\n" + (1...24).map { "Step \($0): the source list, the review count, and the selected location stay in sync after each change." }.joined(separator: "\n")),
-                (.tool, "```swift\nlet sources = discoveredSources.filter(\\.isSupported)\nfor source in sources {\n  review(source)\n}\n```"),
-                (.other, "The selected source and review count matched after switching tabs."),
-                (.user, "Check scrolling over the message and code blocks too."),
-                (.assistant, "The source rows now stay aligned and the review step is ready."),
-            ]
-        case "demo-chat-release":
-            copy = [
-                (.user, "Run the Mac release checks for the app and CLI."),
-                (.assistant, "The signed Mac app passed verification."),
-                (.assistant, "The Mac app and CLI passed their release checks."),
-            ]
-        case "demo-chat-claude-history":
-            copy = [
-                (.user, "Claude chats are missing from History. Add them next to Codex."),
-                (.other, "Checked where Claude Code keeps its session files."),
-                (.tool, "Read\n{\"file_path\":\"ChatHistoryIndex.swift\"}"),
-                (.assistant, "The index read only Codex files. I added a Claude index and merged both lists."),
-                (.assistant, "Claude sessions now sit beside Codex chats, newest first."),
-            ]
-        case "demo-chat-claude-site":
-            copy = [
-                (.user, "The pricing cards do not line up on a phone."),
-                (.tool, "Edit\n{\"file_path\":\"pricing.css\"}"),
-                (.assistant, "The cards now share one baseline at every width."),
-            ]
-        default:
-            copy = [
-                (.user, "Use the approved pixel trace everywhere."),
-                (.assistant, "I preserved the exact silhouette and rebuilt each icon size."),
-                (.user, "Check the light and dark variants at small sizes."),
-                (.assistant, "The approved pixel trace is packaged for light and dark appearances."),
-            ]
-        }
-        return ChatThreadDetail(
-            thread: thread,
-            messages: copy.enumerated().map { index, item in
-                ChatMessage(
-                    id: "\(id)#\(index)", role: item.0, text: item.1,
-                    timestamp: thread.updatedAt.addingTimeInterval(Double(index - copy.count) * 45))
-            },
-            omittedMessageCount: 0)
-    }
-
     /// Two Codex CLI accounts: one signed in and the default, one that needs sign-in.
     static let accounts = [
         account(id: "7A08CA5E-F528-4E45-B730-DAF68B0A3133", email: "ladygaga@gmail.com", workspace: "personal", state: .verifiedWithCodex, detail: "Codex CLI account check completed at 10:15 AM."),
@@ -452,9 +356,7 @@ enum DemoData {
                 project: point.project ?? "", model: point.model, start: Date(timeIntervalSince1970: base + 8 * 3_600 + Double(index) * 5_400),
                 tokens: point.tokens, costUSD: point.costUSD)
         }.sorted { $0.tokens > $1.tokens }
-        return OverviewDayInput(
-            points: dayPoints, sessions: sessions,
-            threads: Dictionary(chatThreads.map { ($0.threadID, $0) }, uniquingKeysWith: { first, _ in first }))
+        return OverviewDayInput(points: dayPoints, sessions: sessions)
     }
 
     static func usage(account: AccountRecord, offset: Int) -> CodexAccountUsageSnapshot {
@@ -642,34 +544,5 @@ enum DemoData {
         )
     }
 
-    private static func chatThread(
-        id: String,
-        threadID: String,
-        title: String,
-        preview: String,
-        project: String,
-        minutesAgo: Int,
-        messages: Int,
-        tokens: Int64? = nil,
-        archived: Bool = false,
-        appSource: ChatThreadSource = .codex,
-        model: String? = nil
-    ) -> ChatThreadSummary {
-        ChatThreadSummary(
-            id: id,
-            threadID: threadID,
-            title: title,
-            preview: preview,
-            workingDirectory: project,
-            updatedAt: now.addingTimeInterval(Double(-minutesAgo * 60)),
-            archived: archived,
-            messageCount: messages,
-            fileByteCount: Int64(messages * 2_048),
-            source: paths.sharedRoot.appending(path: "sessions/\(id).jsonl"),
-            unreadableRecordCount: 0,
-            totalTokens: tokens,
-            appSource: appSource,
-            model: model)
-    }
 }
 #endif

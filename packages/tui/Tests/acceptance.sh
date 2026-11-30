@@ -67,7 +67,7 @@ rg -F 'Claude Code CLI was not found.' "$test_root/disabled-provider.log" >/dev/
 "$binary" help >"$test_root/help.log"
 rg -F 'ai-manager add [codex|grok-build|claude-code]' "$test_root/help.log" >/dev/null
 rg -F 'ai-manager remove <account-uuid>' "$test_root/help.log" >/dev/null
-for command in rename reorder submit-login-code conversations missions claude-shell droid-usage-key auto-switch cleanup backup; do
+for command in rename reorder submit-login-code missions claude-shell droid-usage-key auto-switch cleanup backup; do
   rg -F "ai-manager $command" "$test_root/help.log" >/dev/null
 done
 rg -F 'Codex CLI, Grok Build, Droid, and Claude Code are available in this release.' "$test_root/help.log" >/dev/null

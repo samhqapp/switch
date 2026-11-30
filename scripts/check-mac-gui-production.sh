@@ -27,8 +27,6 @@ swiftc \
   -lSwitchAppModel \
   -lsqlite3 \
   -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
-  "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/ChatHistoryMonitor.swift" \
-  "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/ChatMessagePresentation.swift" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/DefaultsChanges.swift" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/ProviderUsageStore.swift" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/ProviderChoices.swift" \
