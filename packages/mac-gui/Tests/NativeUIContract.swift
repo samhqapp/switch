@@ -2986,8 +2986,8 @@ enum AIManagerNativeContract {
     let sharedSeries = OverviewDataset.make(
       summary: sharedGroup.summary(period: .week, grouping: .account), year: sharedGroup.summary(period: .year, grouping: .model),
       accounts: [], hideEmails: true)
-    expect(sharedSeries.series.map(\.label) == ["Droid (shared)"] && sharedSeries.totals.activeAccounts == 0,
-      "A shared group is not named after its tool or counts as an account")
+    expect(sharedSeries.series.map(\.label) == ["Droid (shared)"] && sharedSeries.totals.activeAccounts == 1,
+      "A shared group is not named after its tool or does not count as one active account")
     let removedHistory = UsageHistorySnapshot(points: [
       UsageHistoryPoint(day: "2026-10-03", service: "openrouter", accountID: "removed-id", tokens: 120, costUSD: 3.5)
     ], today: "2026-10-03")

@@ -21,6 +21,8 @@ public enum UsageHistorySourceList {
         let droid = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         if paths.allowsRead(droid) { sources.droidSessions = droid }
         sources.piSessions = PiTokenIngest.sessionDirectories(paths: paths, environment: environment)
+        let antigravity = AntigravityTokenIngest.conversationsFolder(home: paths.userHome)
+        if paths.allowsRead(antigravity) { sources.antigravityConversations = antigravity }
         if paths.isolationRoot == nil {
             let rates = pricing ?? ClaudePricingSource(cacheURL: support.appending(path: "cache/model-pricing.json")).loader()
             sources.pricing = rates

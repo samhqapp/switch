@@ -353,7 +353,7 @@ final class UsageHistoryTests: XCTestCase {
         let byAccount = snap.summary(period: .week, grouping: .account)
         XCTAssertEqual(byAccount.groups.map(\.key), ["shared:claude-code", accountA], "shared logs are kept, not dropped")
         XCTAssertEqual(byAccount.groups.last?.tokens, 1_500, "the replayed line counts once")
-        XCTAssertEqual(byAccount.totals.activeAccounts, 1, "a shared group is not an account")
+        XCTAssertEqual(byAccount.totals.activeAccounts, 1, "a shared group of a tool that already has an active account adds none")
         let byProject = snap.summary(period: .week, grouping: .project)
         XCTAssertEqual(Set(byProject.groups.map(\.label)), ["web", "api", "-Projects-nocwd"])
         let byModel = snap.summary(period: .week, grouping: .model)

@@ -277,6 +277,8 @@ public struct UsageHistorySnapshot: Sendable {
         var selectedCounts: TokenUsageCounts?
         var cost: Double?
         var accounts = Set<String>()
+        // A shared home's usage proves at least one account of that tool was active.
+        var sharedTools = Set<String>(), accountTools = Set<String>()
 
         for (slot, point) in placed {
             if let selected = point.dayTotal {
@@ -291,8 +293,9 @@ public struct UsageHistorySnapshot: Sendable {
                 transcriptViews[point.service, default: zeros][slot] += point.tokens
             }
             if point.includeCost != false, let value = point.costUSD { cost = (cost ?? 0) + value }
-            if let account = point.accountID, !UsageHistory.isShared(account), point.tokens > 0 || (point.costUSD ?? 0) > 0 {
-                accounts.insert(account)
+            if let account = point.accountID, point.tokens > 0 || (point.costUSD ?? 0) > 0 {
+                if UsageHistory.isShared(account) { sharedTools.insert(point.service) }
+                else { accounts.insert(account); accountTools.insert(point.service) }
             }
 
             let key: String?
@@ -343,7 +346,7 @@ public struct UsageHistorySnapshot: Sendable {
         return UsageSummary(
             period: period, grouping: grouping, days: days, dailyTotals: dailyTotals, groups: ordered,
             totals: UsageTotals(
-                tokens: dailyTotals.reduce(0, +), costUSD: cost, activeAccounts: accounts.count,
+                tokens: dailyTotals.reduce(0, +), costUSD: cost, activeAccounts: accounts.count + sharedTools.subtracting(accountTools).count,
                 busiestDay: busiestBucket, busiestDayTokens: busiestTokens,
                 busiestHour: period == .today ? busiestBucket : nil,
                 busiestHourTokens: period == .today ? busiestTokens : nil, counts: selectedCounts))
@@ -390,6 +393,8 @@ public struct UsageHistorySources: Sendable {
     /// Droid `sessions` folder (`DroidUsage.sessionsFolder`).
     public var droidSessions: URL?
     public var piSessions: [URL]
+    /// Antigravity CLI `conversations` folder (`AntigravityTokenIngest.conversationsFolder`).
+    public var antigravityConversations: URL?
     /// Provider id -> lowercase ids of its saved accounts, for `UsageHistory.owner`.
     public var accounts: [String: [String]]
     public var charts: [ProviderChartSource]
@@ -398,8 +403,10 @@ public struct UsageHistorySources: Sendable {
 
     public init(ledger: CodexUsageStatisticsCache? = nil, claude: ClaudeCostScanner? = nil,
                 claudeHomes: [String: URL] = [:], grokSessions: URL? = nil, droidSessions: URL? = nil, piSessions: [URL] = [],
+                antigravityConversations: URL? = nil,
                 accounts: [String: [String]] = [:], charts: [ProviderChartSource] = [],
                 pricing: (@Sendable () async -> [String: ModelRate])? = nil) {
+        self.antigravityConversations = antigravityConversations
         self.ledger = ledger
         self.claude = claude
         self.claudeHomes = claudeHomes

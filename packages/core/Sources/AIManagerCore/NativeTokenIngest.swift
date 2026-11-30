@@ -33,6 +33,10 @@ extension UsageHistory {
         if !sources.piSessions.isEmpty {
             do { try await PiTokenIngest.ingest(sources.piSessions, into: ledger, now: now) } catch { failed.append("pi") }
         }
+        if let folder = sources.antigravityConversations {
+            do { try await AntigravityTokenIngest.ingest(folder, into: ledger, now: now) }
+            catch { failed.append(AntigravityTokenIngest.provider) }
+        }
         if !failed.isEmpty { throw NativeTokenIngestError(providers: failed) }
     }
 }
