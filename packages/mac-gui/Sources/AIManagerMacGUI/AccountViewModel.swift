@@ -89,6 +89,8 @@ final class AccountViewModel: ObservableObject {
     }
     /// Delivers a message to the user. Only the app installs one; checks and Preview leave it nil.
     var messagePoster: ((String) -> Void)?
+    /// Delivers a background problem, at most once for each kind until the Mac restarts.
+    var problemPoster: ((ProblemMessage) -> Void)?
     @Published var showImport = false
     @Published var accountModalMode: AccountModalMode = .add
     @Published var providers: [ProviderDescriptor] = AccountManager.providerCatalog
@@ -182,7 +184,7 @@ final class AccountViewModel: ObservableObject {
     private(set) var unavailableReason: String? = nil
     var actionGeneration = 0
     private var isActivationReloading = false
-    var isRefreshingDroidConversations = false
+    @Published var isRefreshingDroidConversations = false
     var lastDroidBindingReport: DroidSessionBindingReport?
 
     // MARK: Generic provider accounts
@@ -507,6 +509,14 @@ final class AccountViewModel: ObservableObject {
         guard !isDemo else { return }
         #endif
         messagePoster(text)
+    }
+
+    func postProblem(_ problem: ProblemMessage) {
+        guard paths.isolationRoot == nil, let problemPoster else { return }
+        #if AI_MANAGER_PREVIEW
+        guard !isDemo else { return }
+        #endif
+        problemPoster(problem)
     }
 
     func reportUnavailable() {

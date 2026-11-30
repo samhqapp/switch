@@ -1,14 +1,9 @@
 import AIManagerCore
 import SwiftUI
 
-// The input, output, cache read, and cache write split: one color per type, shared by the split bar
-// and the stacked daily bars of every activity card.
+// One color per token type, shared by the split bar and the stacked daily bars of every activity card.
 
-enum TokenKind: String, CaseIterable, Identifiable {
-  case input = "Input", output = "Output", cacheRead = "Cache read", cacheWrite = "Cache write"
-
-  var id: String { rawValue }
-
+extension TokenKind {
   var color: Color {
     switch self {
     case .input: Color(nsColor: .systemBlue)
@@ -16,22 +11,6 @@ enum TokenKind: String, CaseIterable, Identifiable {
     case .cacheRead: Color(nsColor: .systemTeal)
     case .cacheWrite: Color(nsColor: .systemOrange)
     }
-  }
-
-  /// Nil when the source does not report this type.
-  func value(_ counts: TokenUsageCounts) -> Int64? {
-    switch self {
-    case .input: counts.input
-    case .output: counts.output
-    case .cacheRead: counts.cacheRead
-    case .cacheWrite: counts.cacheWrite
-    }
-  }
-
-  /// True when at least one type is reported.
-  static func isSplit(_ counts: TokenUsageCounts?) -> Bool {
-    guard let counts else { return false }
-    return allCases.contains { $0.value(counts) != nil }
   }
 
   /// "Input 1.2M, output 200K, cache read N/A, cache write N/A".

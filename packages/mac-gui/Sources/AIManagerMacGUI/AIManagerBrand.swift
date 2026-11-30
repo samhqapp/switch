@@ -278,10 +278,39 @@ enum AIManagerBrand {
     return image
   }
 
+  /// Spokes of the busy spinner; `spinner` counts steps, so phase 0 and 8 look the same.
+  static let spinnerSpokes = 8
+
+  /// Background work: a small spinner takes the place of the first icon, so nothing moves.
+  static func drawSpinner(in rect: NSRect, phase: Int) {
+    let center = NSPoint(x: rect.midX, y: rect.midY)
+    let outer = rect.width / 2, inner = outer * 0.45
+    for spoke in 0..<spinnerSpokes {
+      let angle = CGFloat.pi / 2 - CGFloat(spoke) * 2 * .pi / CGFloat(spinnerSpokes)
+      let age = ((phase - spoke) % spinnerSpokes + spinnerSpokes) % spinnerSpokes
+      let path = NSBezierPath()
+      path.lineWidth = 1.6
+      path.lineCapStyle = .round
+      path.move(to: NSPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner))
+      path.line(to: NSPoint(x: center.x + cos(angle) * (outer - 0.8), y: center.y + sin(angle) * (outer - 0.8)))
+      NSColor.black.withAlphaComponent(1 - CGFloat(age) * 0.1).setStroke()
+      path.stroke()
+    }
+  }
+
   static func statusImage(
-    groups: [[MenuBarAccountSnapshot]], showsUsed: Bool = false, in bundle: Bundle = .main
+    groups: [[MenuBarAccountSnapshot]], showsUsed: Bool = false, in bundle: Bundle = .main,
+    spinner: Int? = nil
   ) -> NSImage? {
-    guard !groups.isEmpty else { return trayImage(in: bundle) }
+    guard !groups.isEmpty else {
+      guard let spinner else { return trayImage(in: bundle) }
+      let image = NSImage(size: traySize, flipped: false) { _ in
+        drawSpinner(in: NSRect(x: 4, y: 4, width: 14, height: 14), phase: spinner)
+        return true
+      }
+      image.isTemplate = true
+      return image
+    }
     let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
     let now = Date()
     let labels = groups.map { group in group.map { account in
@@ -304,7 +333,11 @@ enum AIManagerBrand {
     let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { _ in
       var x: CGFloat = 0
       for index in labels.indices {
-        glyphs[index].draw(in: NSRect(x: x, y: 5, width: 12, height: 12))
+        if index == 0, let spinner {
+          drawSpinner(in: NSRect(x: x, y: 5, width: 12, height: 12), phase: spinner)
+        } else {
+          glyphs[index].draw(in: NSRect(x: x, y: 5, width: 12, height: 12))
+        }
         x += 16
         for label in labels[index] {
           label.draw(at: NSPoint(x: x, y: floor((22 - label.size().height) / 2)))
@@ -414,6 +447,11 @@ final class AIManagerStatusItemController: NSObject {
   private var appearance: NSAppearance?
   /// What the status item last drew; an unchanged label skips the image and tooltip rebuild.
   private var statusLabelKey: String?
+  private var statusGroups: [[MenuBarAccountSnapshot]] = []
+  /// nil while idle; the spinner's step while background work runs.
+  private(set) var spinnerPhase: Int?
+  private var spinnerDelay: Task<Void, Never>?
+  private var spinnerTimer: Timer?
   private var showsUsed: Bool { UsagePercentagePreferences.showsUsed(defaults: defaults) }
 
   init(
@@ -564,11 +602,46 @@ final class AIManagerStatusItemController: NSObject {
     }.joined(separator: ",") }.joined(separator: "|") + "\n" + description
     guard key != statusLabelKey else { return }
     statusLabelKey = key
-    button.image = AIManagerBrand.statusImage(
-      groups: snapshot.statusAccountGroups, showsUsed: showsUsed, in: bundle)
+    statusGroups = snapshot.statusAccountGroups
+    drawStatusImage()
     button.toolTip = description.isEmpty ? applicationName : description
     button.setAccessibilityLabel(
       description.isEmpty ? applicationName : applicationName + ", " + description)
+  }
+
+  private func drawStatusImage() {
+    statusItem.button?.image = AIManagerBrand.statusImage(
+      groups: statusGroups, showsUsed: showsUsed, in: bundle, spinner: spinnerPhase)
+  }
+
+  /// Background work shows only here: a spinner on the menu bar icon, never a window. Work shorter
+  /// than 0.4 s shows nothing; Reduce Motion keeps the spinner still.
+  func setBusy(_ busy: Bool) {
+    spinnerDelay?.cancel()
+    spinnerDelay = nil
+    guard busy else {
+      spinnerTimer?.invalidate()
+      spinnerTimer = nil
+      if spinnerPhase != nil { spinnerPhase = nil; drawStatusImage() }
+      return
+    }
+    guard spinnerPhase == nil else { return }
+    spinnerDelay = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(400))
+      guard !Task.isCancelled, let self else { return }
+      self.spinnerPhase = 0
+      self.drawStatusImage()
+      guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+      let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let phase = self.spinnerPhase else { return }
+          self.spinnerPhase = phase + 1
+          self.drawStatusImage()
+        }
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.spinnerTimer = timer
+    }
   }
 
   #if AI_MANAGER_PREVIEW

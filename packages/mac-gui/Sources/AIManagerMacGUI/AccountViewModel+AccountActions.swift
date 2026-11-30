@@ -194,12 +194,12 @@ extension AccountViewModel {
                 try await reloadStatus(using: manager)
                 selectedAccountID = id
                 let count = result.droidSessionBinding.map { $0.updatedCount + $0.unchangedCount } ?? 0
-                let updated = "\(count) \(count == 1 ? "conversation" : "conversations") ready to resume."
+                let updated = "\(count) \(count == 1 ? "chat" : "chats") moved to this account."
                 if let binding = result.droidSessionBinding, binding.pending {
                     lastDroidBindingReport = binding
-                    notice = "Account switched. Conversation updates are pending and will retry automatically. \(binding.warnings.joined(separator: " "))"
+                    notice = "Account switched. Droid chats move to it later, on their own."
                 } else if let binding = result.droidSessionBinding, !binding.warnings.isEmpty {
-                    notice = "Account switched. \(updated) \(binding.warnings.joined(separator: " "))"
+                    notice = "Account switched. \(updated)"
                 } else if announce {
                     if ProviderCatalog.spec(providerID)?.style == .secret {
                         notice = "\(providerName) usage checks will use this account."

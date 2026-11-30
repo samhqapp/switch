@@ -321,6 +321,9 @@ struct ProviderUsagePanel: View {
           refresh: refresh, copy: { model.copyWarnings([reason]) })
       }
     }) {
+      if let note = model.droidChatsNote(for: account) {
+        Text(note).aimText(.secondary, tint: AIMTheme.amber).fixedSize(horizontal: false, vertical: true)
+      }
       if content.hasUsage {
         let hidden = HiddenUsageRows.parse(hiddenRaw)
         ForEach(content.groups) { group in

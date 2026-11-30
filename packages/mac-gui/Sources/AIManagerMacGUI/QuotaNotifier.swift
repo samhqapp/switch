@@ -59,7 +59,14 @@ enum SystemSettingsGuide {
 /// The app installs `post` as `AccountViewModel.messagePoster`; the model skips Preview and isolated runs.
 @MainActor
 enum ActionMessage {
-  static func post(_ text: String) {
+  static func post(_ text: String) { deliver(title: nil, body: text, once: nil) }
+
+  /// Background problems speak once per kind until the Mac restarts; the app row keeps showing them.
+  static func postProblem(_ problem: ProblemMessage) {
+    deliver(title: problem.title, body: problem.body, once: problem.kind)
+  }
+
+  private static func deliver(title: String?, body text: String, once kind: String?) {
     guard QuotaNotificationPermission.isAvailable else { return }
     Task {
       let center = UNUserNotificationCenter.current()
@@ -69,7 +76,9 @@ enum ActionMessage {
         status = await center.notificationSettings().authorizationStatus
       }
       guard status == .authorized || status == .provisional else { return }
+      if let kind, !BootOnce().claim(kind) { return }
       let content = UNMutableNotificationContent()
+      if let title { content.title = title }
       content.body = text
       content.threadIdentifier = "switch.message"
       try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

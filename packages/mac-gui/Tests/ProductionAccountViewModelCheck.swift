@@ -807,9 +807,8 @@ struct ProductionAccountViewModelCheck {
         model.droidConfirmation = { message, _ in prompts.append(message); return true }
         await model.switchDefault(to: second.id)
         try expect(try Data(contentsOf: live) == Data("synthetic-B".utf8), "Confirmed Droid switch did not publish the login")
-        try expect(model.notice?.localizedCaseInsensitiveContains("pending") == true &&
-                   model.notice?.localizedCaseInsensitiveContains("retry automatically") == true,
-                   "A pending binding did not report its automatic retry")
+        try expect(model.notice == "Account switched. Droid chats move to it later, on their own.",
+                   "A pending binding did not say in plain words that chats move later")
         try expect(model.status?.defaultAccountID(for: .droid) == second.id,
                    "A pending binding prevented the Droid account switch")
         model.closeAccountModal()
@@ -1063,7 +1062,7 @@ struct ProductionAccountViewModelCheck {
         await model.load()
         await model.switchDefault(to: work.id)
         try expect(model.status?.defaultAccountID(for: .droid) == work.id, "GUI did not select the target Droid account")
-        try expect(model.notice?.contains("1 conversation ready to resume") == true && model.errorMessage == nil,
+        try expect(model.notice?.contains("1 chat moved to this account") == true && model.errorMessage == nil,
                    "Successful conversation binding did not reach the GUI notification: notice=\(model.notice ?? "nil"), error=\(model.errorMessage ?? "nil"), home=\(home.pathComponents), resolved=\(home.resolvingSymlinksInPath().standardizedFileURL.pathComponents)")
         let completedProbes = probes.value
         await model.refreshAutomaticUsage(onCadence: true, sources: [.provider])
@@ -1071,7 +1070,7 @@ struct ProductionAccountViewModelCheck {
         try Data().write(to: writer)
         model.droidConfirmation = { _, _ in true }
         await model.switchDefault(to: personal.id)
-        try expect(model.notice?.contains("pending") == true, "A busy Droid switch did not report its queued conversation update")
+        try expect(model.notice == "Account switched. Droid chats move to it later, on their own.", "A busy Droid switch did not report its queued conversation update")
         try FileManager.default.removeItem(at: writer)
         let waiting = try Data(contentsOf: source)
         let previousProbes = probes.value
