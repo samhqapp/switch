@@ -102,13 +102,14 @@ final class DroidAccountTests: XCTestCase {
         return (first, try XCTUnwrap(check.account))
     }
 
-    private func bindingManager(_ conditions: BindingConditions, fault: FaultPoint? = nil) throws -> AccountManager {
+    private func bindingManager(_ conditions: BindingConditions, fault: FaultPoint? = nil,
+                                reader: DroidLoginReader = .init()) throws -> AccountManager {
         let testPaths = try XCTUnwrap(paths)
         return try AccountManager(paths: testPaths, writerCheck: { _ in .inactive },
             faultInjector: { if $0 == fault { throw Interrupted.fault } },
             droidProcessLister: {
                 conditions.running ? [.init(pid: 999_999, bundleID: "com.factory.app", home: testPaths.droidHome)] : []
-            }, droidSessionInitializer: { id, cwd, title in
+            }, droidLoginReader: reader, droidSessionInitializer: { id, cwd, title in
                 let rotate = try conditions.initialize()
                 let live = try Data(contentsOf: testPaths.droidHome.appending(path: "auth.v2.loginkeychain"))
                 let organization: String
@@ -564,6 +565,37 @@ final class DroidAccountTests: XCTestCase {
         let attempts = conditions.attempts
         _ = try await manager.status()
         XCTAssertEqual(conditions.attempts, attempts, "Reading status must not start Droid or change sessions.")
+    }
+
+    func testConversationBindingWaitsQuietlyWhileTheDroidLoginIsEnded() async throws {
+        let conditions = BindingConditions()
+        let manager = try bindingManager(conditions, reader: DroidLoginReader(keyProvider: SyntheticKey()))
+        let (_, target) = try await accounts(manager)
+        let original = try writeConversation()
+        let before = try Data(contentsOf: original)
+        conditions.running = true
+        _ = try await manager.switchDefault(to: target.id, allowRunningDroid: true)
+        conditions.running = false
+        try expireBindingRetry(expectedDelay: 300)
+        let live = paths.droidHome.appending(path: "auth.v2.loginkeychain")
+        let queued = try Data(contentsOf: live)
+        try CoreSupport.atomicWrite(Data(try sealedLogin(subject: "user_ended").utf8), to: live, fileManager: fm)
+        let state = try Data(contentsOf: bindingStateURL)
+        let attempts = conditions.attempts
+
+        let report = try await manager.refreshDroidConversationBinding()
+
+        XCTAssertNil(report, "An ended login is not a failure to report.")
+        XCTAssertEqual(conditions.attempts, attempts, "An ended login must not start Droid.")
+        XCTAssertEqual(try Data(contentsOf: bindingStateURL), state, "Waiting must not spend the retry.")
+        let due = try await manager.droidConversationBindingIsDue()
+        XCTAssertTrue(due)
+        XCTAssertEqual(try Data(contentsOf: original), before)
+
+        try CoreSupport.atomicWrite(queued, to: live, fileManager: fm)
+        _ = try await manager.refreshDroidConversationBinding()
+        XCTAssertGreaterThan(conditions.attempts, attempts)
+        XCTAssertEqual(try Data(contentsOf: original), boundToTarget(before))
     }
 
     func testFailedConversationBindingBacksOffAcrossRestartsAndStopsAfterSuccess() async throws {

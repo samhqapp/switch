@@ -398,6 +398,12 @@ extension AccountManager {
             try saveDroidBindingState(.init())
             return nil
         }
+        // An ended login only makes Droid ask the owner to sign in. Wait for a fresh login and keep the retry.
+        if state.pendingLoginDigest != nil, let files = try? droidProvider.files(in: paths.droidHome),
+           case .failure(DroidLoginError.expired) = Result(catching: { try droidLoginReader.read(files: files) }) {
+            eventLog.record(.info, area: "droid_binding", event: "login_ended", provider: "droid", dedupe: true)
+            return nil
+        }
         // Reserve the retry before starting. A stopped process observes the same delay after restart.
         let delay = state.retryDelay.map { min(6 * 60 * 60, $0 * 2) } ?? 5 * 60
         state.completedLoginDigest = nil
