@@ -113,10 +113,17 @@ extension AccountManager {
         try await eventLog.transaction("delete") {
         try await retainUsageBeforeDeletion(accountID)
         let keys = try removalKeys(of: accountID)
-        let result = try await removeAccount(accountID: accountID, replacementDefaultAccountID: replacementDefaultAccountID)
+        // Keys go first: a refresh that resumes mid-delete must not adopt the live login back.
+        let added = forgetLogins(keys)
+        let result: AccountDeletionResult
+        do {
+            result = try await removeAccount(accountID: accountID, replacementDefaultAccountID: replacementDefaultAccountID)
+        } catch {
+            unforgetLogins(added)
+            throw error
+        }
         // The account is gone now; a name left behind is harmless, so it never fails the delete.
         forgetLabel(accountID)
-        forgetLogins(keys)
         droidProbe = nil
         codexHistory[accountID] = nil
         return result

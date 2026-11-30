@@ -193,7 +193,9 @@ extension AccountManager {
               current.digest == plan.sourceAuthDigest else { throw AIManagerError.sourceChanged }
         return try await lock.withAsyncLock {
             try ensureNoRecovery()
-            guard try loadRegistry().accounts.isEmpty else {
+            // Re-read the removed list here: a delete can land while the import plan was awaited.
+            guard let identity = current.identity, !isRemoved(identity),
+                  try !loadRegistry().accounts.contains(where: { provider.sameIdentity($0.identity, identity) }) else {
                 throw AIManagerError.operationFailed("The account registry changed during live account adoption.")
             }
             return try performImport(

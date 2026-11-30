@@ -545,15 +545,9 @@ private struct OverviewEmptyCard: View {
     AIMPanel {
       VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
         Text("Add your first account").aimText(.section)
-        Text("Switch found no saved account. Sign in to Codex or Grok Build, or use Advanced Import for an existing Codex folder.")
-          .aimText(.secondary)
-        HStack(spacing: AIMTheme.rowSpacing) {
-          AIMButton(title: "Add Account", icon: .plus, tone: .primary, disabled: model.isBusy) {
-            Task { await model.beginAddAccount() }
-          }
-          AIMButton(title: "Advanced Import…", icon: .folder, disabled: model.isBusy) {
-            Task { await model.beginAdvancedImport() }
-          }
+        Text(AccountViewModel.noLiveLoginText).aimText(.secondary)
+        AIMButton(title: "Add Account", icon: .plus, tone: .primary, disabled: model.isBusy) {
+          Task { await model.beginAddAccount() }
         }
       }
       .aimRow()

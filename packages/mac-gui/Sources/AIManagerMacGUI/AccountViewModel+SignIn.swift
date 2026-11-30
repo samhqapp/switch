@@ -54,6 +54,10 @@ extension AccountViewModel {
         }
     }
 
+    /// Empty-state copy: live logins show by themselves, so there is nothing to import.
+    static let noLiveLoginText =
+        "Switch shows every account that is signed in on this Mac, such as Codex or Claude Code. None was found. Sign in with the app or CLI, or add an account here."
+
     func beginAdvancedImport() async {
         guard !isUnavailable else { reportUnavailable(); return }
         guard !isBusy else { return }

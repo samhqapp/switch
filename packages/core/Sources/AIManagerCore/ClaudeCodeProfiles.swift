@@ -65,6 +65,87 @@ struct ClaudeCodeProfiles {
         (try? readIndex().accounts.first(where: { $0.id == id })?.home) ?? managedHome(id)
     }
 
+    /// The plain `~/.claude` login, read in place: Switch never copies, links or signs it out.
+    func isLive(_ home: URL) -> Bool { home.standardizedFileURL.path == sharedHome.standardizedFileURL.path }
+
+    /// `.claude.json` holds the signed-in account; plain `claude` keeps it beside `~/.claude`, not inside.
+    private func configFile(_ home: URL) -> URL {
+        isLive(home) ? paths.userHome.appending(path: ".claude.json") : home.appending(path: ".claude.json")
+    }
+
+    static func removedKey(_ email: String) -> String {
+        ProviderAccountStore.removedKey(.claudeCode, email.lowercased())
+    }
+
+    /// The email plain `claude` is signed in as, from `~/.claude.json` (no token is read).
+    func liveEmail() -> String? {
+        guard CoreSupport.entryExists(sharedHome), let data = Self.boundedRead(configFile(sharedHome)),
+              let email = try? JSON(data: data)["oauthAccount"]["emailAddress"].string, !email.isEmpty else { return nil }
+        return email
+    }
+
+    /// Shows the plain `claude` login (from `~/.claude.json`) when no saved or deleted profile has it.
+    /// The token stays in Claude Code's own store; only the email is read here. `removed` is read under
+    /// the lock, so a delete that wrote its removal key first can never be undone by a running refresh.
+    func adoptLive(removed: () -> Set<String>) throws -> AccountRecord? {
+        guard let email = liveEmail() else { return nil }
+        func same(_ account: AccountRecord) -> Bool {
+            account.identity.email?.caseInsensitiveCompare(email) == .orderedSame
+        }
+        return try lock.withLock {
+            var index = try readIndex()
+            let livePosition = index.accounts.firstIndex(where: { isLive($0.home) })
+            if let livePosition, same(index.accounts[livePosition]) { return nil }
+            if removed().contains(Self.removedKey(email)) || index.accounts.contains(where: same) {
+                // Plain `claude` is now a saved or deleted login: the in-place card would run it under the old name.
+                guard let livePosition else { return nil }
+                let id = index.accounts[livePosition].id
+                index.accounts.remove(at: livePosition)
+                index.accountOrder.removeAll { $0 == id }
+                if index.defaultID == id { index.defaultID = nil }
+                try writeIndex(index)
+                Self.usageCache.remove(id)
+                return nil
+            }
+            if let position = livePosition {
+                // Plain `claude` signed in as someone new: the in-place account follows it.
+                index.accounts[position].identity.email = email
+                index.accounts[position].identity.userID = email
+                try writeIndex(index)
+                Self.usageCache.remove(index.accounts[position].id)
+                return index.accounts[position]
+            }
+            let id = UUID()
+            let account = AccountRecord(
+                id: id,
+                identity: .init(providerID: .claudeCode, email: email, userID: email, accountID: id.uuidString,
+                                authMode: .oauth),
+                credentialFile: sharedHome, home: sharedHome, source: sharedHome, importedAt: Date(),
+                verification: .init(state: .verifiedLocally, checkedAt: Date(),
+                                    detail: "Claude Code is signed in on this Mac."),
+                credentialDigest: "", autoImported: true)
+            index.accounts.append(account)
+            if index.defaultID == nil {
+                index.defaultID = id
+                try? writeActive(id, config: sharedHome)
+            }
+            try writeIndex(index)
+            return account
+        }
+    }
+
+    /// Emails in old index backups (one per Use) that the index no longer has: profiles deleted by a build
+    /// that kept no removal key.
+    func deletedEmails() -> Set<String> {
+        let current = Set(((try? accounts()) ?? []).compactMap { $0.identity.email?.lowercased() })
+        let files = (try? fileManager.contentsOfDirectory(at: root.appending(path: "backups"),
+                                                         includingPropertiesForKeys: nil)) ?? []
+        let saved = files.filter { $0.pathExtension == "json" }.compactMap(Self.boundedRead)
+            .compactMap { try? decoder.decode(Index.self, from: $0) }
+            .flatMap { $0.accounts.compactMap { $0.identity.email?.lowercased() } }
+        return Set(saved).subtracting(current)
+    }
+
     func accounts() throws -> [AccountRecord] { try lock.withLock { try readIndex().accounts } }
     func pending() throws -> [AccountLoginSession] { try lock.withLock { try readIndex().pending } }
     func defaultID() throws -> UUID? { try lock.withLock { try readIndex().defaultID } }
@@ -95,7 +176,7 @@ struct ClaudeCodeProfiles {
                 let target = index.accounts.first(where: { $0.id == accountID })
                 if accountID != nil, target == nil { throw AIManagerError.accountNotFound }
                 try CoreSupport.privateDirectory(config, fileManager: fileManager)
-                if let target { try seedConfig(config, source: target.home.appending(path: ".claude.json")) }
+                if let target { try seedConfig(config, source: configFile(target.home)) }
                 linkSharedHistory(session.id)
                 index.pending.append(session)
                 try writeIndex(index)
@@ -151,6 +232,7 @@ struct ClaudeCodeProfiles {
                 index.accounts[position].home = config
                 index.accounts[position].credentialFile = config
                 index.accounts[position].source = config
+                index.accounts[position].autoImported = false // now a managed profile, no longer this Mac's login
                 index.accounts[position].verification = .init(state: .verifiedLocally, checkedAt: Date(),
                                                               detail: "Claude Code reports this profile is signed in.")
                 index.pending.removeAll { $0.id == id }
@@ -253,18 +335,26 @@ struct ClaudeCodeProfiles {
                                              detail: "Claude Code CLI was not found."))
         }
         let result: VerificationResult
-        do {
-            let status = try await statusCheck(launchSpec(executable: executable, home: home(id),
-                                                           arguments: ["auth", "status"]))
-            let matches = status.loggedIn
-                && status.email?.caseInsensitiveCompare(account.identity.email ?? "") == .orderedSame
-            result = .init(state: matches ? .verifiedLocally : .needsSignIn,
-                           checkedAt: Date(),
-                           detail: matches ? "Claude Code reports this profile is signed in."
-                               : "Sign in to this Claude Code profile again; its saved identity does not match.")
-        } catch {
-            result = .init(state: .needsSignIn, checkedAt: Date(),
-                           detail: "Claude Code could not check this profile.")
+        if isLive(account.home) {
+            // Never run `claude` on the real `~/.claude`: it rewrites `~/.claude.json` under the owner's sessions.
+            let matches = liveEmail()?.caseInsensitiveCompare(account.identity.email ?? "") == .orderedSame
+            result = .init(state: matches ? .verifiedLocally : .needsSignIn, checkedAt: Date(),
+                           detail: matches ? "Claude Code is signed in on this Mac."
+                               : "Claude Code on this Mac is signed in as someone else.")
+        } else {
+            do {
+                let status = try await statusCheck(launchSpec(executable: executable, home: home(id),
+                                                               arguments: ["auth", "status"]))
+                let matches = status.loggedIn
+                    && status.email?.caseInsensitiveCompare(account.identity.email ?? "") == .orderedSame
+                result = .init(state: matches ? .verifiedLocally : .needsSignIn,
+                               checkedAt: Date(),
+                               detail: matches ? "Claude Code reports this profile is signed in."
+                                   : "Sign in to this Claude Code profile again; its saved identity does not match.")
+            } catch {
+                result = .init(state: .needsSignIn, checkedAt: Date(),
+                               detail: "Claude Code could not check this profile.")
+            }
         }
         try? lock.withLock {
             var index = try readIndex()
@@ -279,17 +369,21 @@ struct ClaudeCodeProfiles {
     func delete(_ id: UUID, replacement: UUID?) async throws -> AccountDeletionResult {
         let index = try lock.withLock { try readIndex() }
         guard let account = index.accounts.first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
-        if index.defaultID == id {
+        // The in-place `~/.claude` login belongs to plain `claude`: forget it, never sign out or remove it.
+        let live = isLive(account.home)
+        if index.defaultID == id, !live || replacement != nil {
             guard let replacement, replacement != id,
                   index.accounts.contains(where: { $0.id == replacement }) else {
                 throw AIManagerError.defaultAccountReplacementRequired
             }
         }
-        guard let executable = executable() else {
-            throw AIManagerError.operationFailed("Claude Code CLI was not found.")
+        if !live {
+            guard let executable = executable() else {
+                throw AIManagerError.operationFailed("Claude Code CLI was not found.")
+            }
+            try await logout(launchSpec(executable: executable, home: account.home,
+                                        arguments: ["auth", "logout"]))
         }
-        try await logout(launchSpec(executable: executable, home: account.home,
-                                    arguments: ["auth", "logout"]))
         return try lock.withLock {
             var current = try readIndex()
             guard current.accounts.first(where: { $0.id == id })?.home == account.home else {
@@ -302,13 +396,36 @@ struct ClaudeCodeProfiles {
                 try? writeActive(replacement)
             }
             try writeIndex(current)
-            try fileManager.removeItem(at: account.home.deletingLastPathComponent())
+            if !live { try fileManager.removeItem(at: account.home.deletingLastPathComponent()) }
             return .init(accountID: id, replacementDefaultAccountID: replacement,
-                         removedManagedHome: true, removedCredential: true)
+                         removedManagedHome: !live, removedCredential: !live)
         }
     }
 
+    /// The in-place `~/.claude` account lives in its own file, so `profiles.json` stays readable by older
+    /// builds (they reject any home outside the managed profile folders).
+    private struct LiveRecord: Codable {
+        var account: AccountRecord
+        var isDefault: Bool
+    }
+    private var liveURL: URL { root.appending(path: "live.json") }
+
     private func readIndex() throws -> Index {
+        var index = try readStoredIndex()
+        guard CoreSupport.entryExists(liveURL) else { return index }
+        let values = try liveURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? .max) <= 65_536,
+              let live = try? decoder.decode(LiveRecord.self, from: Data(contentsOf: liveURL)),
+              live.account.identity.providerID == .claudeCode, isLive(live.account.home),
+              !index.accounts.contains(where: { $0.id == live.account.id || isLive($0.home) }) else {
+            throw AIManagerError.invalidSource("Claude Code live login record is invalid.")
+        }
+        index.accounts.append(live.account)
+        if live.isDefault, index.defaultID == nil { index.defaultID = live.account.id }
+        return index
+    }
+
+    private func readStoredIndex() throws -> Index {
         guard CoreSupport.entryExists(indexURL) else { return Index() }
         let values = try indexURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
@@ -352,7 +469,17 @@ struct ClaudeCodeProfiles {
 
     private func writeIndex(_ index: Index) throws {
         try CoreSupport.privateDirectory(root, fileManager: fileManager)
-        try CoreSupport.atomicWrite(try encoder.encode(index), to: indexURL, fileManager: fileManager)
+        var stored = index
+        let live = stored.accounts.first(where: { isLive($0.home) })
+        stored.accounts.removeAll { isLive($0.home) }
+        if let live, stored.defaultID == live.id { stored.defaultID = nil }
+        try CoreSupport.atomicWrite(try encoder.encode(stored), to: indexURL, fileManager: fileManager)
+        if let live {
+            let record = LiveRecord(account: live, isDefault: index.defaultID == live.id)
+            try CoreSupport.atomicWrite(try encoder.encode(record), to: liveURL, fileManager: fileManager)
+        } else if CoreSupport.entryExists(liveURL) {
+            try fileManager.removeItem(at: liveURL)
+        }
     }
 
     private func executable() -> URL? {
@@ -391,7 +518,8 @@ struct ClaudeCodeProfiles {
     private func launchSpec(executable: URL, home: URL, arguments: [String]) -> LaunchSpec {
         var environment = ProcessInfo.processInfo.environment
         for key in Self.strippedEnvironmentKeys { environment.removeValue(forKey: key) }
-        environment["CLAUDE_CONFIG_DIR"] = home.path
+        // Plain `claude` finds its `~/.claude` login only with no override (the Keychain item name depends on it).
+        environment["CLAUDE_CONFIG_DIR"] = isLive(home) ? nil : home.path
         if let isolationRoot = paths.isolationRoot { environment["HOME"] = isolationRoot.path }
         return .init(executable: executable, arguments: arguments, environment: environment)
     }
@@ -461,6 +589,7 @@ extension ClaudeCodeProfiles {
     func linkSharedHistory(_ id: UUID) -> [String] {
         var problems: [String] = []
         let config = home(id)
+        guard !isLive(config) else { return [] }
         do {
             if !CoreSupport.entryExists(sharedHome) {
                 try fileManager.createDirectory(at: sharedHome, withIntermediateDirectories: true,
@@ -588,8 +717,8 @@ extension ClaudeCodeProfiles {
 
     /// Names the config dir that plain `claude` should use; empty when there is no default.
     func writeActive(_ id: UUID?, config: URL? = nil) throws {
-        try CoreSupport.atomicWrite(Data((config?.path ?? id.map { home($0).path } ?? "").utf8), to: activeFile,
-                                    fileManager: fileManager)
+        let path = (config ?? id.map(home)).map { isLive($0) ? "" : $0.path } ?? ""
+        try CoreSupport.atomicWrite(Data(path.utf8), to: activeFile, fileManager: fileManager)
     }
 
     private var shellRCFiles: [URL] {
@@ -803,6 +932,12 @@ extension ClaudeCodeProfiles {
                 throw error
             }
         }
+        // The terminal probe starts `claude`, which rewrites `~/.claude.json` (MCP servers, trusted folders)
+        // while the owner's own sessions use it. The in-place login gets usage from its login file only.
+        guard !isLive(config) else {
+            throw AIManagerError.operationFailed(
+                "Usage for this login needs Claude Code's login file. Use Sign in again to let Switch check it.")
+        }
         return try await Self.usageProbeQueue.run(
             config: config, refresh: refresh, lockURL: root.appending(path: "usage-probe.lock"), fileManager: fileManager,
             latestUsage: { Self.usageCache.latestUsage(id) }
@@ -827,13 +962,13 @@ extension ClaudeCodeProfiles {
     ) async -> ProviderUsage {
         var usage = fetched
         var status = Self.statusCache.value(id)
-        if status == nil, let cli, let fresh = try? await statusCheck(launchSpec(executable: cli, home: config, arguments: ["auth", "status"])),
+        if status == nil, !isLive(config), let cli, let fresh = try? await statusCheck(launchSpec(executable: cli, home: config, arguments: ["auth", "status"])),
            fresh.loggedIn {
             Self.statusCache.store(id, fresh)
             status = fresh
         }
         var tier: String?
-        if let data = Self.boundedRead(config.appending(path: ".claude.json")),
+        if let data = Self.boundedRead(configFile(config)),
            let identity = try? JSON(data: data) {
             let account = identity["oauthAccount"]
             usage.email = usage.email ?? account["emailAddress"].string
