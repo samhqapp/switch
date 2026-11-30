@@ -403,12 +403,17 @@ final class AIManagerStatusItemController: NSObject {
       .joined(separator: " ")
   }
   var statusAccessibilityLabel: String { statusItem.button?.accessibilityLabel() ?? "" }
+  /// True only while the popover shows: the SwiftUI host is made on show and freed on close.
+  var hasPopoverHost: Bool { popover.contentViewController != nil }
 
   private let statusItem: NSStatusItem
   private let popover = NSPopover()
   private let store: MenuBarPopoverStore
   private let bundle: Bundle
   private let defaults: UserDefaults
+  private var appearance: NSAppearance?
+  /// What the status item last drew; an unchanged label skips the image and tooltip rebuild.
+  private var statusLabelKey: String?
   private var showsUsed: Bool { UsagePercentagePreferences.showsUsed(defaults: defaults) }
 
   init(
@@ -424,14 +429,9 @@ final class AIManagerStatusItemController: NSObject {
     super.init()
     MenuBarBarsDialog.store = store
 
-    let content = MenuBarPopover(store: store)
     popover.behavior = .transient
     popover.animates = false
-    let hostingController = NSHostingController(rootView: content)
-    // The store supplies the size; automatic min/ideal/max probes repeat layout on every frame.
-    hostingController.sizingOptions = []
-    popover.contentViewController = hostingController
-    store.clockView = popover.contentViewController?.view
+    popover.delegate = self
     resizePopover()
 
     store.didSwitch = { [weak self] in self?.closePopover() }
@@ -447,7 +447,7 @@ final class AIManagerStatusItemController: NSObject {
   }
 
   func update(snapshot: MenuBarSnapshot) {
-    store.update(snapshot: snapshot)
+    if snapshot != store.snapshot { store.update(snapshot: snapshot) }
     updateStatusLabel(snapshot)
     if popover.isShown {
       resizePopover()
@@ -455,6 +455,7 @@ final class AIManagerStatusItemController: NSObject {
   }
 
   func updateAppearance(_ appearance: NSAppearance?) {
+    self.appearance = appearance
     popover.appearance = appearance
     popover.contentViewController?.view.appearance = appearance
   }
@@ -542,8 +543,6 @@ final class AIManagerStatusItemController: NSObject {
     let accounts = snapshot.statusAccounts
     button.title = ""
     button.imagePosition = .imageOnly
-    button.image = AIManagerBrand.statusImage(
-      groups: snapshot.statusAccountGroups, showsUsed: showsUsed, in: bundle)
     let shownServices = Set(accounts.map(\.providerID))
     let omitted = snapshot.orderedAccounts.filter {
       $0.showsUsage && snapshot.showsInTray($0)
@@ -559,6 +558,14 @@ final class AIManagerStatusItemController: NSObject {
       let reminder = account.reminder.map { ", reminder: " + UsageReminder.lineText($0, now: now) } ?? ""
       return "\(account.providerID.guiName), \(account.identity), \(quota)\(reminder)"
     }.joined(separator: "\n")
+    let key = snapshot.statusAccountGroups.map { group in group.map { account in
+      "\(account.providerID.rawValue) \(account.displayedPercentage(showsUsed: showsUsed).map(String.init) ?? "-") "
+        + (account.reminder.map { UsageReminder.hoursText(until: $0.resetsAt, now: now) } ?? "")
+    }.joined(separator: ",") }.joined(separator: "|") + "\n" + description
+    guard key != statusLabelKey else { return }
+    statusLabelKey = key
+    button.image = AIManagerBrand.statusImage(
+      groups: snapshot.statusAccountGroups, showsUsed: showsUsed, in: bundle)
     button.toolTip = description.isEmpty ? applicationName : description
     button.setAccessibilityLabel(
       description.isEmpty ? applicationName : applicationName + ", " + description)
@@ -577,6 +584,7 @@ final class AIManagerStatusItemController: NSObject {
       return
     }
     guard let button = statusItem.button else { return }
+    installPopoverHost()
     resizePopover()
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     resizePopover()
@@ -585,5 +593,24 @@ final class AIManagerStatusItemController: NSObject {
 
   private func closePopover() {
     popover.performClose(nil)
+  }
+
+  /// The SwiftUI host lives only while the popover shows, so tray updates and countdown ticks
+  /// lay out no hidden MenuBarRow views.
+  private func installPopoverHost() {
+    guard popover.contentViewController == nil else { return }
+    let hostingController = NSHostingController(rootView: MenuBarPopover(store: store))
+    // The store supplies the size; automatic min/ideal/max probes repeat layout on every frame.
+    hostingController.sizingOptions = []
+    hostingController.view.appearance = appearance
+    popover.contentViewController = hostingController
+    store.clockView = hostingController.view
+  }
+}
+
+extension AIManagerStatusItemController: NSPopoverDelegate {
+  func popoverDidClose(_ notification: Notification) {
+    store.clockView = nil
+    popover.contentViewController = nil
   }
 }
