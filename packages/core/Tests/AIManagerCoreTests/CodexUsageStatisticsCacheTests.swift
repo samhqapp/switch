@@ -117,6 +117,26 @@ final class CodexUsageStatisticsCacheTests: XCTestCase {
         XCTAssertLessThan(try Data(contentsOf: ledger).count, 128 * 1_024)
     }
 
+    func testRepeatedChartsAreStoredOnlyOnTheNewestSample() async throws {
+        let account = UUID()
+        let cache = try CodexUsageStatisticsCache(databaseURL: database)
+        func sample(_ time: Double, tokens: Double) -> CodexAccountUsageSnapshot {
+            let chart = UsageChart(id: "tokens", title: "Tokens", unit: "tokens",
+                                   points: [.init(label: "Sep 16", value: tokens)])
+            return snapshot(at: Date(timeIntervalSince1970: time), used: 10)
+                .replacing(extras: nil, charts: [chart])
+        }
+        try await cache.upsertSuccess(accountID: account, snapshot: sample(100, tokens: 5))
+        try await cache.upsertSuccess(accountID: account, snapshot: sample(200, tokens: 5))
+        try await cache.upsertSuccess(accountID: account, snapshot: sample(300, tokens: 5))
+        try await cache.upsertSuccess(accountID: account, snapshot: sample(400, tokens: 9))
+
+        let history = try await cache.history(for: account)
+        XCTAssertEqual(history.map { $0.charts?.first?.points.first?.value }, [9, 5, nil, nil])
+        let latest = try await cache.latest(for: account)
+        XCTAssertEqual(latest?.snapshot?.charts?.first?.points.first?.value, 9)
+    }
+
     func testDailyLedgerSeedsExistingSamplesBeforeTheyExpire() async throws {
         let account = UUID()
         let cache = try CodexUsageStatisticsCache(databaseURL: database)

@@ -118,6 +118,7 @@ extension AccountManager {
         forgetLabel(accountID)
         forgetLogins(keys)
         droidProbe = nil
+        codexHistory[accountID] = nil
         return result
         }
     }

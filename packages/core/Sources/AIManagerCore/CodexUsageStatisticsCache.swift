@@ -516,6 +516,8 @@ public actor CodexUsageStatisticsCache {
                     throw Self.databaseError(database, "Could not update usage status")
                 }
 
+                try Self.dropRepeatedCharts(database, accountID: accountID, next: snapshot,
+                                            decoder: decoder, encoder: encoder)
                 let insert = try Self.prepare(database, "INSERT INTO usage_samples(account_id, fetched_at, recorded_at, snapshot) VALUES(?1, ?2, ?3, ?4)")
                 defer { sqlite3_finalize(insert) }
                 Self.bind(accountID.uuidString.lowercased(), to: insert, at: 1)
@@ -934,6 +936,35 @@ public actor CodexUsageStatisticsCache {
         }
     }
 
+    /// The hourly charts change at most once an hour but ride on every 3-minute sample. When the
+    /// new sample repeats the newest stored charts, the older sample drops its copy, so each chart
+    /// version is stored once and the newest sample always holds the current charts.
+    private static func dropRepeatedCharts(
+        _ database: OpaquePointer, accountID: UUID, next: CodexAccountUsageSnapshot,
+        decoder: JSONDecoder, encoder: JSONEncoder
+    ) throws {
+        guard let charts = next.charts else { return }
+        let read = try prepare(database, """
+            SELECT id, snapshot FROM usage_samples WHERE account_id = ?1 ORDER BY fetched_at DESC, id DESC LIMIT 1
+            """)
+        defer { sqlite3_finalize(read) }
+        bind(accountID.uuidString.lowercased(), to: read, at: 1)
+        guard sqlite3_step(read) == SQLITE_ROW else { return }
+        let id = sqlite3_column_int64(read, 0)
+        let previous = try decodeSnapshot(read, column: 1, decoder: decoder)
+        guard previous.charts == charts else { return }
+        let payload = try encoder.encode(previous.replacing(extras: previous.extras, charts: nil))
+        let update = try prepare(database, "UPDATE usage_samples SET snapshot = ?1 WHERE id = ?2")
+        defer { sqlite3_finalize(update) }
+        _ = payload.withUnsafeBytes { bytes in
+            sqlite3_bind_blob(update, 1, bytes.baseAddress, Int32(bytes.count), transient)
+        }
+        sqlite3_bind_int64(update, 2, id)
+        guard sqlite3_step(update) == SQLITE_DONE else {
+            throw databaseError(database, "Could not trim repeated usage charts")
+        }
+    }
+
     private static func mergeDailyUsage(
         _ snapshot: CodexAccountUsageSnapshot, accountID: String, at url: URL
     ) throws {
@@ -946,6 +977,19 @@ public actor CodexUsageStatisticsCache {
         }
         try withDatabase(at: url) { database in
             try transaction(database) {
+                // Each sample repeats the whole daily list; write only the days whose total changed.
+                let stored = try prepare(database, """
+                    SELECT day, SUM(total) FROM token_usage
+                    WHERE provider='codex' AND account=?1 AND lane='api' AND source='api' GROUP BY day
+                    """)
+                defer { sqlite3_finalize(stored) }
+                bind(accountID.lowercased(), to: stored, at: 1)
+                try readRows(database, stored) {
+                    if let day = text(stored, column: 0), days[day] == sqlite3_column_int64(stored, 1) {
+                        days[day] = nil
+                    }
+                }
+                guard !days.isEmpty else { return }
                 let rows = days.map { TokenUsageRow(day: $0.key, counts: .init(total: $0.value), coverage: "provider-day") }
                 try saveAPI(
                     database, provider: "codex", account: accountID.lowercased(), rows: rows,

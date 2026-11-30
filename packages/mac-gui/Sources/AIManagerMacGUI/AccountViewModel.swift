@@ -35,12 +35,29 @@ final class AccountViewModel: ObservableObject {
         fetchedAt: Date?,
         failedAt: Date?,
         onCadence: Bool = false,
+        interval: TimeInterval = AccountManager.usageRefreshInterval,
         now: Date = Date()
     ) -> Bool {
         if let failedAt, now.timeIntervalSince(failedAt) < 5 * 60 { return false }
         if onCadence { return true }
         guard let fetchedAt else { return true }
-        return now.timeIntervalSince(fetchedAt) >= usageRefreshInterval
+        return now.timeIntervalSince(fetchedAt) >= interval
+    }
+
+    /// With no usage window or popover open, Codex reads run at this slower pace.
+    static let backgroundUsageRefreshInterval: TimeInterval = 10 * 60
+
+    /// True when an account's usage feeds something that runs with every window closed: the tray
+    /// label, quota alerts or auto-switch. Other accounts wait until a usage surface opens.
+    static func usageDrivesBackgroundWork(
+        _ accountID: UUID, provider: ProviderID, defaults: UserDefaults = .standard
+    ) -> Bool {
+        if AutoSwitchPreferences.isEnabled(defaults) || QuotaNotificationSettings.load(defaults).anyEnabled {
+            return true
+        }
+        return MenuBarServicePreferences.showsInTray(provider, defaults: defaults)
+            && !MenuBarServicePreferences.hiddenAccounts(defaults: defaults).contains(accountID)
+            && MenuBarUsagePreferences.showsUsage(for: accountID, defaults: defaults)
     }
 
     #if AI_MANAGER_PREVIEW
@@ -103,7 +120,11 @@ final class AccountViewModel: ObservableObject {
     @Published var usageRefreshAccountID: UUID?
     @Published var usageError: String?
     @Published var providerUsage: [UUID: ProviderUsageState] = [:] {
-        didSet { rebuildAccountPresentations() }
+        // One account's refresh rebuilds only that account's windows, not every account's.
+        didSet {
+            let changed = Set(providerUsage.keys).union(oldValue.keys).filter { providerUsage[$0] != oldValue[$0] }
+            if !changed.isEmpty { rebuildAccountPresentations(only: changed) }
+        }
     }
     @Published private(set) var accountWindows: [UUID: [UsageWindow]] = [:]
     private var presentationPreferences = Set<AnyCancellable>()
@@ -138,7 +159,8 @@ final class AccountViewModel: ObservableObject {
     var providerUsageCacheLoaded = false
     let statusPoller = ProviderStatusPoller()
     let claudeScanner: ClaudeCostScanner?
-    let droidScanner = DroidSessionScanner()
+    /// Replaced when the window state is freed, so its file cache goes with it.
+    var droidScanner = DroidSessionScanner()
     let claudePricing: ClaudePricingSource?
     var usageErrorAccountID: UUID?
     var usageHistoryLoadedAt: Date?
@@ -257,11 +279,12 @@ final class AccountViewModel: ObservableObject {
         })
     }
 
-    private func rebuildAccountPresentations() {
-        presentationHiddenRows = hiddenPresentationRows()
-        let next = Dictionary(uniqueKeysWithValues: (status?.accounts ?? []).map {
-            ($0.id, makeAccountWindows(for: $0))
-        })
+    private func rebuildAccountPresentations(only ids: Set<UUID>? = nil) {
+        if ids == nil { presentationHiddenRows = hiddenPresentationRows() }
+        var next = ids == nil ? [:] : accountWindows
+        for account in status?.accounts ?? [] where ids?.contains(account.id) ?? true {
+            next[account.id] = makeAccountWindows(for: account)
+        }
         if next != accountWindows { accountWindows = next }
     }
 

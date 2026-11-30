@@ -43,13 +43,15 @@ extension AccountViewModel {
         return shouldRefreshCodexUsage(accountID: id, onCadence: false)
     }
 
-    private func shouldRefreshCodexUsage(accountID: UUID, onCadence: Bool) -> Bool {
+    private func shouldRefreshCodexUsage(
+        accountID: UUID, onCadence: Bool, interval: TimeInterval = AccountManager.usageRefreshInterval
+    ) -> Bool {
         guard paths.isolationRoot == nil else { return false }
         guard let cached = cachedUsage(for: accountID) else { return true }
         return Self.automaticUsageRefreshIsDue(
             fetchedAt: cached.snapshot == nil ? nil : cached.fetchedAt,
             failedAt: cached.failure == nil ? nil : cached.lastAttemptAt,
-            onCadence: onCadence)
+            onCadence: onCadence, interval: interval)
     }
 
     func refreshAutomaticUsage(
@@ -71,8 +73,15 @@ extension AccountViewModel {
 
     private func refreshDueCodexUsage(enabled: Bool, onCadence: Bool) async {
         guard enabled, usageRefreshAccountID == nil else { return }
+        // Each Codex read starts a 71 MB app-server, so with no usage surface open only accounts
+        // that feed the tray, alerts or auto-switch refresh, and at the slower background pace.
+        let background = onCadence && !usageSurfacesVisible()
         let due = usageAccountIDs(for: .codex).filter {
-            shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
+            background
+                ? Self.usageDrivesBackgroundWork($0, provider: .codex)
+                    && shouldRefreshCodexUsage(
+                        accountID: $0, onCadence: false, interval: Self.backgroundUsageRefreshInterval)
+                : shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
         }
         for id in due { await refreshCodexUsage(accountID: id) }
     }
@@ -109,7 +118,7 @@ extension AccountViewModel {
         guard let usageCache else { return }
         do {
             try await usageCache.upsertSuccess(accountID: accountID, snapshot: snapshot)
-            await loadCachedUsage()
+            await loadCachedUsage(only: [accountID])
         } catch {
             usageError = CodexUsageStatisticsFailure.storageUnavailable.message
             usageErrorAccountID = nil
@@ -170,8 +179,10 @@ extension AccountViewModel {
     }
 
     /// Provider incident status and the Claude log scan ride along with every refresh pass. Both
-    /// throttle themselves, so extra calls are cheap.
+    /// throttle themselves, so extra calls are cheap. Only the main window shows them, so with it
+    /// closed nothing runs; `mainWindowOpened` catches up.
     func refreshSideChecks(forceClaudeActivity: Bool = false) async {
+        guard isMainWindowOpen else { return }
         async let status: Void = refreshProviderStatus()
         async let activity: Void = refreshClaudeActivity(force: forceClaudeActivity)
         async let droid: Void = refreshDroidActivity(force: forceClaudeActivity)
@@ -262,9 +273,8 @@ extension AccountViewModel {
         isMainWindowOpen = true
         guard windowLoad == nil else { return }
         windowLoad = Task { [weak self] in
-            async let claude: Void? = self?.refreshClaudeActivity()
-            async let droid: Void? = self?.refreshDroidActivity()
-            _ = await (claude, droid)
+            async let sideChecks: Void? = self?.refreshSideChecks()
+            _ = await sideChecks
             self?.windowLoad = nil
         }
     }
@@ -296,6 +306,7 @@ extension AccountViewModel {
         needsUsageHistoryReload = false
         claudeActivity = nil
         droidActivity = nil
+        droidScanner = DroidSessionScanner()
     }
 
     /// Reads the Overview history off the main actor. A snapshot younger than `maxAge` stays, so a
@@ -434,10 +445,12 @@ extension AccountViewModel {
         await refreshAnyUsage(accountIDs: status?.accounts.map(\.id) ?? [])
     }
 
-    /// Manual refresh bypasses cache age and failure cooldowns.
+    /// Manual refresh bypasses cache age and failure cooldowns; an automatic one (popover open)
+    /// reads only Codex accounts whose cached usage is due.
     func refreshAnyUsage(accountIDs: [UUID], automatic: Bool = false) async {
         let requested = Set(accountIDs)
-        for id in usageAccountIDs(for: .codex) where requested.contains(id) {
+        for id in usageAccountIDs(for: .codex) where requested.contains(id)
+            && (!automatic || shouldRefreshCodexUsage(accountID: id, onCadence: false)) {
             await refreshCodexUsage(accountID: id)
         }
         await runProviderUsage(accountIDs, automatic: automatic)
@@ -537,11 +550,12 @@ extension AccountViewModel {
         ProviderUsageCache.saveLatest(snapshot, to: url)
     }
 
-    func loadCachedUsage() async {
+    /// `only` limits the reread to the accounts a refresh just saved; nil rereads every Codex account.
+    func loadCachedUsage(only: Set<UUID>? = nil) async {
         await prepareUsageCache()
         guard let usageCache else { return }
         do {
-            let codexIDs = usageAccountIDs(for: .codex)
+            let codexIDs = usageAccountIDs(for: .codex).filter { only?.contains($0) ?? true }
             let cached = try await usageCache.latest(for: codexIDs)
             let entries = Dictionary(uniqueKeysWithValues: cached.map { ($0.accountID, $0) })
             var daily: [UUID: [CodexDailyUsageSnapshot]] = [:]

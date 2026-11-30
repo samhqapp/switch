@@ -894,6 +894,7 @@ enum AIManagerMenuBarContract {
       actions: MenuBarPopoverActions(openMainWindow: {}, switchAccount: { _ in }))
     expect(controller.isPresent && controller.usesPopover, "Status item is missing or uses a static menu")
     expect(controller.popoverContentSize.width == 360, "Hosted popover changed its fixed width")
+    expect(!controller.hasPopoverHost, "A closed popover keeps its SwiftUI host alive")
     expect(controller.statusTitle == "58% 82%", "Status item includes an account without a limit")
     expect(controller.statusAccessibilityLabel.contains("needs sign-in"), "Tray does not name the signed-out account")
 
