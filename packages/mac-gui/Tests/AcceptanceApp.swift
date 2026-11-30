@@ -537,6 +537,8 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             let failures: [String]
             if CommandLine.arguments.contains("--scroll-cost-only") {
                 failures = await PageCheck.scrollCost()
+            } else if CommandLine.arguments.contains("--empty-shots-only") {
+                failures = await PageCheck.emptyShots()
             } else if CommandLine.arguments.contains("--memory-only") {
                 failures = await PageCheck.memoryCheck()
             } else if CommandLine.arguments.contains("--page-switch-only") {

@@ -85,9 +85,11 @@ extension AccountManager {
         return named(try providerStore.importLive(providerID))
     }
 
-    /// Copies each live CLI login that no saved or deleted account covers into Switch's own store.
-    /// Uses the "Import current sign-in" paths. The imported account becomes its provider's default
-    /// (the live files belong to it); no live file is written. Never throws: a failed import is retried on the next refresh.
+    /// Shows each live CLI login that no saved or deleted account covers. Only the small login file is
+    /// saved (so a later switch can restore it); conversations, logs and databases stay where they are.
+    /// Claude Code is read fully in place. The account becomes its provider's default (the live files
+    /// belong to it); no live file is written. Never throws: a failed import is retried on the next refresh.
+    /// Codex is adopted by `refreshAccounts` (it needs the async import plan).
     @discardableResult
     public func importLiveLogins() -> [AccountRecord] {
         let removed = Set(removedLogins())
@@ -96,6 +98,8 @@ extension AccountManager {
         for spec in providerSpecs where spec.style == .files && !skipped.contains(spec.id) {
             if let record = try? providerStore.autoImportLive(spec.id, removed: removed) { added.append(record) }
         }
+        if let record = try? claudeProfiles.adoptLive(removed: removed) { added.append(record) }
+        if let record = try? lock.withLock({ try adoptLiveGrok(removed: removed) }) { added.append(record) }
         if let record = try? lock.withLock({
             try ensureNoRecovery()
             return try importLiveDroidLogin(removed: removed)
@@ -130,11 +134,48 @@ extension AccountManager {
         (try? decoder.decode([String].self, from: Data(contentsOf: removedLoginsURL))) ?? []
     }
 
+    /// Codex and Grok: provider, user, account and workspace (the fields `sameIdentity` compares).
+    static func registryRemovalKey(_ identity: AccountIdentity) -> String {
+        ProviderAccountStore.removedKey(identity.providerID,
+            [identity.userID, identity.accountID, identity.workspaceID].map { $0 ?? "" }.joined(separator: ":"))
+    }
+
+    func isRemoved(_ identity: AccountIdentity, removed: Set<String>? = nil) -> Bool {
+        (removed ?? Set(removedLogins())).contains(Self.registryRemovalKey(identity))
+    }
+
+    /// Saves the live Grok login (auth file only) when no saved or deleted account has it.
+    func adoptLiveGrok(removed: Set<String>) throws -> AccountRecord? {
+        try ensureNoRecovery()
+        let live = grokProvider.inspect(home: paths.grokHome)
+        guard live.support == .supportedOAuth, let identity = live.identity, identity.isResolved,
+              !isRemoved(identity, removed: removed),
+              try !loadRegistry().accounts.contains(where: { grokProvider.sameIdentity($0.identity, identity) })
+        else { return nil }
+        var account = try performGrokImport(inspection: live, source: paths.grokHome, keepExistingCredential: false)
+        var registry = try loadRegistry()
+        if let index = registry.accounts.firstIndex(where: { $0.id == account.id }) {
+            registry.accounts[index].autoImported = true
+            account = registry.accounts[index]
+        }
+        registry.setDefaultAccountID(account.id, for: .grokBuild)
+        try saveRegistry(registry)
+        return account
+    }
+
     func removalKeys(of accountID: UUID) throws -> [String] {
         if let stored = try providerStore.accounts().first(where: { $0.id == accountID }) {
             return stored.identity.userID.map { [ProviderAccountStore.removedKey(stored.identity.providerID, $0)] } ?? []
         }
-        guard let droid = try loadRegistry().accounts.first(where: { $0.id == accountID && $0.identity.providerID == .droid })
+        if let claude = try claudeProfiles.accounts().first(where: { $0.id == accountID }) {
+            return claude.identity.email.map { [ClaudeCodeProfiles.removedKey($0)] } ?? []
+        }
+        let registry = try loadRegistry().accounts
+        if let saved = registry.first(where: { $0.id == accountID }),
+           [.codex, .grokBuild].contains(saved.identity.providerID) {
+            return [Self.registryRemovalKey(saved.identity)]
+        }
+        guard let droid = registry.first(where: { $0.id == accountID && $0.identity.providerID == .droid })
         else { return [] }
         let digest = (try? droidProvider.files(in: droid.credentialFile)).map(Self.loginDigest)
         return ([droid.identity.email] + [digest]).compactMap { $0 }.map(Self.droidKey)
@@ -321,7 +362,8 @@ extension AccountManager {
         let cache = try usageHistoryCache()
         if target.identity.providerID == .codex {
             try await CodexTokenScanner.scan(paths: paths, accounts: accounts, ledger: cache)
-        } else if target.identity.providerID == .claudeCode {
+        } else if target.identity.providerID == .claudeCode, target.home.lastPathComponent != ".claude" {
+            // The in-place `~/.claude` account owns no profile folder; its shared history stays for every profile.
             let projects = target.home.appending(path: "projects", directoryHint: .isDirectory)
             let scanner = ClaudeCostScanner(roots: [projects], cacheURL: nil, pricing: { [:] })
             let candidates = try await cache.usageHistoryAccounts()

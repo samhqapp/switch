@@ -247,12 +247,19 @@ public actor AccountManager {
         try await pruneRetiredLoginSessions()
         if try pendingOperations().isEmpty { importLiveLogins() }
         var current = try status()
-        if current.pendingRecovery.isEmpty, current.accounts.isEmpty {
+        if current.pendingRecovery.isEmpty {
             let live = provider.inspect(home: paths.defaultHome)
-            if live.support == .supportedChatGPT, live.identity?.isResolved == true {
-                try provider.validatePrivateCredentialFile(
-                    paths.defaultHome.appending(path: "auth.json"))
-                _ = try await adoptLiveAccount()
+            if live.support == .supportedChatGPT, let identity = live.identity, identity.isResolved,
+               !isRemoved(identity),
+               !current.accounts.contains(where: { provider.sameIdentity($0.identity, identity) }) {
+                do {
+                    try provider.validatePrivateCredentialFile(
+                        paths.defaultHome.appending(path: "auth.json"))
+                    _ = try await adoptLiveAccount()
+                } catch {
+                    // Other accounts still load; the live Codex login is retried on the next refresh.
+                    if current.accounts.isEmpty { throw error }
+                }
                 current = try status()
             }
         }

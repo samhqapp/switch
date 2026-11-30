@@ -82,12 +82,14 @@ public enum CleanupSources {
         let claude = count(.claudeCode)
         // Not CLAUDE_CONFIG_DIR: Switch sets it to a managed profile for the commands it launches.
         let claudeHome = user.appending(path: ".claude", directoryHint: .isDirectory)
+        // The in-place `~/.claude` account is the shared entry itself, so it gets no profile entry of its own.
+        let profiles = claude.filter { $0.home.standardizedFileURL.path != claudeHome.standardizedFileURL.path }
         if !claude.isEmpty || exists(claudeHome) {
             result.append(CleanupSource(id: "claude", tool: .claude, title: "Claude Code", detail: "Shared history · \(plural(claude.count))",
-                providerID: .claudeCode, home: claudeHome, userHome: user, extraHomes: claude.map(\.home).filter(exists)))
+                providerID: .claudeCode, home: claudeHome, userHome: user, extraHomes: profiles.map(\.home).filter(exists)))
         }
         // Each profile sits right after the shared entry. Cleanup shows one Claude Code entry (`isClaudeProfile`).
-        for account in claude where exists(account.home) {
+        for account in profiles where exists(account.home) {
             add("claude:\(account.id.uuidString)", .claude, "Claude Code", "Own profile", .claudeCode, home: account.home, account: account)
         }
         let grok = count(.grokBuild)

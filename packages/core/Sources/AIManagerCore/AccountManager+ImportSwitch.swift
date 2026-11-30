@@ -193,7 +193,8 @@ extension AccountManager {
               current.digest == plan.sourceAuthDigest else { throw AIManagerError.sourceChanged }
         return try await lock.withAsyncLock {
             try ensureNoRecovery()
-            guard try loadRegistry().accounts.isEmpty else {
+            guard let identity = current.identity,
+                  try !loadRegistry().accounts.contains(where: { provider.sameIdentity($0.identity, identity) }) else {
                 throw AIManagerError.operationFailed("The account registry changed during live account adoption.")
             }
             return try performImport(

@@ -269,6 +269,25 @@ private final class WheelTestDocument: NSView {
     return (tracked, footprint)
   }
 
+  /// Renders the no-account Overview and Accounts pages in Light and Dark into `AI_MANAGER_PAGE_SHOTS`.
+  static func emptyShots() async -> [String] {
+    var failures: [String] = []
+    for page in [AIManagerPage.overview, .accounts] {
+      for dark in [false, true] {
+        let model = AccountViewModel(scenario: .empty)
+        let (window, hosting) = host(
+          AccountWindow(model: model, initialPageIndex: AIManagerPage.allCases.firstIndex(of: page) ?? 0),
+          size: NSSize(width: 1100, height: 700), dark: dark)
+        if !(await waitUntil { model.hasLoaded }) { failures.append("\(page.rawValue): never loaded") }
+        await pause(1_200)
+        hosting.layoutSubtreeIfNeeded()
+        save(hosting, name: "empty-\(page.rawValue)-\(dark ? "dark" : "light")")
+        window.close()
+      }
+    }
+    return failures
+  }
+
   static func memoryCheck() async -> [String] {
     let model = AccountViewModel(scenario: .demo)
     let (window, hosting) = host(AccountWindow(model: model, initialPageIndex: 0),

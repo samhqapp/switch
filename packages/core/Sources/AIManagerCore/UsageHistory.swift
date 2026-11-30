@@ -631,7 +631,10 @@ public actor UsageHistory {
 
     /// Saved native profile folders, keyed by the stable account IDs used by the ledger.
     public static func claudeProfileHomes(accounts: [AccountRecord]) -> [String: URL] {
-        Dictionary(uniqueKeysWithValues: accounts.filter { $0.identity.providerID == .claudeCode }.map {
+        // The in-place `~/.claude` account is skipped: every profile's shared history lives there.
+        Dictionary(uniqueKeysWithValues: accounts.filter {
+            $0.identity.providerID == .claudeCode && $0.home.lastPathComponent != ".claude"
+        }.map {
             ($0.id.uuidString.lowercased(), $0.home)
         })
     }

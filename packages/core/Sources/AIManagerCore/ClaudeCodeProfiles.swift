@@ -65,6 +65,58 @@ struct ClaudeCodeProfiles {
         (try? readIndex().accounts.first(where: { $0.id == id })?.home) ?? managedHome(id)
     }
 
+    /// The plain `~/.claude` login, read in place: Switch never copies, links or signs it out.
+    func isLive(_ home: URL) -> Bool { home.standardizedFileURL.path == sharedHome.standardizedFileURL.path }
+
+    /// `.claude.json` holds the signed-in account; plain `claude` keeps it beside `~/.claude`, not inside.
+    private func configFile(_ home: URL) -> URL {
+        isLive(home) ? paths.userHome.appending(path: ".claude.json") : home.appending(path: ".claude.json")
+    }
+
+    static func removedKey(_ email: String) -> String {
+        ProviderAccountStore.removedKey(.claudeCode, email.lowercased())
+    }
+
+    /// Shows the plain `claude` login (from `~/.claude.json`) when no saved or deleted profile has it.
+    /// The token stays in Claude Code's own store; only the email is read here.
+    func adoptLive(removed: Set<String>) throws -> AccountRecord? {
+        guard CoreSupport.entryExists(sharedHome),
+              let data = Self.boundedRead(configFile(sharedHome)),
+              let email = try? JSON(data: data)["oauthAccount"]["emailAddress"].string, !email.isEmpty,
+              !removed.contains(Self.removedKey(email)) else { return nil }
+        func same(_ account: AccountRecord) -> Bool {
+            account.identity.email?.caseInsensitiveCompare(email) == .orderedSame
+        }
+        return try lock.withLock {
+            var index = try readIndex()
+            guard !index.accounts.contains(where: same) else { return nil }
+            if let position = index.accounts.firstIndex(where: { isLive($0.home) }) {
+                // Plain `claude` signed in as someone else: the in-place account follows it.
+                index.accounts[position].identity.email = email
+                index.accounts[position].identity.userID = email
+                try writeIndex(index)
+                Self.usageCache.remove(index.accounts[position].id)
+                return index.accounts[position]
+            }
+            let id = UUID()
+            let account = AccountRecord(
+                id: id,
+                identity: .init(providerID: .claudeCode, email: email, userID: email, accountID: id.uuidString,
+                                authMode: .oauth),
+                credentialFile: sharedHome, home: sharedHome, source: sharedHome, importedAt: Date(),
+                verification: .init(state: .verifiedLocally, checkedAt: Date(),
+                                    detail: "Claude Code is signed in on this Mac."),
+                credentialDigest: "", autoImported: true)
+            index.accounts.append(account)
+            if index.defaultID == nil {
+                index.defaultID = id
+                try? writeActive(id, config: sharedHome)
+            }
+            try writeIndex(index)
+            return account
+        }
+    }
+
     func accounts() throws -> [AccountRecord] { try lock.withLock { try readIndex().accounts } }
     func pending() throws -> [AccountLoginSession] { try lock.withLock { try readIndex().pending } }
     func defaultID() throws -> UUID? { try lock.withLock { try readIndex().defaultID } }
@@ -95,7 +147,7 @@ struct ClaudeCodeProfiles {
                 let target = index.accounts.first(where: { $0.id == accountID })
                 if accountID != nil, target == nil { throw AIManagerError.accountNotFound }
                 try CoreSupport.privateDirectory(config, fileManager: fileManager)
-                if let target { try seedConfig(config, source: target.home.appending(path: ".claude.json")) }
+                if let target { try seedConfig(config, source: configFile(target.home)) }
                 linkSharedHistory(session.id)
                 index.pending.append(session)
                 try writeIndex(index)
@@ -279,17 +331,21 @@ struct ClaudeCodeProfiles {
     func delete(_ id: UUID, replacement: UUID?) async throws -> AccountDeletionResult {
         let index = try lock.withLock { try readIndex() }
         guard let account = index.accounts.first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
-        if index.defaultID == id {
+        // The in-place `~/.claude` login belongs to plain `claude`: forget it, never sign out or remove it.
+        let live = isLive(account.home)
+        if index.defaultID == id, !live || replacement != nil {
             guard let replacement, replacement != id,
                   index.accounts.contains(where: { $0.id == replacement }) else {
                 throw AIManagerError.defaultAccountReplacementRequired
             }
         }
-        guard let executable = executable() else {
-            throw AIManagerError.operationFailed("Claude Code CLI was not found.")
+        if !live {
+            guard let executable = executable() else {
+                throw AIManagerError.operationFailed("Claude Code CLI was not found.")
+            }
+            try await logout(launchSpec(executable: executable, home: account.home,
+                                        arguments: ["auth", "logout"]))
         }
-        try await logout(launchSpec(executable: executable, home: account.home,
-                                    arguments: ["auth", "logout"]))
         return try lock.withLock {
             var current = try readIndex()
             guard current.accounts.first(where: { $0.id == id })?.home == account.home else {
@@ -302,9 +358,9 @@ struct ClaudeCodeProfiles {
                 try? writeActive(replacement)
             }
             try writeIndex(current)
-            try fileManager.removeItem(at: account.home.deletingLastPathComponent())
+            if !live { try fileManager.removeItem(at: account.home.deletingLastPathComponent()) }
             return .init(accountID: id, replacementDefaultAccountID: replacement,
-                         removedManagedHome: true, removedCredential: true)
+                         removedManagedHome: !live, removedCredential: !live)
         }
     }
 
@@ -326,7 +382,7 @@ struct ClaudeCodeProfiles {
               index.accountOrder.count == Set(index.accountOrder).count,
               index.accounts.allSatisfy({ account in
                   account.identity.providerID == .claudeCode
-                      && validManagedHome(account.home)
+                      && (validManagedHome(account.home) || isLive(account.home))
                       && account.credentialFile.isFileURL && account.source.isFileURL
                       && account.credentialFile.path == account.home.path
                       && account.source.path == account.home.path
@@ -391,7 +447,8 @@ struct ClaudeCodeProfiles {
     private func launchSpec(executable: URL, home: URL, arguments: [String]) -> LaunchSpec {
         var environment = ProcessInfo.processInfo.environment
         for key in Self.strippedEnvironmentKeys { environment.removeValue(forKey: key) }
-        environment["CLAUDE_CONFIG_DIR"] = home.path
+        // Plain `claude` finds its `~/.claude` login only with no override (the Keychain item name depends on it).
+        environment["CLAUDE_CONFIG_DIR"] = isLive(home) ? nil : home.path
         if let isolationRoot = paths.isolationRoot { environment["HOME"] = isolationRoot.path }
         return .init(executable: executable, arguments: arguments, environment: environment)
     }
@@ -461,6 +518,7 @@ extension ClaudeCodeProfiles {
     func linkSharedHistory(_ id: UUID) -> [String] {
         var problems: [String] = []
         let config = home(id)
+        guard !isLive(config) else { return [] }
         do {
             if !CoreSupport.entryExists(sharedHome) {
                 try fileManager.createDirectory(at: sharedHome, withIntermediateDirectories: true,
@@ -588,8 +646,8 @@ extension ClaudeCodeProfiles {
 
     /// Names the config dir that plain `claude` should use; empty when there is no default.
     func writeActive(_ id: UUID?, config: URL? = nil) throws {
-        try CoreSupport.atomicWrite(Data((config?.path ?? id.map { home($0).path } ?? "").utf8), to: activeFile,
-                                    fileManager: fileManager)
+        let path = (config ?? id.map(home)).map { isLive($0) ? "" : $0.path } ?? ""
+        try CoreSupport.atomicWrite(Data(path.utf8), to: activeFile, fileManager: fileManager)
     }
 
     private var shellRCFiles: [URL] {
@@ -833,7 +891,7 @@ extension ClaudeCodeProfiles {
             status = fresh
         }
         var tier: String?
-        if let data = Self.boundedRead(config.appending(path: ".claude.json")),
+        if let data = Self.boundedRead(configFile(config)),
            let identity = try? JSON(data: data) {
             let account = identity["oauthAccount"]
             usage.email = usage.email ?? account["emailAddress"].string
