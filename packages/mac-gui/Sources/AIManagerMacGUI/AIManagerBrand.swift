@@ -447,6 +447,8 @@ final class AIManagerStatusItemController: NSObject {
   private var appearance: NSAppearance?
   /// What the status item last drew; an unchanged label skips the image and tooltip rebuild.
   private var statusLabelKey: String?
+  /// The tooltip text; the button holds it only while the popover is closed.
+  private var statusToolTip: String?
   private var statusGroups: [[MenuBarAccountSnapshot]] = []
   /// nil while idle; the spinner's step while background work runs.
   private(set) var spinnerPhase: Int?
@@ -604,7 +606,9 @@ final class AIManagerStatusItemController: NSObject {
     statusLabelKey = key
     statusGroups = snapshot.statusAccountGroups
     drawStatusImage()
-    button.toolTip = description.isEmpty ? applicationName : description
+    statusToolTip = description.isEmpty ? applicationName : description
+    // A tooltip set while the popover shows (or while it is visible) can stay stuck on screen.
+    if !popover.isShown { button.toolTip = statusToolTip }
     button.setAccessibilityLabel(
       description.isEmpty ? applicationName : applicationName + ", " + description)
   }
@@ -657,6 +661,8 @@ final class AIManagerStatusItemController: NSObject {
       return
     }
     guard let button = statusItem.button else { return }
+    // Clearing the tooltip removes a visible one; AppKit leaves it floating once the popover opens.
+    button.toolTip = nil
     installPopoverHost()
     resizePopover()
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -685,5 +691,6 @@ extension AIManagerStatusItemController: NSPopoverDelegate {
   func popoverDidClose(_ notification: Notification) {
     store.clockView = nil
     popover.contentViewController = nil
+    statusItem.button?.toolTip = statusToolTip
   }
 }
