@@ -9,7 +9,8 @@ enum DefaultsChanges {
         func values() -> [NSObject?] { keys.map { defaults.object(forKey: $0) as? NSObject } }
         return Deferred {
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: defaults)
-                .debounce(for: .zero, scheduler: DispatchQueue.main)
+                // RunLoop, not the main queue: a nested run loop inside a main-queue block (the window contract) still delivers.
+                .debounce(for: .zero, scheduler: RunLoop.main)
                 .map { _ in values() }
                 .prepend(values())
                 .removeDuplicates()
