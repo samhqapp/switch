@@ -22,7 +22,7 @@ final class ClaudeCostScanTests: XCTestCase {
             path: "ClaudeCostScanTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         projects = root.appending(path: "projects/-proj", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
-        cacheURL = root.appending(path: "cache/claude-cost.json")
+        cacheURL = ClaudeCostScanner.cacheURL(in: root)
     }
 
     override func tearDownWithError() throws {
@@ -237,8 +237,6 @@ final class ClaudeCostScanTests: XCTestCase {
         let first = try await scanner(rates: ["claude-sonnet-4-5": sonnet]).daily(now: now)
         let permissions = try FileManager.default.attributesOfItem(atPath: cacheURL.path)[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cacheURL)) as? [String: Any])
-        XCTAssertEqual(object["version"] as? Int, ClaudeCostScanner.cacheVersion)
         // Repricing from the cached events: a different rate changes the cost without re-reading.
         let cheaper = ModelRate(input: 1, output: 1)
         let second = scanner(rates: ["claude-sonnet-4-5": cheaper])
@@ -247,6 +245,85 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(parsedSecond, 0)
         XCTAssertNotEqual(first.first?.costUSD, repriced.first?.costUSD)
         XCTAssertEqual(try XCTUnwrap(repriced.first?.costUSD), 1500.0 / 1e6, accuracy: 1e-12)
+    }
+
+    func testActivityHistoryAndSessionsShareRecordsAcrossWindowsAndRestart() async throws {
+        try write([line(id: "recent"), line("2026-03-05T10:00:00Z", id: "same-file")])
+        let old = try write([line("2026-01-01T10:00:00Z", id: "older")], to: "older.jsonl")
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-68 * 86_400)], ofItemAtPath: old.path)
+        let scan = scanner()
+        let daily = try await scan.daily(now: now)
+        XCTAssertEqual(daily.map(\.date), ["2026-03-05", "2026-03-10"])
+        let history = await scan.history(now: now) { _ in "first-owner" }
+        XCTAssertEqual(history.map(\.day), ["2026-01-01", "2026-03-05", "2026-03-10"])
+        _ = try await scan.daily(now: now)
+
+        let restarted = scanner()
+        _ = try await restarted.daily(now: now)
+        let firstDecodes = await restarted.cacheRecordsDecoded
+        XCTAssertEqual(firstDecodes, 1, "The 30-day view reads only the recent SQLite record after restart.")
+        _ = await restarted.history(now: now) { _ in "first-owner" }
+        let yearDecodes = await restarted.cacheRecordsDecoded
+        XCTAssertEqual(yearDecodes, 2, "The older SQLite record survives a 30-day refresh.")
+        _ = try await restarted.daily(now: now)
+        let sessions = await restarted.daySessions(day: "2026-01-01")
+        XCTAssertEqual(sessions.map(\.tokens), [1500])
+        let reassigned = await restarted.history(now: now) { _ in "new-owner" }
+        XCTAssertEqual(reassigned.map(\.accountID), Array(repeating: "new-owner", count: 3))
+        _ = await restarted.history(days: 7, now: now)
+        let oneDay = await restarted.history(days: 1, now: now)
+        XCTAssertEqual(oneDay.map(\.day), ["2026-03-10"])
+        let finalDecodes = await restarted.cacheRecordsDecoded
+        let finalParses = await restarted.filesParsed
+        XCTAssertEqual(finalDecodes, yearDecodes, "No second load decodes a stored record.")
+        XCTAssertEqual(finalParses, 0, "No view reopens an unchanged source log.")
+    }
+
+    func testFailedMigrationKeepsLegacyCacheAndCorruptCacheRebuilds() async throws {
+        let fm = FileManager.default
+        let old = root.appending(path: "claude-cost-cache.json")
+        let linked = root.appending(path: "claude-history.json")
+        try Data("old".utf8).write(to: old)
+        try fm.createSymbolicLink(at: linked, withDestinationURL: old)
+        try fm.createDirectory(at: cacheURL, withIntermediateDirectories: true)
+        try write([line()])
+        let scan = ClaudeCostScanner(roots: [projects], cacheURL: cacheURL, legacyCacheURLs: [old, linked, projects],
+                                     pricing: { [:] }, calendar: utc)
+        _ = try await scan.daily(now: now)
+        XCTAssertTrue(fm.fileExists(atPath: old.path))
+        try fm.removeItem(at: cacheURL)
+        try CoreSupport.atomicWrite(Data("corrupt".utf8), to: cacheURL, fileManager: fm)
+        _ = try await scan.daily(now: now)
+        XCTAssertFalse(fm.fileExists(atPath: old.path))
+        XCTAssertTrue(CoreSupport.entryExists(linked))
+        XCTAssertTrue(fm.fileExists(atPath: projects.path))
+        let fresh = scanner()
+        let daily = try await fresh.daily(now: now)
+        let decoded = await fresh.cacheRecordsDecoded
+        XCTAssertEqual(daily.first?.inputTokens, 1000)
+        XCTAssertEqual(decoded, 1)
+    }
+
+    func testCacheBudgetEvictsOldestAndSkipsOversizedReplacement() throws {
+        let store = try ClaudeUsageStore(url: cacheURL, maximumPayloadBytes: 10)
+        let payload = Data(repeating: 42, count: 4)
+        try store.update(pruneBefore: nil) {
+            for (path, date) in [("newest", 3.0), ("oldest", 1.0), ("middle", 2.0)] {
+                try store.write(path: path, size: 4, mtime: date, data: payload)
+            }
+        }
+        XCTAssertNil(try store.read(path: "oldest", size: 4, mtime: 1))
+        XCTAssertEqual(try store.read(path: "middle", size: 4, mtime: 2), payload)
+        XCTAssertEqual(try store.read(path: "newest", size: 4, mtime: 3), payload)
+
+        try store.update(pruneBefore: nil) {
+            try store.write(path: "newest", size: 11, mtime: 4, data: Data(repeating: 42, count: 11))
+            try store.write(path: "another", size: 4, mtime: 5, data: payload)
+        }
+        XCTAssertNil(try store.read(path: "newest", size: 4, mtime: 3))
+        XCTAssertNil(try store.read(path: "newest", size: 11, mtime: 4))
+        XCTAssertEqual(try store.read(path: "middle", size: 4, mtime: 2), payload)
+        XCTAssertEqual(try store.read(path: "another", size: 4, mtime: 5), payload)
     }
 
     func testOversizeLineSkippedAndSymlinkedRootsCountOnce() async throws {

@@ -61,4 +61,4 @@ CFFIXED_USER_HOME="$test_root/home" \
 CODEX_HOME="$test_root/codex-home" \
 AI_MANAGER_ROOT="$test_root/manager" \
 TMPDIR="$test_root/tmp" \
-  "$output_path"
+  "$output_path" "$@"

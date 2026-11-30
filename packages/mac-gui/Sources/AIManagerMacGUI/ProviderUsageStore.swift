@@ -224,33 +224,18 @@ enum ProviderUsageCache {
     })
   }
 
+  @discardableResult
+  static func saveLatest(_ usage: [UUID: ProviderUsage], to url: URL) -> DispatchGroup {
+    SnapshotFileWriter.shared.submit(to: url) { try save(usage, to: url) }
+  }
+
   /// Owner-private (0600) and atomic: the bytes go to a private temporary file, then replace.
   static func save(_ usage: [UUID: ProviderUsage], to url: URL) throws {
-    let fileManager = FileManager.default
-    try fileManager.createDirectory(
-      at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let data = try encoder.encode(File(usage: Dictionary(
       uniqueKeysWithValues: usage.map { ($0.key.uuidString, $0.value) })))
-    let temporary = url.deletingLastPathComponent()
-      .appending(path: ".provider-usage-cache-\(UUID().uuidString).tmp")
-    guard fileManager.createFile(
-      atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-      throw CocoaError(.fileWriteUnknown)
-    }
-    do {
-      if fileManager.fileExists(atPath: url.path) {
-        _ = try fileManager.replaceItemAt(url, withItemAt: temporary)
-      } else {
-        try fileManager.moveItem(at: temporary, to: url)
-      }
-      try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    } catch {
-      try? fileManager.removeItem(at: temporary)
-      throw error
-    }
+    try PrivateFiles.write(data, to: url)
   }
 
   /// Runs `operation` and fails with a timeout error when it takes longer than `seconds`.

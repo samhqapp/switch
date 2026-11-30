@@ -357,7 +357,7 @@ public struct ProviderChartSource: Sendable {
 public struct UsageHistorySources: Sendable {
     /// The activity ledger: Codex account/day totals and shared-home transcript days.
     public var ledger: CodexUsageStatisticsCache?
-    /// Claude Code logs. Use a cache file apart from the 30 day cost scan.
+    /// Claude Code logs, shared with the activity card.
     public var claude: ClaudeCostScanner?
     /// Claude profile id -> its config folder. A log is attributed to a profile only when its real
     /// path lies inside that folder, which is not the case for profiles that link to shared history.
@@ -396,18 +396,25 @@ public actor UsageHistory {
         var turns: [MajorsSpend.Entry]
     }
 
-    private let sources: UsageHistorySources
+    private var sources: UsageHistorySources
+    private let droidScanner: DroidSessionScanner
     private var grokFiles: [String: GrokFile] = [:]
-    private var attributionAccounts: [String: [String]]
+    private var grokRoot: URL?
+    private(set) var grokFilesParsed = 0
 
-    public init(sources: UsageHistorySources) {
+    public init(sources: UsageHistorySources, droidScanner: DroidSessionScanner = DroidSessionScanner()) {
         self.sources = sources
-        self.attributionAccounts = sources.accounts
+        self.droidScanner = droidScanner
+    }
+
+    public func updateSources(_ sources: UsageHistorySources) {
+        self.sources = sources
     }
 
     /// The last 365 UTC days. Unchanged logs are served from caches, so a repeat call reads only
     /// stat data and the ledger. Run it off the main actor; a first call may parse logs.
     public func snapshot(now: Date = Date()) async -> UsageHistorySnapshot {
+        let sources = self.sources
         let today = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)))
         let start = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)) - Self.windowDays + 1)
         var points: [UsageHistoryPoint] = []
@@ -415,16 +422,18 @@ public actor UsageHistory {
         // From the start of yesterday (UTC): local midnight is never further back in any time zone.
         let firstQuarter = Int64((now.timeIntervalSince1970 / 86_400).rounded(.down) - 1) * 96
         var unavailable: [String] = []
-        do { try await loadHistoricalAccounts() } catch { unavailable.append("history-accounts") }
+        var attributionAccounts = sources.accounts
+        do { attributionAccounts = try await historicalAccounts(sources) } catch { unavailable.append("history-accounts") }
 
         if let ledger = sources.ledger {
             do {
-                points += try await ledgerPoints(ledger, from: start, through: today)
+                points += try await ledgerPoints(ledger, from: start, through: today, pricing: sources.pricing)
             } catch {
                 unavailable.append("ledger")
             }
             do {
-                slots += try await ledgerSlots(ledger, from: firstQuarter, through: Int64(now.timeIntervalSince1970 / 900))
+                slots += try await ledgerSlots(ledger, from: firstQuarter, through: Int64(now.timeIntervalSince1970 / 900),
+                                               pricing: sources.pricing)
             } catch {
                 unavailable.append("ledger-hours")
             }
@@ -451,7 +460,7 @@ public actor UsageHistory {
             slots += grok.slots
         }
         if let sessions = sources.droidSessions {
-            points += await droidPoints(sessions, start: start, now: now)
+            points += await droidPoints(sessions, start: start, pricing: sources.pricing)
         }
         var nativeByKey: [String: RetainedHistoryPoint] = [:]
         for point in points where point.service != ProviderID.codex.rawValue {
@@ -494,16 +503,18 @@ public actor UsageHistory {
         return UsageHistorySnapshot(points: points, today: today, unavailableSources: unavailable, slots: slots)
     }
 
-    private func loadHistoricalAccounts() async throws {
-        guard let ledger = sources.ledger else { return }
+    private func historicalAccounts(_ sources: UsageHistorySources) async throws -> [String: [String]] {
+        var accounts = sources.accounts
+        guard let ledger = sources.ledger else { return accounts }
         let archived = try await ledger.usageHistoryAccounts()
         for account in archived {
             let service = account.providerID.rawValue
             let id = account.id.uuidString.lowercased()
-            if !attributionAccounts[service, default: []].contains(id) {
-                attributionAccounts[service, default: []].append(id)
+            if !accounts[service, default: []].contains(id) {
+                accounts[service, default: []].append(id)
             }
         }
+        return accounts
     }
 
     static func validService(_ service: String) -> Bool {
@@ -564,7 +575,8 @@ public actor UsageHistory {
 
     // MARK: Sources
 
-    private func ledgerPoints(_ ledger: CodexUsageStatisticsCache, from start: String, through end: String)
+    private func ledgerPoints(_ ledger: CodexUsageStatisticsCache, from start: String, through end: String,
+                              pricing: ClaudeCostScanner.Pricing?)
         async throws -> [UsageHistoryPoint] {
         let service = ProviderID.codex.rawValue
         var points = try await ledger.accountDays(from: start, through: end).map {
@@ -572,7 +584,7 @@ public actor UsageHistory {
         }
         let threads = try await ledger.threadDays(from: start, through: end)
         var rates: [String: ModelRate] = [:]
-        if let pricing = sources.pricing, threads.contains(where: { $0.model != nil && $0.input + $0.output > 0 }) {
+        if let pricing, threads.contains(where: { $0.model != nil && $0.input + $0.output > 0 }) {
             rates = await pricing()
         }
         var table = ModelRateTable(rates)
@@ -586,11 +598,12 @@ public actor UsageHistory {
     }
 
     /// Codex transcript tokens per 15-minute slot. Account totals have no slots.
-    private func ledgerSlots(_ ledger: CodexUsageStatisticsCache, from first: Int64, through last: Int64)
+    private func ledgerSlots(_ ledger: CodexUsageStatisticsCache, from first: Int64, through last: Int64,
+                             pricing: ClaudeCostScanner.Pricing?)
         async throws -> [UsageSlotPoint] {
         let rows = try await ledger.threadQuarters(from: first, through: last)
         var rates: [String: ModelRate] = [:]
-        if let pricing = sources.pricing, rows.contains(where: { $0.model != nil && $0.input + $0.output > 0 }) {
+        if let pricing, rows.contains(where: { $0.model != nil && $0.input + $0.output > 0 }) {
             rates = await pricing()
         }
         var table = ModelRateTable(rates)
@@ -626,7 +639,10 @@ public actor UsageHistory {
     /// Codex threads from the ledger, Claude Code logs, Grok Build sessions. Sources that keep no
     /// per-session data (provider charts, account totals) add none. Run it off the main actor.
     public func daySessions(day: String) async -> [UsageDaySession] {
-        try? await loadHistoricalAccounts()
+        let sources = self.sources
+        let root = sources.grokSessions?.resolvingSymlinksInPath()
+        let grokFiles = root == grokRoot ? self.grokFiles : [:]
+        let attributionAccounts = (try? await historicalAccounts(sources)) ?? sources.accounts
         var sessions: [UsageDaySession] = []
         if let ledger = sources.ledger, let rows = try? await ledger.threadSessions(day: day) {
             var rates: [String: ModelRate] = [:]
@@ -663,7 +679,7 @@ public actor UsageHistory {
                                 tokens: $0.tokens, costUSD: $0.costUSD)
             }
         }
-        if let root = sources.grokSessions?.resolvingSymlinksInPath().path {
+        if let root = root?.path {
             var seen = Set<String>()
             struct Sum { var tokens: Int64 = 0; var cost: Double?; var start = Date.distantFuture; var models: [String: Int64] = [:] }
             for path in grokFiles.keys.sorted() {
@@ -686,8 +702,8 @@ public actor UsageHistory {
         }
         if let root = sources.droidSessions, let first = Self.epochDay(day) {
             let from = Date(timeIntervalSince1970: Double(first) * 86_400)
-            let found = DroidUsage.sessions(in: root, from: from, to: from.addingTimeInterval(86_400))
-            var table = await droidRates(for: found)
+            let found = await droidScanner.sessions(in: root, from: from, to: from.addingTimeInterval(86_400))
+            var table = await droidRates(for: found, pricing: sources.pricing)
             sessions += found.map {
                 UsageDaySession(id: "droid:" + $0.id, service: ProviderID.droid.rawValue, project: $0.project,
                                 model: $0.model, start: $0.modified, tokens: $0.tokens,
@@ -701,18 +717,15 @@ public actor UsageHistory {
         }.sorted { ($1.tokens, $0.id) < ($0.tokens, $1.id) }
     }
 
-    private func droidRates(for sessions: [DroidSession]) async -> ModelRateTable {
-        guard let pricing = sources.pricing, sessions.contains(where: { $0.model != nil }) else { return ModelRateTable([:]) }
+    private func droidRates(for sessions: [DroidSession], pricing: ClaudeCostScanner.Pricing?) async -> ModelRateTable {
+        guard let pricing, sessions.contains(where: { $0.model != nil }) else { return ModelRateTable([:]) }
         return ModelRateTable(await pricing())
     }
 
-    /// ponytail: a session's tokens all land on its last-active day (Droid stores per-session totals
-    /// only); split by message timestamps if multi-day sessions skew the chart. Files are re-read on
-    /// every load (about 550 small ones); cache by size and date like Grok if that gets slow.
-    private func droidPoints(_ root: URL, start: String, now: Date) async -> [UsageHistoryPoint] {
+    private func droidPoints(_ root: URL, start: String, pricing: ClaudeCostScanner.Pricing?) async -> [UsageHistoryPoint] {
         guard let first = Self.epochDay(start) else { return [] }
-        let found = DroidUsage.sessions(in: root, from: Date(timeIntervalSince1970: Double(first) * 86_400))
-        var table = await droidRates(for: found)
+        let found = await droidScanner.sessions(in: root, from: Date(timeIntervalSince1970: Double(first) * 86_400))
+        var table = await droidRates(for: found, pricing: pricing)
         var sums: [String: UsageHistoryPoint] = [:]
         for session in found {
             let day = ClaudeCostScanner.utcDayName(Int((session.modified.timeIntervalSince1970 / 86_400).rounded(.down)))
@@ -750,13 +763,16 @@ public actor UsageHistory {
                 guard let modified = values?.contentModificationDate, modified >= since,
                       let size = values?.fileSize, size < 200_000_000 else { continue }
                 let path = url.resolvingSymlinksInPath().path
+                guard live[path] == nil else { continue }
                 if let known = grokFiles[path], known.size == size, known.modified == modified {
                     live[path] = known
                 } else {
+                    grokFilesParsed += 1
                     live[path] = GrokFile(size: size, modified: modified, turns: GrokBuildUsage.turns(in: url))
                 }
             }
         }
+        grokRoot = root
         grokFiles = live
         var seen = Set<String>()
         var sums: [String: UsageHistoryPoint] = [:]

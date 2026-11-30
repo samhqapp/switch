@@ -108,16 +108,16 @@ struct QuotaNotificationStore: Codable, Equatable, Sendable {
     (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
   }
 
+  @discardableResult
+  func saveLatest(to url: URL) -> DispatchGroup {
+    SnapshotFileWriter.shared.submit(to: url) { try save(to: url) }
+  }
+
   /// Owner-private (0600) and atomic.
   func save(to url: URL) throws {
-    let fileManager = FileManager.default
-    try fileManager.createDirectory(
-      at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700])
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
-    try encoder.encode(self).write(to: url, options: .atomic)
-    try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    try PrivateFiles.write(encoder.encode(self), to: url)
   }
 }
 

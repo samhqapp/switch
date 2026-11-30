@@ -96,4 +96,43 @@ final class DroidUsageTests: XCTestCase {
                      "Codex transcripts stay covered by the ledger's account totals")
         XCTAssertEqual(UsageHistory.sharedService("shared:grok-build"), "grok-build")
     }
+
+    func testCardOverviewAndDaySheetOnlyReadChangedDroidFiles() async throws {
+        try write("recent", tokens: [20, 0, 0, 0], cwd: "/One")
+        try write("old", tokens: [30, 0, 0, 0], age: 40 * 86_400, cwd: "/Old")
+        let scanner = DroidSessionScanner()
+        var sources = UsageHistorySources(droidSessions: root, accounts: ["droid": [account]])
+        let history = UsageHistory(sources: sources, droidScanner: scanner)
+        let card = await scanner.sessions(in: root, from: now.addingTimeInterval(-30 * 86_400))
+        XCTAssertEqual(card.map(\.tokens), [20])
+        let year = await history.snapshot(now: now)
+        XCTAssertEqual(year.points.map(\.tokens).reduce(0, +), 50)
+        let day = await history.daySessions(day: "2026-03-09")
+        XCTAssertEqual(day.map(\.project), ["/One"])
+        _ = await history.snapshot(now: now)
+        let firstReads = await (scanner.settingsReads, scanner.projectReads)
+        XCTAssertEqual(firstReads.0, 2)
+        XCTAssertEqual(firstReads.1, 2)
+
+        // Only the transcript header changed. The settings file still carries the same token total.
+        let log = root.appending(path: "-Projects-web/recent.jsonl")
+        try Data(#"{"type":"session_start","cwd":"/Moved"}"#.utf8).write(to: log)
+        sources.accounts = ["droid": [account, "second"]]
+        await history.updateSources(sources)
+        let moved = await history.daySessions(day: "2026-03-09")
+        XCTAssertEqual(moved.map(\.project), ["/Moved"])
+        XCTAssertEqual(moved.map(\.accountID), ["shared:droid"])
+        let headerReads = await (scanner.settingsReads, scanner.projectReads)
+        XCTAssertEqual(headerReads.0, 2)
+        XCTAssertEqual(headerReads.1, 3)
+
+        try write("recent", tokens: [2000, 0, 0, 0])
+        try write("new", tokens: [7, 0, 0, 0])
+        try fileManager.removeItem(at: root.appending(path: "-Projects-web/old.settings.json"))
+        let revised = await history.snapshot(now: now)
+        XCTAssertEqual(revised.points.map(\.tokens).reduce(0, +), 2007)
+        let finalReads = await (scanner.settingsReads, scanner.projectReads)
+        XCTAssertEqual(finalReads.0, 4)
+        XCTAssertEqual(finalReads.1, 3)
+    }
 }

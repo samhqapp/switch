@@ -37,6 +37,14 @@ final class DeletedAccountUsageHistoryTests: XCTestCase {
         return try .init(paths: paths, writerCheck: { _ in .inactive }, providerSpecs: [spec])
     }
 
+    func testConcurrentUsageCacheRequestsShareOneActor() async throws {
+        let manager = try manager()
+        async let first = manager.usageHistoryCache()
+        async let second = manager.usageHistoryCache()
+        let (a, b) = try await (first, second)
+        XCTAssertTrue(a === b, "Route quota samples and retained history through the manager's cache actor")
+    }
+
     func testProviderNumericHistorySurvivesAccountDeletionAndRestart() async throws {
         let manager = try manager()
         let account = try await manager.addProviderAccount(providerID: ProviderID(rawValue: "test-history"),

@@ -457,38 +457,52 @@ public actor ClaudeCostScanner {
     }
 
     private struct HistoryMemo {
-        var signature: [String]
+        var files: [Found]
+        var accounts: [String?]
         var day: Int
+        var first: Int
         var builtAt: Date
         var unpriced: Bool
         var rows: [ClaudeHistoryRow]
         var slots: [ClaudeHistoryRow]
     }
 
-    private var historyCache: CacheFile?
     private var historyMemo: HistoryMemo?
-
-    private struct CacheFile: Codable {
-        var version: Int
-        var files: [String: FileRecord]
-    }
-
-    /// 2: events carry their session ID and records their per-session working directories.
-    static let cacheVersion = 2
-
-    private let roots: [URL]
-    private let cacheURL: URL
+    private var records: [String: FileRecord] = [:]
+    private var pendingWrites = Set<String>()
+    private var lastPruned: Double?
+    private let rootProvider: @Sendable () -> [URL]
+    private var profileHomes: [URL] = []
+    private let cacheURL: URL?
+    private var legacyCacheURLs: [URL]
     private let pricing: Pricing
     private let calendar: Calendar
     /// Files parsed (not served from the cache) over this scanner's life.
     private(set) var filesParsed = 0
+    private(set) var cacheRecordsDecoded = 0
 
-    public init(roots: [URL] = ClaudeCostScanner.defaultRoots(), cacheURL: URL,
+    public init(roots: [URL], cacheURL: URL?, legacyCacheURLs: [URL] = [],
                 pricing: @escaping Pricing, calendar: Calendar = .current) {
-        self.roots = roots
+        self.init(rootProvider: { roots }, cacheURL: cacheURL, legacyCacheURLs: legacyCacheURLs,
+                  pricing: pricing, calendar: calendar)
+    }
+
+    public init(rootProvider: @escaping @Sendable () -> [URL] = { ClaudeCostScanner.defaultRoots() },
+                cacheURL: URL?, legacyCacheURLs: [URL] = [],
+                pricing: @escaping Pricing, calendar: Calendar = .current) {
+        self.rootProvider = rootProvider
         self.cacheURL = cacheURL
+        self.legacyCacheURLs = legacyCacheURLs
         self.pricing = pricing
         self.calendar = calendar
+    }
+
+    public static func cacheURL(in applicationSupport: URL) -> URL {
+        applicationSupport.appending(path: "cache/claude-usage.sqlite")
+    }
+
+    public func setProfileHomes(_ homes: [URL]) {
+        profileHomes = homes
     }
 
     /// `projects/` dirs of `$CLAUDE_CONFIG_DIR` (comma list), `$XDG_CONFIG_HOME/claude` and
@@ -521,30 +535,8 @@ public actor ClaudeCostScanner {
     public func daily(days: Int = 30, now: Date = Date()) async throws -> [ClaudeDailyCost] {
         let today = calendar.startOfDay(for: now)
         let since = calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: today) ?? today
-        var cache = loadCache()
-        let parsedBefore = filesParsed
-        var next: [String: FileRecord] = [:]
-        let parser = ClaudeLogParser()
-        var events: [ClaudeUsageEvent] = []
-
-        for file in discover() where file.mtime >= since.timeIntervalSince1970 {
-            if let record = cache.files[file.path], record.size == file.size, record.mtime == file.mtime {
-                next[file.path] = record
-            } else {
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: [.mappedIfSafe])
-                else { continue }
-                filesParsed += 1
-                next[file.path] = FileRecord(size: file.size, mtime: file.mtime, data: data, parser: parser)
-            }
-            events += next[file.path]?.events ?? []
-        }
-        // ponytail: records outside this window are dropped, so a shorter `days` call trims the
-        // cache; keep a union with a 35 day purge if two windows alternate.
-        if filesParsed != parsedBefore || Set(next.keys) != Set(cache.files.keys) {
-            cache.files = next
-            saveCache(cache)
-        }
-
+        let files = refresh(since: since.timeIntervalSince1970, now: now)
+        let events = files.flatMap { records[$0.path]?.events ?? [] }
         let kept = Self.dedup(events).filter { $0.time >= since }
         var table = ModelRateTable([:])
         if kept.contains(where: { $0.costUSD == nil && $0.model != nil && $0.model != "<synthetic>" }) {
@@ -553,13 +545,10 @@ public actor ClaudeCostScanner {
         return aggregate(kept, table: &table)
     }
 
-    /// Usage per UTC day, model and project for the last `days` days (today included). Give this
-    /// scanner its own `cacheURL`: it keeps files up to a year old, which would trim the 30 day cache.
+    /// Usage per UTC day, model and project for the last `days` days (today included).
     /// `account` maps a log file's real path to the account whose own home holds it, nil for shared
     /// homes. Parsing stays incremental (unchanged files are served from the cache, and an unchanged
     /// file set returns the previous rows), and no message text is kept.
-    /// ponytail: the cache holds every event of the window as JSON; store per-day sums instead if
-    /// it grows past tens of megabytes.
     public func history(days: Int = 365, now: Date = Date(),
                         account: (String) -> String? = { _ in nil }) async -> [ClaudeHistoryRow] {
         await historyWithSlots(days: days, now: now, account: account).days
@@ -572,41 +561,19 @@ public actor ClaudeCostScanner {
         let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
         let first = today - (max(days, 1) - 1)
         let since = Double(first) * 86_400
-        let files = discover().filter { $0.mtime >= since }
-        let signature = files.map { "\($0.path)\0\($0.size)\0\($0.mtime)" }
-        if let memo = historyMemo, memo.signature == signature, memo.day == today,
+        let files = refresh(since: since, now: now)
+        let accounts = files.map { account($0.path) }
+        if let memo = historyMemo, memo.files == files, memo.accounts == accounts, memo.day == today, memo.first == first,
            !memo.unpriced || now.timeIntervalSince(memo.builtAt) < 30 * 60 { return (memo.rows, memo.slots) }
-
-        var cache = historyCache ?? loadCache()
-        var next: [String: FileRecord] = [:]
-        let parser = ClaudeLogParser()
-        var parsedAny = false
-        for file in files {
-            if let record = cache.files[file.path], record.size == file.size, record.mtime == file.mtime,
-               record.project != nil {
-                next[file.path] = record
-            } else {
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: [.mappedIfSafe])
-                else { continue }
-                filesParsed += 1
-                parsedAny = true
-                next[file.path] = FileRecord(size: file.size, mtime: file.mtime, data: data, parser: parser)
-            }
-        }
-        if parsedAny || Set(next.keys) != Set(cache.files.keys) {
-            cache.files = next
-            saveCache(cache)
-        }
-        historyCache = cache
 
         var origins: [(project: String, account: String?)] = []
         var events: [ClaudeUsageEvent] = []
         var cwds: [String: String] = [:]
-        for file in files {
-            guard let record = next[file.path] else { continue }
+        for (file, owner) in zip(files, accounts) {
+            guard let record = records[file.path] else { continue }
             let project = record.project.flatMap { $0.isEmpty ? nil : $0 }
                 ?? URL(fileURLWithPath: file.path).deletingLastPathComponent().lastPathComponent
-            origins.append((project, account(file.path)))
+            origins.append((project, owner))
             cwds.merge(record.cwds) { first, _ in first }
             events += record.events.map { var event = $0; event.origin = origins.count - 1; return event }
         }
@@ -657,28 +624,21 @@ public actor ClaudeCostScanner {
             ClaudeHistoryRow(day: String(key.day), model: key.model, project: key.project,
                              accountID: key.account, tokens: sum.tokens, costUSD: sum.cost)
         }
-        historyMemo = HistoryMemo(signature: signature, day: today, builtAt: now, unpriced: unpriced, rows: rows, slots: slots)
+        historyMemo = HistoryMemo(files: files, accounts: accounts, day: today, first: first,
+                                  builtAt: now, unpriced: unpriced, rows: rows, slots: slots)
         return (rows, slots)
     }
 
     /// The sessions (by session ID and working directory) with usage on one UTC day, from the same cache and dedup as
-    /// `history`. Nothing is saved; a log the cache lacks is parsed once for this call.
+    /// `history`.
     public func daySessions(day: String, account: (String) -> String? = { _ in nil }) async -> [ClaudeDaySession] {
         guard let epoch = UsageHistory.epochDay(day) else { return [] }
         let (from, until) = (Double(epoch) * 86_400, Double(epoch + 1) * 86_400)
-        let cache = historyCache ?? loadCache()
-        let parser = ClaudeLogParser()
         var origins: [(id: String, project: String, account: String?)] = []
         var events: [ClaudeUsageEvent] = []
         var cwds: [String: String] = [:]
-        for file in discover() where file.mtime >= from {
-            var record = cache.files[file.path]
-            if record == nil || record?.size != file.size || record?.mtime != file.mtime || record?.project == nil {
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: [.mappedIfSafe])
-                else { continue }
-                record = FileRecord(size: file.size, mtime: file.mtime, data: data, parser: parser)
-            }
-            guard let record else { continue }
+        for file in refresh(since: from, now: nil) {
+            guard let record = records[file.path] else { continue }
             let url = URL(fileURLWithPath: file.path)
             let project = record.project.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingLastPathComponent().lastPathComponent
             origins.append((url.deletingPathExtension().lastPathComponent, project, account(file.path)))
@@ -723,7 +683,7 @@ public actor ClaudeCostScanner {
 
     // MARK: Discovery
 
-    private struct Found { var path: String; var size: Int; var mtime: Double }
+    private struct Found: Equatable { var path: String; var size: Int; var mtime: Double }
 
     /// Every `*.jsonl` under the roots, symlinks followed, one entry per real path, path-sorted.
     private func discover() -> [Found] {
@@ -747,31 +707,74 @@ public actor ClaudeCostScanner {
                 }
             }
         }
-        for root in roots { walk(Self.projectsDirectory(root) ?? root) }
+        for root in rootProvider() { walk(Self.projectsDirectory(root) ?? root) }
+        for home in profileHomes { walk(home.appending(path: "projects", directoryHint: .isDirectory)) }
         return files.values.sorted { $0.path < $1.path }
     }
 
     // MARK: Cache
 
-    private func loadCache() -> CacheFile {
-        guard let data = try? Data(contentsOf: cacheURL),
-              let cache = try? JSONDecoder().decode(CacheFile.self, from: data),
-              cache.version == Self.cacheVersion else { return CacheFile(version: Self.cacheVersion, files: [:]) }
-        return cache
-    }
+    /// Load only the requested range. A short view never evicts another view's records inside the year.
+    private func refresh(since: Double, now: Date?) -> [Found] {
+        let yearStart = (((now ?? Date()).timeIntervalSince1970 / 86_400).rounded(.down) - 364) * 86_400
+        let cutoff = min(since, now == nil ? (lastPruned ?? yearStart) : yearStart)
+        let found = discover().filter { $0.mtime >= cutoff }
+        let paths = Set(found.map(\.path))
+        records = records.filter { paths.contains($0.key) }
+        pendingWrites.formIntersection(paths)
 
-    private func saveCache(_ cache: CacheFile) {
-#if os(Windows)
-        guard let data = try? JSONEncoder().encode(cache) else { return }
-        try? CoreSupport.atomicWrite(data, to: cacheURL, fileManager: .default)
-#else
-        guard let data = try? JSONEncoder().encode(cache) else { return }
-        try? FileManager.default.createDirectory(
-            at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        guard (try? data.write(to: cacheURL, options: .atomic)) != nil else { return }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
-#endif
+        legacyCacheURLs = legacyCacheURLs.filter { url in
+            guard url.standardizedFileURL != cacheURL?.standardizedFileURL,
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+            return values.isRegularFile == true && values.isSymbolicLink != true
+        }
+        let requested = found.filter { $0.mtime >= since }
+        let loading = legacyCacheURLs.isEmpty ? requested : found
+        let changed = loading.filter { file in
+            records[file.path]?.mtime != file.mtime || records[file.path]?.size != file.size
+        }
+        guard !changed.isEmpty || !pendingWrites.isEmpty || cutoff != lastPruned else {
+            return requested
+        }
+        let store = cacheURL.flatMap { try? ClaudeUsageStore(url: $0) }
+        let parser = ClaudeLogParser()
+        for file in changed {
+            if let data = try? store?.read(path: file.path, size: file.size, mtime: file.mtime) {
+                cacheRecordsDecoded += 1
+                if let record = try? JSONDecoder().decode(FileRecord.self, from: data) {
+                    records[file.path] = record
+                    pendingWrites.remove(file.path)
+                    continue
+                }
+            }
+            records.removeValue(forKey: file.path)
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: .mappedIfSafe) else { continue }
+            filesParsed += 1
+            records[file.path] = FileRecord(size: file.size, mtime: file.mtime, data: data, parser: parser)
+            if cacheURL != nil { pendingWrites.insert(file.path) }
+        }
+        if let store {
+            if store.rebuilt { pendingWrites.formUnion(records.keys) }
+            do {
+                try store.update(pruneBefore: cutoff != lastPruned ? cutoff : nil) {
+                    for path in pendingWrites {
+                        guard let record = records[path] else { continue }
+                        try store.write(path: path, size: record.size, mtime: record.mtime, data: JSONEncoder().encode(record))
+                    }
+                }
+                pendingWrites.removeAll()
+                lastPruned = cutoff
+                if !legacyCacheURLs.isEmpty, !loading.isEmpty, loading.allSatisfy({ records[$0.path] != nil }) {
+                    legacyCacheURLs.removeAll(where: ClaudeUsageStore.removeLegacyFile)
+                }
+            } catch {
+                if store.rebuilt { pendingWrites.formUnion(records.keys) }
+                // The source logs still answer this query. Retry the pending writes on the next one.
+            }
+        } else if cacheURL == nil {
+            lastPruned = cutoff
+        }
+        return requested.filter { records[$0.path] != nil }
     }
 
     // MARK: Dedup and aggregation
