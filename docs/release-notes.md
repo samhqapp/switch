@@ -1,6 +1,24 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.11 updates itself, uses much less memory, and shows token history for every
+provider.
+
+- Automatic updates. Pick Check for Updates… in the app menu, or turn on automatic
+  install in Settings. If you have 3.10.0, install 3.11.0 by hand once; after that,
+  updates come inside the app.
+- Much lower memory: about 47 MB, down from 365 MB or more. No more CPU spikes in the
+  background.
+- Token history shows input, output, and cache tokens per day for every provider that
+  reports them, not only Claude Code and Droid.
+- All accounts refresh their usage again, including accounts hidden from the menu bar.
+- Droid shows Sign in again when its login has ended.
+- The Conversations page is removed.
+- Rename any account, Settings now uses tabs, and Overview has an At a glance card with
+  usage groups you can reorder with a drag.
+- An optional reminder tells you when a weekly or monthly limit resets soon with usage
+  left (Settings > Notifications).
+
 Switch 3.10 adds a Today view, a cleaner Utilities page, safer account switches, and a
 check for new versions.
 
