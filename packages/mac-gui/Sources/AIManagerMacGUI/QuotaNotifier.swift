@@ -140,8 +140,7 @@ final class QuotaNotifier: NSObject, UNUserNotificationCenterDelegate {
   private func update(_ next: QuotaNotificationStore) {
     guard next != store else { return }
     store = next
-    let url = stateURL
-    Task.detached(priority: .utility) { try? next.save(to: url) }
+    next.saveLatest(to: stateURL)
   }
 
   private func deliver(_ alert: QuotaAlert) async -> Bool {

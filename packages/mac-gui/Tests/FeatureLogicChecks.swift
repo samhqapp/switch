@@ -44,6 +44,7 @@ enum FeatureLogicChecks {
         try notificationEngine()
         try codexWindows()
         try notificationStore()
+        try snapshotSaves()
         try incidentDisplay()
         try chatMarkdown()
         try await statusPoller()
@@ -405,6 +406,31 @@ enum FeatureLogicChecks {
         try expect(pass(&loaded, input([plain(30)])) == [.availableAgain], "Available again was lost across a launch")
         try expect(QuotaNotificationStore.load(from: root.appending(path: "missing.json")) == QuotaNotificationStore(),
                    "A missing state file did not load empty")
+    }
+
+    static func snapshotSaves() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let providerFile = ProviderUsageCache.url(in: home)
+        let quotaFile = QuotaNotificationStore.url(in: home)
+        let account = UUID(), removed = UUID()
+        for revision in 0..<100 {
+            let usage = ProviderUsage(plan: "Plan \(revision)")
+            ProviderUsageCache.saveLatest([account: usage, removed: usage], to: providerFile)
+            QuotaNotificationStore(signInAlerted: ["Alert \(revision)", removed.uuidString]).saveLatest(to: quotaFile)
+        }
+        let usage = [account: ProviderUsage(plan: "Last plan")]
+        let quota = QuotaNotificationStore(signInAlerted: [account.uuidString])
+        let providerSaved = ProviderUsageCache.saveLatest(usage, to: providerFile)
+        let quotaSaved = quota.saveLatest(to: quotaFile)
+        try expect(providerSaved.wait(timeout: .now() + 5) == .success, "The provider cache did not finish saving")
+        try expect(quotaSaved.wait(timeout: .now() + 5) == .success, "The quota state did not finish saving")
+        try expect(ProviderUsageCache.load(from: providerFile) == usage, "The last provider snapshot was lost")
+        try expect(QuotaNotificationStore.load(from: quotaFile) == quota, "The last quota snapshot was lost")
+        for url in [providerFile, quotaFile] {
+            let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+            try expect(mode == 0o600, "A snapshot file is not owner-private")
+        }
     }
 
     // MARK: Provider status

@@ -2272,7 +2272,7 @@ final class AccountViewModel: ObservableObject {
     private func persistProviderUsage() {
         guard let url = providerUsageCacheURL, providerUsageCacheLoaded else { return }
         let snapshot = providerUsage.compactMapValues(\.usage)
-        Task.detached(priority: .utility) { try? ProviderUsageCache.save(snapshot, to: url) }
+        ProviderUsageCache.saveLatest(snapshot, to: url)
     }
 
     private func loadCachedUsage() async {
