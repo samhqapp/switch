@@ -95,6 +95,11 @@ final class LiveLoginDiscoveryTests: XCTestCase {
         try await manager.refreshAccounts(includeDiscoveries: false).status.accounts
     }
 
+    private func first(_ manager: AccountManager) async throws -> AccountRecord {
+        let found = try await accounts(manager)
+        return try XCTUnwrap(found.first)
+    }
+
     private func providers(_ accounts: [AccountRecord]) -> Set<String> {
         Set(accounts.map(\.identity.providerID.rawValue))
     }
@@ -223,4 +228,102 @@ final class LiveLoginDiscoveryTests: XCTestCase {
         let projects = user.appending(path: ".claude/projects")
         XCTAssertNil(try? fm.destinationOfSymbolicLink(atPath: projects.path))
     }
+
+    /// Real `claude` rewrites `~/.claude.json` on start and exit; a probe there would clobber the owner's
+    /// MCP servers and trusted folders. Usage and checks of the in-place login never start it.
+    func testInPlaceClaudeIsNeverStartedByUsageOrCheck() async throws {
+        try liveClaude("claude@example.test")
+        let started = root.appending(path: "claude-started")
+        let config = user.appending(path: ".claude.json")
+        paths.claudeExecutable = try TestCLI.write(
+            "#!/bin/sh\ntouch '\(started.path)'\necho '{}' > '\(config.path)'\nexit 0\n",
+            to: root.appending(path: "fake-claude"), permissions: 0o700)
+        let manager = try manager()
+        let account = try await first(manager)
+        let before = try Data(contentsOf: config)
+        let beforeTree = try fm.contentsOfDirectory(atPath: user.appending(path: ".claude").path).sorted()
+        let usage = try? await manager.readProviderUsage(accountID: account.id, interactive: true)
+        XCTAssertNil(usage, "no login file: usage says why instead of starting claude")
+        let check = await manager.checkAccount(accountID: account.id)
+        XCTAssertEqual(check.verification.state, .verifiedLocally)
+        XCTAssertFalse(fm.fileExists(atPath: started.path), "claude was started on the real ~/.claude")
+        XCTAssertEqual(try Data(contentsOf: config), before)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: user.appending(path: ".claude").path).sorted(), beforeTree)
+    }
+
+    /// Plain `claude` signs in as B, and B is already a saved profile: the in-place card named A goes away
+    /// instead of running B under A's name.
+    func testInPlaceClaudeCardFollowsLiveIdentity() async throws {
+        try liveClaude("a@example.test")
+        let manager = try manager()
+        let accountA = try await first(manager)
+        try liveClaude("b@example.test")
+        var found = try await accounts(manager)
+        XCTAssertEqual(found.map(\.id), [accountA.id], "the in-place card keeps its ID")
+        XCTAssertEqual(found.first?.identity.email, "b@example.test", "and follows the live login")
+        // B deleted, then A back live, then B live again: B never returns and no card claims it.
+        _ = try await manager.deleteAccount(accountID: accountA.id)
+        found = try await accounts(manager)
+        XCTAssertTrue(found.isEmpty)
+        try liveClaude("a@example.test")
+        let shownA = try await first(manager)
+        XCTAssertEqual(shownA.identity.email, "a@example.test")
+        try liveClaude("b@example.test")
+        found = try await accounts(manager)
+        XCTAssertTrue(found.isEmpty, "the A card does not run deleted B under A's name")
+    }
+
+    /// Profiles deleted by a build that kept no removal key stay deleted after the update.
+    func testProfileDeletedBeforeUpdateStaysDeleted() async throws {
+        let backups = paths.applicationSupport.appending(path: "claude-code-profiles/backups")
+        let id = UUID()
+        let home = paths.applicationSupport.appending(path: "claude-code-profiles/\(id.uuidString)/config")
+        let old = AccountRecord(
+            id: id, identity: .init(providerID: .claudeCode, email: "old@example.test", userID: "old@example.test",
+                                    accountID: id.uuidString, authMode: .oauth),
+            credentialFile: home, home: home, source: home, importedAt: Date(),
+            verification: .init(state: .verifiedLocally, checkedAt: Date(), detail: ""), credentialDigest: "")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try write(try JSONSerialization.data(withJSONObject: [
+            "accounts": [try JSONSerialization.jsonObject(with: encoder.encode(old))], "pending": [],
+            "accountOrder": []]), backups.appending(path: "\(UUID().uuidString).json"))
+        try write(Data(#"{"accounts":[],"pending":[],"accountOrder":[]}"#.utf8),
+                  paths.applicationSupport.appending(path: "claude-code-profiles/profiles.json"))
+        try liveClaude("old@example.test")
+        let found = try await accounts(try manager())
+        XCTAssertTrue(found.isEmpty, "a profile deleted before the update did not come back")
+    }
+
+    /// A delete writes the removal key before the account leaves the index, and a failed delete takes it back.
+    func testFailedDeleteKeepsLoginAdoptable() async throws {
+        try liveCodex("a@example.test")
+        let manager = try manager()
+        let account = try await first(manager)
+        // The only default needs a replacement, so this delete fails.
+        await XCTAssertThrowsErrorAsync(try await manager.deleteAccount(accountID: account.id))
+        let removed = paths.applicationSupport.appending(path: "provider-accounts/removed-logins.json")
+        let keys = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: removed))) ?? []
+        XCTAssertTrue(keys.isEmpty, "a failed delete leaves no removal key")
+    }
+
+    /// Older builds reject any profile home outside their managed folders, so the in-place account is kept
+    /// out of `profiles.json`: a downgrade still reads every saved profile.
+    func testInPlaceClaudeStaysOutOfProfileIndex() async throws {
+        try liveClaude("claude@example.test")
+        let manager = try manager()
+        let account = try await first(manager)
+        let index = paths.applicationSupport.appending(path: "claude-code-profiles/profiles.json")
+        let text = (try? String(contentsOf: index, encoding: .utf8)) ?? ""
+        XCTAssertFalse(text.contains(account.id.uuidString))
+        let again = try await accounts(try self.manager())
+        XCTAssertEqual(again.map(\.id), [account.id])
+        let snapshot = try await manager.refreshAccounts(includeDiscoveries: false)
+        XCTAssertEqual(snapshot.status.defaultAccountID(for: .claudeCode), account.id)
+    }
+}
+
+private func XCTAssertThrowsErrorAsync(_ body: @autoclosure () async throws -> some Any,
+                                       file: StaticString = #filePath, line: UInt = #line) async {
+    do { _ = try await body(); XCTFail("expected an error", file: file, line: line) } catch {}
 }

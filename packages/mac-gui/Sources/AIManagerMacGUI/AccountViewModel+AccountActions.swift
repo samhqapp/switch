@@ -423,7 +423,7 @@ extension AccountViewModel {
               let account = current.accounts.first(where: { $0.id == accountID }) else { return false }
         // Generic providers and the in-place `~/.claude` login keep their live files; the core only clears the default.
         return account.usesGenericDetail
-            || (account.identity.providerID == .claudeCode && account.autoImported)
+            || (account.identity.providerID == .claudeCode && account.home.lastPathComponent == ".claude")
             || current.defaultAccountID(for: account.identity.providerID) != accountID
             || deletionReplacement(for: accountID) != nil
     }

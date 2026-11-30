@@ -449,8 +449,7 @@ enum ClaudeUsageProbe {
         try CoreSupport.privateDirectory(directory, fileManager: fileManager)
         var env = environment ?? ProcessInfo.processInfo.environment
         for key in ClaudeCodeProfiles.strippedEnvironmentKeys { env.removeValue(forKey: key) }
-        // Plain `~/.claude` runs with no override: its Keychain item name depends on it.
-        if configDir.lastPathComponent != ".claude" { env["CLAUDE_CONFIG_DIR"] = configDir.path }
+        env["CLAUDE_CONFIG_DIR"] = configDir.path
         env["TERM"] = "xterm-256color"
         env["NO_COLOR"] = "1"
 

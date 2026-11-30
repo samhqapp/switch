@@ -98,8 +98,10 @@ extension AccountManager {
         for spec in providerSpecs where spec.style == .files && !skipped.contains(spec.id) {
             if let record = try? providerStore.autoImportLive(spec.id, removed: removed) { added.append(record) }
         }
-        if let record = try? claudeProfiles.adoptLive(removed: removed) { added.append(record) }
-        if let record = try? lock.withLock({ try adoptLiveGrok(removed: removed) }) { added.append(record) }
+        migrateRemovedLogins()
+        // Claude and Grok read the removed list again under their locks, so a delete that lands meanwhile holds.
+        if let record = try? claudeProfiles.adoptLive(removed: { Set(self.removedLogins()) }) { added.append(record) }
+        if let record = try? lock.withLock({ try adoptLiveGrok(removed: Set(removedLogins())) }) { added.append(record) }
         if let record = try? lock.withLock({
             try ensureNoRecovery()
             return try importLiveDroidLogin(removed: removed)
@@ -181,11 +183,50 @@ extension AccountManager {
         return ([droid.identity.email] + [digest]).compactMap { $0 }.map(Self.droidKey)
     }
 
-    func forgetLogins(_ keys: [String]) {
+    /// Adds keys to the removed list; returns the ones that were new.
+    @discardableResult
+    func forgetLogins(_ keys: [String]) -> [String] {
+        let current = Set(removedLogins())
+        let added = Set(keys).subtracting(current)
+        guard !added.isEmpty else { return [] }
+        writeRemovedLogins(current.union(added))
+        return Array(added)
+    }
+
+    func unforgetLogins(_ keys: [String]) {
         guard !keys.isEmpty else { return }
-        let all = Array(Set(removedLogins() + keys)).sorted()
+        writeRemovedLogins(Set(removedLogins()).subtracting(keys))
+    }
+
+    private func writeRemovedLogins(_ all: Set<String>) {
         try? CoreSupport.privateDirectory(removedLoginsURL.deletingLastPathComponent(), fileManager: fileManager)
-        try? CoreSupport.atomicWrite(try encoder.encode(all), to: removedLoginsURL, fileManager: fileManager)
+        try? CoreSupport.atomicWrite(try encoder.encode(all.sorted()), to: removedLoginsURL, fileManager: fileManager)
+    }
+
+    /// Builds before live logins kept no removal key for deleted Claude Code, Codex and Grok accounts.
+    /// Once, on the first run after an update: deleted Claude profiles come from the profile index backups;
+    /// an unsaved live Codex or Grok login counts as deleted, since no record tells "deleted" from
+    /// "never imported" (Advanced Import still adds it). A fresh install has nothing to migrate.
+    func migrateRemovedLogins() {
+        let marker = paths.applicationSupport.appending(path: "provider-accounts/removed-logins-migrated")
+        guard !CoreSupport.entryExists(marker) else { return }
+        let profiles = paths.applicationSupport.appending(path: "claude-code-profiles/profiles.json")
+        if CoreSupport.entryExists(paths.applicationSupport.appending(path: "accounts.json"))
+            || CoreSupport.entryExists(profiles) {
+            var keys = claudeProfiles.deletedEmails().map(ClaudeCodeProfiles.removedKey)
+            let saved = (try? loadRegistry().accounts) ?? []
+            if let codex = provider.inspect(home: paths.defaultHome).identity, codex.isResolved,
+               !saved.contains(where: { provider.sameIdentity($0.identity, codex) }) {
+                keys.append(Self.registryRemovalKey(codex))
+            }
+            if let grok = grokProvider.inspect(home: paths.grokHome).identity, grok.isResolved,
+               !saved.contains(where: { grokProvider.sameIdentity($0.identity, grok) }) {
+                keys.append(Self.registryRemovalKey(grok))
+            }
+            forgetLogins(keys)
+        }
+        try? CoreSupport.privateDirectory(marker.deletingLastPathComponent(), fileManager: fileManager)
+        try? CoreSupport.atomicWrite(Data(), to: marker, fileManager: fileManager)
     }
 
     /// Read-only identity of the login currently in the provider's real home.
