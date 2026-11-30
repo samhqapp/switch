@@ -3,6 +3,16 @@ import Darwin
 
 public enum BackupSchedule: String, Codable, Sendable { case off, daily, weekly }
 
+private extension BackupSchedule {
+    var interval: TimeInterval? {
+        switch self {
+        case .off: return nil
+        case .daily: return 86_400
+        case .weekly: return 604_800
+        }
+    }
+}
+
 public struct BackupSource: Codable, Hashable, Sendable {
     public enum Service: String, Codable, CaseIterable, Sendable { case codex, claude, grok, droid, gemini, copilot, opencode }
     public var id: String
@@ -214,9 +224,19 @@ public actor BackupEngine {
                 return BackupStatus(snapshots: [], state: .waiting(volume), nextDue: nil, lastError: lastError)
             }
             let snapshots = try BackupIO.list(set)
-            let interval: TimeInterval? = set.schedule == .off ? nil : (set.schedule == .daily ? 86_400 : 604_800)
-            let nextDue = interval.map { snapshots.first(where: { !$0.manifest.safety })?.date.addingTimeInterval($0) ?? now }
+            let nextDue = set.schedule.interval.map { snapshots.first(where: { !$0.manifest.safety })?.date.addingTimeInterval($0) ?? now }
             return BackupStatus(snapshots: snapshots, state: .ready, nextDue: nextDue, lastError: lastError)
+        }
+    }
+
+    /// The scheduler only needs the date of the latest non-safety snapshot.
+    public func nextScheduledBackup(for set: BackupSet, now: Date = Date()) async throws -> Date? {
+        guard !set.retired, let interval = set.schedule.interval else { return nil }
+        let set = set.resolved()
+        return try await work {
+            try BackupIO.validate(set)
+            guard BackupIO.missingDestination(set.destination) == nil else { return nil }
+            return try BackupIO.latestBackupDate(set)?.addingTimeInterval(interval) ?? now
         }
     }
 
@@ -398,11 +418,15 @@ private enum BackupIO {
         try noLinks(marker, leafMayBeLink: false)
         return try Data(contentsOf: marker) == Data(setID.uuidString.utf8)
     }
-    static func load(_ folder: URL, setID: UUID) throws -> BackupSnapshot? {
+    private static func manifestURL(_ folder: URL, setID: UUID) throws -> URL? {
         guard try owns(folder, setID: setID) else { return nil }
         let url = folder.appending(path: BackupEngine.manifestName)
         guard CoreSupport.entryExists(url) else { return nil }
         try noLinks(url, leafMayBeLink: false)
+        return url
+    }
+    static func load(_ folder: URL, setID: UUID) throws -> BackupSnapshot? {
+        guard let url = try manifestURL(folder, setID: setID) else { return nil }
         var manifest = try JSONDecoder().decode(BackupManifest.self, from: Data(contentsOf: url))
         guard manifest.setID == setID else { throw BackupError.unsafe("invalid manifest") }
         var seen = Set<String>()
@@ -417,12 +441,31 @@ private enum BackupIO {
     }
     static func list(_ set: BackupSet) throws -> [BackupSnapshot] {
         try validate(set)
+        return try snapshotFolders(set).compactMap { try load($0, setID: set.id) }.sorted { $0.date > $1.date }
+    }
+    private static func snapshotFolders(_ set: BackupSet) throws -> [URL] {
         let base = root(set)
         guard CoreSupport.entryExists(base) else { return [] }
         guard try owns(base, setID: set.id) else { throw BackupError.unsafe("unmarked backup set") }
         return try fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)
             .filter { !$0.lastPathComponent.hasPrefix(".") }
-            .compactMap { try load($0, setID: set.id) }.sorted { $0.date > $1.date }
+    }
+    static func latestBackupDate(_ set: BackupSet) throws -> Date? {
+        struct Summary: Decodable {
+            let setID: UUID
+            let date: Date
+            let safety: Bool
+        }
+        var latest: Date?
+        let decoder = JSONDecoder()
+        for folder in try snapshotFolders(set) {
+            try Task.checkCancellation()
+            guard let url = try manifestURL(folder, setID: set.id) else { continue }
+            let summary = try decoder.decode(Summary.self, from: Data(contentsOf: url))
+            guard summary.setID == set.id else { throw BackupError.unsafe("invalid manifest") }
+            if !summary.safety, latest.map({ $0 < summary.date }) ?? true { latest = summary.date }
+        }
+        return latest
     }
     static func cleanup(_ set: BackupSet) throws {
         for folder in try fm.contentsOfDirectory(at: root(set), includingPropertiesForKeys: nil)
