@@ -41,6 +41,7 @@ swiftc \
   "$repo_root/packages/mac-gui/Tests/FeatureLogicChecks.swift" \
   "$repo_root/packages/core/Tests/AIManagerCoreTests/NativeDroidResumeCheck.swift" \
   "$repo_root/packages/mac-gui/Tests/ProductionAccountViewModelCheck.swift" \
+  "$repo_root/packages/mac-gui/Tests/HiddenHarness.swift" \
   -o "$output_path"
 
 if LC_ALL=C rg -q 'Switch Demo|/Demo/Sources/|Demo data refreshed|Demo import completed|Show demo error|DemoData|AccountViewModel\.Scenario|AcceptanceApp|AIManagerNativeContract' \

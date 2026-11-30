@@ -878,7 +878,7 @@ enum AIManagerNativeContract {
     let main = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 500, height: 500),
                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
     main.isReleasedWhenClosed = false
-    main.orderBack(nil)
+    HiddenHarness.orderIn(main)
     for (keyCode, character, name) in [(UInt16(36), "\r", "Return"), (UInt16(53), "\u{1b}", "Esc")] {
       var modal: NSWindow?
       var aborted = false

@@ -35,6 +35,7 @@ private struct LintCard: View {
 @main enum UILintSelfCheck {
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        HiddenHarness.install()
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (name, bad, uneven) in [("BAD", true, false), ("UNEVEN", false, true), ("GOOD", false, false)] {

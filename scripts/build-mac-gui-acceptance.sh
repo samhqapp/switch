@@ -49,7 +49,7 @@ for source in "$repo_root"/packages/mac-gui/Sources/AIManagerMacGUI/*.swift; do
       ;;
   esac
 done
-for check in NativeUIContract MenuBarContract PageCheck PrivacyModeCheck AcceptanceApp; do
+for check in HiddenHarness NativeUIContract MenuBarContract PageCheck PrivacyModeCheck AcceptanceApp; do
   cp "$repo_root/packages/mac-gui/Tests/$check.swift" "$source_snapshot/$check.swift"
 done
 
@@ -83,6 +83,7 @@ swiftc \
   -lsqlite3 \
   -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
   "${mac_gui_sources[@]}" \
+  "$source_snapshot/HiddenHarness.swift" \
   "$source_snapshot/NativeUIContract.swift" \
   "$source_snapshot/MenuBarContract.swift" \
   "$source_snapshot/PageCheck.swift" \

@@ -14,6 +14,7 @@ private final class FireCounter: @unchecked Sendable {
 struct ProductionAccountViewModelCheck {
     @MainActor
     static func main() async throws {
+        HiddenHarness.install()
         // The remembered selection and Maintenance source live in this binary's own defaults domain,
         // which is the real user's. Start and end without them so a second run behaves like the first.
         let defaultsDomain = ProcessInfo.processInfo.processName

@@ -42,7 +42,7 @@ run_offscreen() {
 mkdir -p "$CLANG_MODULE_CACHE_PATH" "$SWIFTPM_MODULECACHE_OVERRIDE" "$AI_MANAGER_BUILD_PATH/ui-lint-self-check" "$TMPDIR"
 flags=(-disable-sandbox -parse-as-library -D AI_MANAGER_PREVIEW -target "$(uname -m)-apple-macos14.0")
 swiftc "${flags[@]}" -D UI_LINT_SELF_CHECK "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/UILint.swift" \
-  "$repo_root/packages/mac-gui/Tests/UILintSelfCheck.swift" -o "$AI_MANAGER_BUILD_PATH/ui-lint-self-check/check"
+  "$repo_root/packages/mac-gui/Tests/UILintSelfCheck.swift" "$repo_root/packages/mac-gui/Tests/HiddenHarness.swift" -o "$AI_MANAGER_BUILD_PATH/ui-lint-self-check/check"
 mkdir -p "$AI_MANAGER_BUILD_PATH/ui-lint-run/home" "$AI_MANAGER_BUILD_PATH/ui-lint-run/tmp"
 run_offscreen env HOME="$AI_MANAGER_BUILD_PATH/ui-lint-run/home" CFFIXED_USER_HOME="$AI_MANAGER_BUILD_PATH/ui-lint-run/home" \
   TMPDIR="$AI_MANAGER_BUILD_PATH/ui-lint-run/tmp" "$AI_MANAGER_BUILD_PATH/ui-lint-self-check/check" "$AI_MANAGER_BUILD_PATH/ui-lint-self-check"
@@ -96,6 +96,7 @@ mkdir -p "$app/Contents/MacOS"
 swiftc "${flags[@]}" "${sources[@]}" "$repo_root/packages/mac-gui/Tests/NativeUIContract.swift" \
   "$repo_root/packages/mac-gui/Tests/MenuBarContract.swift" "$repo_root/packages/mac-gui/Tests/PageCheck.swift" \
   "$repo_root/packages/mac-gui/Tests/PrivacyModeCheck.swift" "$repo_root/packages/mac-gui/Tests/AcceptanceApp.swift" \
+  "$repo_root/packages/mac-gui/Tests/HiddenHarness.swift" \
   -o "$app/Contents/MacOS/check"
 install -m 0644 "$repo_root/packaging/macos/Info.plist" "$app/Contents/Info.plist"
 /usr/bin/plutil -replace CFBundleExecutable -string check "$app/Contents/Info.plist"
