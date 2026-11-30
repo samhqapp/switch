@@ -86,9 +86,7 @@ final class UsageHistoryTests: XCTestCase {
 
     func testSharedTranscriptsGroupByModelAndProjectNeverByAccount() async throws {
         let ledger = try ledger()
-        let index = ChatHistoryIndex(home: try codexHome())
-        await index.attachActivityCache(ledger)
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: try codexHome(), ledger: ledger)
         try await ledger.upsertSuccess(accountID: UUID(uuidString: accountA)!, snapshot: .init(
             account: nil, requiresOpenAIAuthentication: nil, rateLimits: nil, usage: nil,
             dailyUsage: [.init(startDate: utcDay(-1), tokens: 900)], fetchedAt: now))
@@ -124,10 +122,8 @@ final class UsageHistoryTests: XCTestCase {
     func testIncrementalScanNeverDoubleCountsAndModelsSurviveResume() async throws {
         let ledger = try ledger()
         let home = try codexHome()
-        let index = ChatHistoryIndex(home: home, cacheFile: root.appending(path: "chat.json"))
-        await index.attachActivityCache(ledger)
-        _ = try await index.refresh()
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
         let before = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
         XCTAssertEqual(before.map(\.tokens).reduce(0, +), 2_200)
 
@@ -137,10 +133,8 @@ final class UsageHistoryTests: XCTestCase {
             tokens(2_100, input: 1_600, cached: 1_100, output: 500, at: "2026-03-10T10:00:00Z")))
         data.append(0x0A)
         try data.write(to: alpha)
-        _ = try await index.refresh()
-        let metrics = await index.refreshMetrics()
-        XCTAssertEqual(metrics.incrementallyParsedFileCount, 1)
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
 
         let after = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
         XCTAssertEqual(after.map(\.tokens).reduce(0, +), 2_500)
@@ -148,41 +142,28 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(mini, 600, "the new tokens use the model the resumed parse remembered")
     }
 
-    func testCachedStatesWithoutModelsReparseOnceAndFillTheLedger() async throws {
+    func testScannerEnrichesLegacyRowsOnceFromExistingLogs() async throws {
         let ledger = try ledger()
         let home = try codexHome()
-        let cacheFile = root.appending(path: "chat.json")
-        let first = ChatHistoryIndex(home: home, cacheFile: cacheFile)
-        await first.attachActivityCache(ledger)
-        _ = try await first.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
 
-        // Make the saved cache look like the one an older build wrote, and empty the model rows.
-        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cacheFile)) as? [String: Any])
-        var threads = try XCTUnwrap(document["threads"] as? [[String: Any]])
-        for index in threads.indices {
-            var state = try XCTUnwrap(threads[index]["parseState"] as? [String: Any])
-            for key in ["activityModels", "currentModel", "previousSplit"] { state[key] = nil }
-            threads[index]["parseState"] = state
-        }
-        document["threads"] = threads
-        try JSONSerialization.data(withJSONObject: document).write(to: cacheFile)
+        // Before file cursors were introduced, migrated days could have totals but no model.
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(root.appending(path: "activity/daily.sqlite").path, &db), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(db, "DELETE FROM model_days", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "DELETE FROM token_ingest; UPDATE token_usage SET model='' WHERE quarter=-1", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
-        let emptied = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
-        XCTAssertTrue(emptied.allSatisfy { $0.model == nil })
+        let old = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
+        XCTAssertTrue(old.allSatisfy { $0.model == nil })
 
-        let second = ChatHistoryIndex(home: home, cacheFile: cacheFile)
-        await second.attachActivityCache(ledger)
-        _ = try await second.refresh()
-        let metrics = await second.refreshMetrics()
-        XCTAssertEqual(metrics.fullyParsedFileCount, 2)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let cursors = try await ledger.tokenCursors(provider: "codex")
+        XCTAssertEqual(cursors.count, 2)
         let filled = try await ledger.threadDays(from: utcDay(-3), through: utcDay(0))
         XCTAssertEqual(filled.filter { $0.model != nil }.map(\.tokens).reduce(0, +), 2_200)
-        _ = try await second.refresh()
-        let idle = await second.refreshMetrics()
-        XCTAssertEqual(idle.fullyParsedFileCount + idle.incrementallyParsedFileCount, 0)
+
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let idle = try await ledger.tokenCursors(provider: "codex")
+        XCTAssertEqual(idle, cursors)
     }
 
     func testVersionOneLedgerMigratesWithoutLosingRows() async throws {
@@ -191,6 +172,9 @@ final class UsageHistoryTests: XCTestCase {
                                         attributes: [.posixPermissions: 0o700])
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        let stored = RetainedHistoryPoint.scan(.init(day:utcDay(-2),service:"droid",model:"m",
+            project:"/archived",tokens:41,costUSD:0.5),observedAt:now)
+        let payload = try JSONEncoder().encode(stored).map { String(format:"%02x",$0) }.joined()
         let sql = """
             CREATE TABLE account_days(account_id TEXT NOT NULL, day TEXT NOT NULL,
                 tokens INTEGER NOT NULL CHECK(tokens >= 0), fetched_at REAL NOT NULL,
@@ -202,6 +186,9 @@ final class UsageHistoryTests: XCTestCase {
                 tokens INTEGER NOT NULL CHECK(tokens >= 0), PRIMARY KEY(thread_id, day),
                 FOREIGN KEY(thread_id) REFERENCES activity_threads(thread_id)) WITHOUT ROWID;
             CREATE TABLE activity_metadata(key TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+            CREATE TABLE historical_usage(point_key TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL,
+                payload BLOB NOT NULL, observed_at REAL NOT NULL) WITHOUT ROWID;
+            INSERT INTO historical_usage VALUES('\(stored.key)','\(stored.point.day)',X'\(payload)',1.0);
             INSERT INTO account_days VALUES('\(accountA)', '\(utcDay(-2))', 700, 1.0);
             INSERT INTO activity_threads VALUES('codex:old', '/Projects/old', 'x', 2, 500, 1);
             INSERT INTO project_days VALUES('codex:old', '\(utcDay(-2))', 500);
@@ -218,6 +205,11 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(threads, [.init(day: utcDay(-2), project: "/Projects/old", model: nil,
                                        tokens: 500, input: 0, cached: 0, output: 0)])
         let again = try ledger()
+        let archived = await UsageHistory(sources:.init(ledger:again)).snapshot(now:now,ingest:false)
+        let droid = try XCTUnwrap(archived.points.first { $0.service == "droid" })
+        XCTAssertEqual(droid.counts, .init(total:41))
+        XCTAssertEqual(droid.costUSD,0.5)
+        XCTAssertEqual(droid.accountID,"shared:droid")
         let reread = try await again.threadDays(from: utcDay(-5), through: utcDay(0))
         XCTAssertEqual(reread, threads)
     }
@@ -287,6 +279,48 @@ final class UsageHistoryTests: XCTestCase {
 
     // MARK: Claude Code, Grok Build, charts
 
+    func testFourNativeFeedsKeepChartTotalsAfterReplayAndCounterReset() async throws {
+        let cache = try ledger()
+        let instant = "2026-03-10T10:00:00Z"
+        let codex = root.appending(path: "codex")
+        let rollout = codex.appending(path: "sessions/rollout-example.jsonl")
+        let start = [meta("thread", cwd: "/project"), context("codex-model"),
+                     tokens(90, input: 80, cached: 10, output: 10, at: instant)]
+        try writeLines(start, to: rollout)
+
+        let claude = root.appending(path: "claude/projects")
+        try fileManager.createDirectory(at: claude, withIntermediateDirectories: true)
+        let record = claudeLine(instant, id: "duplicate", input: 30, output: 3) + "\n"
+        for name in ["a.jsonl", "copy.jsonl"] {
+            try Data(record.utf8).write(to: claude.appending(path: name))
+        }
+        let grok = root.appending(path: "grok/sessions")
+        let event: [String: Any] = ["params": ["update": ["sessionUpdate": "turn_completed", "usage": [
+            "modelUsage": ["grok": ["inputTokens": 40, "outputTokens": 4, "cachedReadTokens": 10, "cacheCreationTokens": 2]]]],
+            "_meta": ["agentTimestampMs": Int(now.timeIntervalSince1970 * 1_000), "eventId": "turn"]]]
+        try writeLines([event, event], to: grok.appending(path: "project/session/updates.jsonl"))
+        let droid = root.appending(path: "droid/sessions")
+        let settings = droid.appending(path: "project/session.settings.json")
+        try writeLines([["model": "droid", "tokenUsage": ["inputTokens": 5, "outputTokens": 6,
+            "cacheReadTokens": 7, "cacheCreationTokens": 8]]], to: settings)
+        try fileManager.setAttributes([.modificationDate: now.addingTimeInterval(-1)], ofItemAtPath: settings.path)
+
+        var sources = UsageHistorySources(ledger: cache,
+            claude: ClaudeCostScanner(roots: [claude], cacheURL: ClaudeCostScanner.cacheURL(in: root), pricing: { [:] }),
+            grokSessions: grok, droidSessions: droid)
+        sources.ingestCodex = { try await CodexTokenScanner.scan(home: codex, ledger: $0) }
+        let history = UsageHistory(sources: sources)
+        let first = await history.snapshot(now: now)
+        try writeLines(start + [tokens(5, input: 4, cached: 0, output: 1, at: instant)], to: rollout)
+        let replay = await history.snapshot(now: now)
+        let reopened = await UsageHistory(sources: .init(ledger: try ledger())).snapshot(now: now)
+        for view in [first, replay, reopened] {
+            let totals = Dictionary(grouping: view.points, by: \.service).mapValues { $0.reduce(Int64(0)) { $0 + $1.tokens } }
+            XCTAssertEqual(totals, ["codex": 90, "claude-code": 33, "droid": 26, "grok-build": 44])
+            XCTAssertEqual(view.summary(period: .week, grouping: .model).totals.tokens, 193)
+        }
+    }
+
     private func claudeLine(_ time: String, id: String, model: String = "claude-sonnet-4-5", cwd: String? = "/Projects/web",
                             input: Int = 1_000, output: Int = 500) -> String {
         let place = cwd.map { #""cwd":"\#($0)","# } ?? ""
@@ -311,8 +345,8 @@ final class UsageHistoryTests: XCTestCase {
         let scanner = ClaudeCostScanner(
             roots: [own.appending(path: "projects"), shared.appending(path: "projects")],
             cacheURL: ClaudeCostScanner.cacheURL(in: root), pricing: { [rates] in rates })
-        let history = UsageHistory(sources: .init(
-            claude: scanner, claudeHomes: [accountA: own], pricing: nil))
+        let db = try ledger()
+        let history = UsageHistory(sources: .init(ledger: db, claude: scanner, claudeHomes: [accountA: own]))
 
         let snap = await history.snapshot(now: now)
 
@@ -335,11 +369,11 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(parsedFirst, 3)
         XCTAssertEqual(parsedSecond, 3, "unchanged logs are not parsed again")
 
-        await history.updateSources(.init(claude: scanner, claudeHomes: [accountB: own]))
+        await history.updateSources(.init(ledger: db, claude: scanner, claudeHomes: [accountB: own]))
         let reassigned = await history.snapshot(now: now)
-        XCTAssertEqual(reassigned.points.first { $0.project == "/Projects/web" }?.accountID, accountB)
+        XCTAssertNotEqual(reassigned.points.first { $0.project == "/Projects/web" }?.accountID, accountB)
         let sessions = await history.daySessions(day: "2026-03-09")
-        XCTAssertEqual(sessions.compactMap(\.accountID), [accountB])
+        XCTAssertFalse(sessions.compactMap(\.accountID).contains(accountB))
         let parsedAfterReassignment = await scanner.filesParsed
         XCTAssertEqual(parsedAfterReassignment, 3)
 
@@ -364,29 +398,31 @@ final class UsageHistoryTests: XCTestCase {
                        to: sessions.appending(path: "\(folder)/s1/updates.jsonl"))
         try writeLines([turn("e1", at: dayMs, ticks: 20_000_000_000)],
                        to: sessions.appending(path: "\(folder)/copy/updates.jsonl"))
-        let history = UsageHistory(sources: .init(grokSessions: sessions, accounts: ["grok-build": [accountB]]))
+        let db = try ledger()
+        let history = UsageHistory(sources: .init(ledger: db, grokSessions: sessions, accounts: ["grok-build": [accountB]]))
         let snap = await history.snapshot(now: now)
 
         let byAccount = snap.summary(period: .week, grouping: .account)
-        XCTAssertEqual(byAccount.groups.map(\.key), [accountB])
+        XCTAssertEqual(byAccount.groups.map(\.key), ["shared:grok-build"])
         XCTAssertEqual(byAccount.groups.first?.tokens, 800)
         XCTAssertEqual(byAccount.totals.costUSD ?? 0, 3, accuracy: 1e-9)
         XCTAssertEqual(snap.summary(period: .week, grouping: .project).groups.first?.label, "grokapp")
         XCTAssertEqual(snap.summary(period: .week, grouping: .model).groups.first?.key, "grok-4")
 
-        await history.updateSources(.init(grokSessions: sessions, accounts: ["grok-build": [accountA, accountB]]))
+        let cursors = try await db.tokenCursors(provider: "grok-build")
+        await history.updateSources(.init(ledger: db, grokSessions: sessions, accounts: ["grok-build": [accountA, accountB]]))
         let several = await history.snapshot(now: now).summary(period: .week, grouping: .account)
         XCTAssertEqual(several.groups.map(\.key), ["shared:grok-build"], "a home with several accounts is shared, not dropped")
         XCTAssertEqual(several.groups.first?.tokens, 800)
-        let parsed = await history.grokFilesParsed
-        XCTAssertEqual(parsed, 2)
+        let repeated = try await db.tokenCursors(provider: "grok-build")
+        XCTAssertEqual(cursors, repeated)
         try writeLines([turn("e1", at: dayMs, ticks: 20_000_000_000), turn("e3", at: dayMs, ticks: 1)],
                        to: sessions.appending(path: "\(folder)/copy/updates.jsonl"))
         try writeLines([turn("e4", at: dayMs, ticks: 1)], to: sessions.appending(path: "\(folder)/s2/updates.jsonl"))
         let extended = await history.snapshot(now: now)
         XCTAssertEqual(extended.summary(period: .week, grouping: .account).totals.tokens, 1600)
-        let parsedAfterChanges = await history.grokFilesParsed
-        XCTAssertEqual(parsedAfterChanges, 4)
+        let afterChanges = try await db.tokenCursors(provider: "grok-build")
+        XCTAssertEqual(afterChanges.filter { cursors[$0.key] != $0.value }.count, 2)
     }
 
     func testProviderChartsFeedAccountsAndSkipScannedServices() async throws {
@@ -394,7 +430,8 @@ final class UsageHistoryTests: XCTestCase {
             values: [utcDay(-1): 4, utcDay(0): 6]))
         let tokens = try XCTUnwrap(UsageChart.daily(id: "t", title: "Tokens", unit: "tokens",
             values: [utcDay(0): 1_000]))
-        let history = UsageHistory(sources: .init(charts: [
+        let db = try ledger()
+        let history = UsageHistory(sources: .init(ledger: db, charts: [
             .init(service: "openrouter", accountID: accountA, chart: usd),
             .init(service: "zai", accountID: accountB, chart: tokens),
             .init(service: "codex", accountID: accountB, chart: tokens),
@@ -404,10 +441,10 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(summary.groups.map(\.tokens), [1_000, 0])
         XCTAssertEqual(summary.groups.last?.costUSD, 10)
         XCTAssertEqual(summary.totals.activeAccounts, 2)
-        await history.updateSources(.init(charts: [.init(service: "zai", accountID: accountA, chart: tokens)]))
+        await history.updateSources(.init(ledger: db, charts: [.init(service: "zai", accountID: accountA, chart: tokens)]))
         let updated = await history.snapshot(now: now).summary(period: .week, grouping: .account)
-        XCTAssertEqual(updated.groups.map(\.key), [accountA])
-        XCTAssertEqual(updated.groups.map(\.tokens), [1000])
+        XCTAssertEqual(Set(updated.groups.map(\.key)), [accountA, accountB])
+        XCTAssertEqual(updated.totals.tokens, 2000, "refreshing one account retains the other account's daily history")
     }
 
     // MARK: Speed

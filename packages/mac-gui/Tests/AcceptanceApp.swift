@@ -338,16 +338,14 @@ private enum AcceptanceConfiguration {
     }
     static var opensAddSignIn: Bool { CommandLine.arguments.contains("--add-signin") }
     static var showsAllStates: Bool { CommandLine.arguments.contains("--all-states") }
-    static var stressesHistory: Bool { CommandLine.arguments.contains("--history-stress") }
-    /// Index into `AIManagerPage.allCases`: Overview (default), Accounts, Settings, Conversations,
+    /// Index into `AIManagerPage.allCases`: Overview (default), Accounts, Settings,
     /// Maintenance (shown as Utilities).
     static var initialPageIndex: Int {
         if CommandLine.arguments.contains("--accounts") { return 1 }
         if CommandLine.arguments.contains("--settings") { return 2 }
-        if CommandLine.arguments.contains("--history") { return 3 }
         if CommandLine.arguments.contains("--backup")
             || CommandLine.arguments.contains("--recovery")
-            || CommandLine.arguments.contains("--cleanup") { return 4 }
+            || CommandLine.arguments.contains("--cleanup") { return 3 }
         return 0
     }
     /// The page the run asked for and the page the window shows now; empty when they match.
@@ -361,7 +359,6 @@ private enum AcceptanceConfiguration {
         }
         return nil
     }
-    static var conversationsIndex: Int { AIManagerPage.allCases.firstIndex(of: .conversations) ?? 4 }
     static var initialMaintenance: MaintenanceSection {
         CommandLine.arguments.contains("--cleanup") ? .cleanup : .backup
     }
@@ -370,20 +367,7 @@ private enum AcceptanceConfiguration {
 @MainActor
 private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     private let receipts = AcceptanceReceipts()
-    private let model: AccountViewModel = {
-        if CommandLine.arguments.contains("--history-reference"),
-           let directory = ProcessInfo.processInfo.environment["AI_MANAGER_ROOT"] {
-            let root = URL(fileURLWithPath: directory)
-            let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),
-                defaultHome: root.appending(path: "user/.codex"), sharedRoot: root.appending(path: "user/.codex"),
-                orcaAccountsRoot: root.appending(path: "orca"),
-                codexExecutable: URL(fileURLWithPath: "/usr/bin/false"), isolationRoot: root)
-            return AccountViewModel(paths: paths, chatHistoryProvider: SyntheticChatProvider.reference(),
-                                    chatHistoryMonitor: NoChatMonitor())
-        }
-        return AccountViewModel(scenario: AcceptanceConfiguration.stressesHistory
-            ? .historyStress : (AcceptanceConfiguration.showsAllStates ? .allStates : .demo))
-    }()
+    private let model = AccountViewModel(scenario: AcceptanceConfiguration.showsAllStates ? .allStates : .demo)
     private var windowController: AIManagerWindowController<AnyView>?
     private(set) var offscreenSheet: NSWindow?
     private var statusItemController: AIManagerStatusItemController?
@@ -396,7 +380,6 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     private var modelObservers = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        ChatPasteboard.previewName = NSPasteboard.Name("switch-history-preview-\(UUID().uuidString)")
         if AcceptanceConfiguration.contractOnly, CommandLine.arguments.contains("--menu-bar-rows-only") {
             let failures = AIManagerMenuBarContract.presentationFailures()
             failures.forEach { print("MENU_BAR_ROWS_FAIL \($0)") }
@@ -549,27 +532,23 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func runContractOnly(in window: NSWindow?) async {
-        if CommandLine.arguments.contains("--conversations-check") {
-            // The check hosts its own scale fixture; discard the unrelated startup demo tree.
+        if CommandLine.arguments.contains("--page-check") {
+            // The check hosts its own windows; discard the unrelated startup demo tree.
             window?.contentViewController = nil
             window?.contentView = nil
             window?.close()
             let failures: [String]
             if CommandLine.arguments.contains("--scroll-cost-only") {
-                failures = await ConversationsCheck.scrollCost()
+                failures = await PageCheck.scrollCost()
             } else if CommandLine.arguments.contains("--memory-only") {
-                failures = await ConversationsCheck.memoryCheck()
+                failures = await PageCheck.memoryCheck()
             } else if CommandLine.arguments.contains("--page-switch-only") {
-                failures = await ConversationsCheck.pageSwitchTimes()
-            } else if CommandLine.arguments.contains("--page-roundtrip-only") {
-                failures = await ConversationsCheck.roundTripCheck()
-            } else if CommandLine.arguments.contains("--restart-only") {
-                failures = await ConversationsCheck.restartCheck()
+                failures = await PageCheck.pageSwitchTimes()
             } else {
-                failures = await ConversationsCheck.run()
+                failures = await PageCheck.roundTripCheck()
             }
-            failures.forEach { print("CONVERSATIONS_FAIL \($0)") }
-            print(failures.isEmpty ? "CONVERSATIONS_PASS" : "CONVERSATIONS_FAILED \(failures.count)")
+            failures.forEach { print("PAGE_CHECK_FAIL \($0)") }
+            print(failures.isEmpty ? "PAGE_CHECK_PASS" : "PAGE_CHECK_FAILED \(failures.count)")
             exit(failures.isEmpty ? 0 : 1)
         }
         if CommandLine.arguments.contains("--popover-motion-only") {
@@ -613,46 +592,10 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         await MaintenanceExtras.unplugDrive(model: model)
         try? await Task.sleep(for: .milliseconds(220))
         window?.contentView?.layoutSubtreeIfNeeded()
-        if CommandLine.arguments.contains("--history-reference") {
-            guard let root = window?.contentView else {
-                print("HISTORY_REFERENCE_READY_FAIL no reader view")
-                exit(1)
-            }
-            guard await waitForReferenceHistory(in: root) else {
-                print("HISTORY_REFERENCE_READY_FAIL initial reader search did not settle")
-                exit(1)
-            }
-            receipts.writeHistoryReferenceSnapshot(of: root, stage: "before-contract")
-        }
         await MaintenanceExtras.write(model: model, window: window)
         if !CommandLine.arguments.contains("--ui-lint"), let window {
             receipts.prepareMenuBarSnapshot(appearance: window.effectiveAppearance)
             try? await Task.sleep(for: .milliseconds(220))
-        }
-        if CommandLine.arguments.contains("--conversations-wheel-only"), let window {
-            for page in AIManagerPage.allCases {
-                AIManagerNavigation.request.post(page)
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-            guard await ConversationsCheck.waitUntil({
-                AIMPlace.visiblePage == .conversations && model.selectedChat != nil && !model.isChatLoading
-            }) else {
-                print("CONVERSATIONS_WHEEL_FAIL the conversation did not open")
-                exit(1)
-            }
-            window.contentView?.layoutSubtreeIfNeeded()
-            guard let root = window.contentView,
-                  let reader = ConversationsCheck.views(in: root).compactMap({ $0 as? AIMVirtualTableView }).first,
-                  reader.window === window, reader.numberOfRows > 0, let scroll = reader.enclosingScrollView,
-                  reader.frame.height > scroll.contentView.bounds.height + 1 else {
-                print("CONVERSATIONS_WHEEL_FAIL no attached scrollable message reader")
-                exit(1)
-            }
-            var failures = await ConversationsCheck.wheelFailures(window: window, label: "Conversations")
-            failures += await ConversationsCheck.wheelBoundaryFailures()
-            failures.forEach { print("CONVERSATIONS_WHEEL_FAIL \($0)") }
-            print(failures.isEmpty ? "CONVERSATIONS_WHEEL_PASS" : "CONVERSATIONS_WHEEL_FAILED \(failures.count)")
-            exit(failures.isEmpty ? 0 : 1)
         }
         if CommandLine.arguments.contains("--ui-lint"), let window, let view = window.contentView {
             if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -719,34 +662,9 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .milliseconds(400))
             window.contentView?.layoutSubtreeIfNeeded()
         }
-        menuNavigationFailures.append(contentsOf: AIManagerNativeContract.chatCopyFailures())
         menuNavigationFailures.append(contentsOf: await AIManagerNativeContract.accountSignInMenuFailures())
         checkWindowContract(receipts: receipts, stage: "contract-only")
-        if CommandLine.arguments.contains("--history-reference"), let root = window?.contentView {
-            receipts.writeHistoryReferenceSnapshot(of: root, stage: "after-checks")
-            guard await waitForReferenceHistory(in: root) else {
-                print("HISTORY_REFERENCE_READY_FAIL post-contract reader search did not settle")
-                exit(1)
-            }
-            receipts.writeHistoryReferenceSnapshot(of: root, stage: "settled")
-            guard receipts.repaintWindowContract(of: root) else {
-                print("HISTORY_REFERENCE_READY_FAIL could not update the final snapshot receipt")
-                exit(1)
-            }
-        }
         NSApp.terminate(nil)
-    }
-
-    private func waitForReferenceHistory(in root: NSView) async -> Bool {
-        var readyPasses = 0
-        return await ConversationsCheck.waitUntil(timeout: 3) {
-            root.layoutSubtreeIfNeeded()
-            let searching = ChatReaderReadiness.activeSearches[self.model.selectedChatID ?? "", default: 0] > 0
-            let settled = self.model.selectedChat != nil && !self.model.isChatLoading
-                && !self.model.isChatHistoryLoading && !searching && self.receipts.progressIndicatorCount(in: root) == 0
-            readyPasses = settled ? readyPasses + 1 : 0
-            return readyPasses >= 2
-        }
     }
 
     /// The page's top row (Add, More, search) must hit the hosting view, never an AppKit scroll view
@@ -821,7 +739,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     /// Open both sheet entry points with their parent ordered out. Also walk all pages and
     /// windows, including the AppKit field editor, rather than checking only the current page.
     private func everySurfaceScrollFailures() async -> [String] {
-        var failures = await ConversationsCheck.wheelBoundaryFailures()
+        var failures = await PageCheck.wheelBoundaryFailures()
         func inspect(_ surface: String) {
             AIMNativeFocusPolicy.install()
             if AIMNativeFocusPolicy.observerCount != 4 {
@@ -846,7 +764,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             AIManagerNavigation.request.post(page)
             try? await Task.sleep(for: .milliseconds(250))
             inspect(page.rawValue)
-            if let window = windowController?.window { failures += await ConversationsCheck.wheelFailures(window: window, label: page.rawValue) }
+            if let window = windowController?.window { failures += await PageCheck.wheelFailures(window: window, label: page.rawValue) }
         }
         for importing in [false, true] {
             if importing { await model.beginAdvancedImport() } else { await model.beginAddAccount() }
@@ -1072,7 +990,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     private func loadModel() async {
         await model.load()
         if activityTask == nil {
-            activityTask = Task(priority: .utility) { [model] in await model.watchActivity() }
+            activityTask = Task(priority: .utility) { [model] in await model.watchTokenUsage() }
         }
     }
 
@@ -1102,10 +1020,6 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         activityTask?.cancel()
-        if let name = ChatPasteboard.previewName {
-            NSPasteboard(name: name).releaseGlobally()
-            ChatPasteboard.previewName = nil
-        }
         windowController?.savePlacement()
         if let instanceActivationObserver {
             DistributedNotificationCenter.default().removeObserver(instanceActivationObserver)
@@ -1124,11 +1038,6 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
 enum AIManagerMacGUIAcceptanceApp {
     @MainActor
     static func main() {
-        if CommandLine.arguments.contains("--history-reference"),
-           !AcceptanceConfiguration.contractOnly || ProcessInfo.processInfo.environment["AI_MANAGER_ROOT"] == nil {
-            FileHandle.standardError.write(Data("The History reference requires --contract-only and a synthetic AI_MANAGER_ROOT.\n".utf8))
-            exit(3)
-        }
         if CommandLine.arguments.contains("--service-interaction-only") && !AcceptanceConfiguration.contractOnly {
             FileHandle.standardError.write(Data("Service interaction checks require --contract-only; refusing to use desktop defaults.\n".utf8))
             exit(3)
@@ -1190,7 +1099,6 @@ private func checkWindowContract(receipts: AcceptanceReceipts, stage: String) {
     if let mismatch = AcceptanceConfiguration.pageMismatch() { failures.append(mismatch) }
     failures.append(contentsOf: AIManagerNativeContract.presentationContractFailures())
     failures.append(contentsOf: AIManagerNativeContract.accountActionFailures())
-    failures.append(contentsOf: AIManagerNativeContract.chatPresentationFailures())
     failures.append(contentsOf: AIManagerNativeContract.providerUIFailures())
     failures.append(contentsOf: AIManagerNativeContract.featureUIFailures())
     failures.append(contentsOf: AIManagerNativeContract.updateRowFailures())
@@ -1267,9 +1175,6 @@ private func checkWindowContract(receipts: AcceptanceReceipts, stage: String) {
     }
     if let contentView = window.contentView {
         if stage == "after-load" || stage == "contract-only" {
-            if CommandLine.arguments.contains("--history-reference") {
-                receipts.writeHistoryReferenceSnapshot(of: contentView, stage: "during-contract")
-            }
             receipts.writeSnapshot(of: contentView)
             receipts.writeMenuBarSnapshot(appearance: window.effectiveAppearance)
         }
@@ -1287,27 +1192,6 @@ private func checkWindowContract(receipts: AcceptanceReceipts, stage: String) {
             failures.append(contentsOf: AIManagerNativeContract.focusRingFailures(
                 in: root,
                 requiresFullKeyboardAccess: CommandLine.arguments.contains("--require-full-keyboard-access")))
-        }
-        if AcceptanceConfiguration.initialPageIndex == AcceptanceConfiguration.conversationsIndex {
-            expect(
-                AIManagerNativeContract.historySearchFieldsMatch(in: contentView),
-                "Chat History does not expose separate thread and message search fields"
-            )
-            expect(
-                AIManagerNativeContract.virtualHistoryScrollCount(in: contentView) == 1,
-                "Chat History is not a thread list beside one virtual message list"
-            )
-            if AcceptanceConfiguration.stressesHistory {
-                expect(
-                    receipts.model?.chatHistory.threads.count == 1_717,
-                    "Chat History stress fixture did not contain 1,717 threads"
-                )
-                let realizedRows = AIManagerNativeContract.realizedVirtualRowCount(in: contentView)
-                expect(
-                    realizedRows > 0 && realizedRows < 100,
-                    "Chat History realized \(realizedRows) rows for the 1,717-thread fixture"
-                )
-            }
         }
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             expect(
@@ -1334,30 +1218,6 @@ private func checkWindowContract(receipts: AcceptanceReceipts, stage: String) {
 private final class AcceptanceReceipts {
     weak var model: AccountViewModel?
 
-    func progressIndicatorCount(in root: NSView) -> Int {
-        ConversationsCheck.views(in: root).filter { view in
-            let indicator = view is NSProgressIndicator
-                || (view as? NSAccessibilityProtocol)?.accessibilityRole() == .progressIndicator
-            return indicator && !view.isHidden
-        }.count
-    }
-
-    func writeHistoryReferenceSnapshot(of root: NSView, stage: String) {
-        let selected = model?.selectedChatID ?? "none"
-        let searches = ChatReaderReadiness.activeSearches[selected, default: 0]
-        print("HISTORY_REFERENCE_STATE stage=\(stage) time=\(Date().timeIntervalSince1970) indicators=\(progressIndicatorCount(in: root)) searches=\(searches) selected=\(selected) root=\(ObjectIdentifier(root))")
-        writeSnapshot(of: root, filename: "history-\(stage).png")
-    }
-
-    func repaintWindowContract(of root: NSView) -> Bool {
-        guard let directory,
-              let data = try? Data(contentsOf: directory.appending(path: "window-contract.json")),
-              var receipt = try? JSONDecoder().decode(WindowContractReceipt.self, from: data) else { return false }
-        writeSnapshot(of: root)
-        receipt.hierarchy = AIManagerNativeContract.hierarchySnapshot(in: root)
-        writeWindowContract(receipt)
-        return true
-    }
     private var menuBarHost: NSWindow?
 
     func prepareMenuBarSnapshot(appearance: NSAppearance) {

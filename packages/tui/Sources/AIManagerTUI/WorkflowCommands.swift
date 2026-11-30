@@ -4,7 +4,6 @@ import AIManagerCore
 enum WorkflowCommands {
     static func run(_ input: CommandLineInput, manager: AccountManager) async throws {
         switch input.command {
-        case "conversations": try await conversations(input)
         case "missions": try await missions(input, manager: manager)
         case "claude-shell":
             try validate(input, flags: ["--yes", "--json"], arguments: 0...1)
@@ -22,73 +21,6 @@ enum WorkflowCommands {
         case "droid-usage-key": try await droidUsageKey(input, manager: manager)
         case "auto-switch": try await autoSwitch(input, manager: manager)
         default: throw CLIError.message("Unknown workflow command.")
-        }
-    }
-
-    private static func conversations(_ input: CommandLineInput) async throws {
-        try validate(input, flags: ["--json"], options: ["--query", "--limit", "--offset", "--role"], arguments: 0...2)
-        let action = input.positional.first ?? "list"
-        guard ["list", "show", "export"].contains(action) else {
-            throw CLIError.message("Choose conversations list, show, or export.")
-        }
-        guard action == "list" ? input.positional.count <= 1 : input.positional.count == 2 else {
-            throw CLIError.message("List takes no conversation ID; show and export each need one ID.")
-        }
-        if action == "list", input.values.contains("--offset") || input.values.contains("--role") {
-            throw CLIError.message("--offset and --role apply to conversation messages. Use conversations show.")
-        }
-        let limit = try integer(input, "--limit", fallback: 100, range: 1...(action == "show" ? 200 : 1_000))
-        let offset = try integer(input, "--offset", fallback: 0, range: 0...Int.max)
-        let roles: [String: ChatMessageFilter] = ["all": .all, "prompts": .prompts,
-            "responses": .responses, "tools": .tools, "other": .other]
-        guard let filter = roles[input.option("--role") ?? "all"] else {
-            throw CLIError.message("Role must be all, prompts, responses, tools, or other.")
-        }
-        let index = ChatHistoryIndex(home: input.paths.sharedRoot,
-            cacheFile: input.paths.applicationSupport.appending(path: "cache/chat-history-v1.json"))
-        let snapshot = try await index.refresh(query: action == "list" ? input.option("--query") ?? "" : "", limit: limit)
-        if action == "list" {
-            guard input.positional.count <= 1 else { throw CLIError.message("conversations list takes no thread ID.") }
-            if input.json {
-                await AIManagerCLI.output(ThreadList(threads: snapshot.threads.map(Thread.init),
-                    total: snapshot.totalThreadCount, matching: snapshot.matchingThreadCount,
-                    skippedFiles: snapshot.skippedFileCount, unreadableRecords: snapshot.unreadableRecordCount), json: true)
-            } else {
-                for thread in snapshot.threads {
-                    print("\(thread.id)\t\(thread.updatedAt.ISO8601Format())\t\(thread.title)")
-                }
-                print("\(snapshot.matchingThreadCount) matching conversations; \(snapshot.skippedFileCount) skipped files.")
-            }
-            return
-        }
-        guard input.positional.count == 2 else { throw CLIError.message("A conversation ID from conversations list is required.") }
-        let id = input.positional[1]
-        if action == "show" {
-            guard let detail = try await index.detail(for: id, offset: offset, limit: min(limit, 200),
-                query: input.option("--query") ?? "", filter: filter) else {
-                throw CLIError.message("Conversation not found. Run conversations list.")
-            }
-            if input.json {
-                await AIManagerCLI.output(ThreadDetail(thread: Thread(detail.thread), messages: detail.messages.map(Message.init),
-                    matching: detail.matchingMessageCount, nextOffset: detail.nextOffset), json: true)
-            } else {
-                print(ChatTranscriptExport.text(for: detail.messages))
-                if let next = detail.nextOffset { print("More messages: use --offset \(next).") }
-            }
-        } else {
-            guard !input.json, !input.values.contains("--offset"), !input.values.contains("--limit") else {
-                throw CLIError.message("conversations export writes the full text to stdout; use show for JSON or pages.")
-            }
-            var next = 0
-            repeat {
-                guard let detail = try await index.detail(for: id, offset: next, limit: 200,
-                    query: input.option("--query") ?? "", filter: filter) else {
-                    throw CLIError.message("Conversation not found. Run conversations list.")
-                }
-                print(ChatTranscriptExport.text(for: detail.messages))
-                guard let offset = detail.nextOffset else { break }
-                next = offset
-            } while true
         }
     }
 
@@ -245,12 +177,6 @@ enum WorkflowCommands {
         if decision == "none-left" { throw CLIError.exit(1, "No saved account has enough known usage remaining.") }
     }
 
-    private static func integer(_ input: CommandLineInput, _ name: String, fallback: Int, range: ClosedRange<Int>) throws -> Int {
-        guard let value = input.option(name) else { return fallback }
-        guard let number = Int(value), range.contains(number) else { throw CLIError.message("\(name) must be between \(range.lowerBound) and \(range.upperBound).") }
-        return number
-    }
-
     static func validate(_ input: CommandLineInput, flags: Set<String>, options: Set<String> = [], arguments: ClosedRange<Int>) throws {
         var index = 0
         var seenOptions: Set<String> = []
@@ -268,33 +194,6 @@ enum WorkflowCommands {
         guard arguments.contains(input.positional.count) else { throw CLIError.message("Unexpected arguments. Run help for this command's syntax.") }
     }
 
-    private struct Thread: Encodable {
-        let id: String, title: String, preview: String, source: String
-        let updatedAt: Date
-        let messages: Int
-        init(_ value: ChatThreadSummary) {
-            id = value.id; title = value.title; preview = value.preview
-            source = value.appSource.rawValue; updatedAt = value.updatedAt; messages = value.messageCount
-        }
-    }
-    private struct ThreadList: Encodable {
-        let threads: [Thread]
-        let total: Int, matching: Int, skippedFiles: Int, unreadableRecords: Int
-    }
-    private struct Message: Encodable {
-        let id: String, role: String, text: String
-        let timestamp: Date?
-        let model: String?
-        init(_ value: ChatMessage) {
-            id = value.id; role = value.role.rawValue; text = value.text; timestamp = value.timestamp; model = value.model
-        }
-    }
-    private struct ThreadDetail: Encodable {
-        let thread: Thread
-        let messages: [Message]
-        let matching: Int
-        let nextOffset: Int?
-    }
     private struct Mission: Encodable {
         let id: String, title: String, state: String, workingDirectory: String
         let completed: Int, total: Int, left: Int

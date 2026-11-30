@@ -189,8 +189,6 @@ enum CleanupGuard {
 
 struct CleanupScanner {
     let source: CleanupSource
-    /// Codex titles and last-updated dates from the conversation index, by canonical file path.
-    var summaries: [String: ChatThreadSummary] = [:]
     var now = Date()
     private let files = FileManager.default
     /// A file written this recently belongs to a running session.
@@ -208,13 +206,12 @@ struct CleanupScanner {
     }
 
     /// `processes` and `openFiles` stand in for the live process list in tests.
-    init(source: CleanupSource, summaries: [ChatThreadSummary] = [], now: Date = Date(),
+    init(source: CleanupSource, now: Date = Date(),
          processes: [String]? = nil, openFiles: [String]? = nil) {
         self.source = CleanupSource(id: source.id, tool: source.tool, title: source.title, detail: source.detail,
             providerID: source.providerID, accountID: source.accountID, accountEmail: source.accountEmail,
             home: CoreSupport.canonical(source.home), userHome: CoreSupport.canonical(source.userHome),
             extraHomes: source.extraHomes.map(CoreSupport.canonical))
-        self.summaries = Dictionary(summaries.map { (CoreSupport.canonical($0.source).path, $0) }, uniquingKeysWith: { first, _ in first })
         self.now = now
         let tool = source.tool
         self.processes = LazyList { processes ?? RunningProcesses.snapshot() }
@@ -568,11 +565,10 @@ struct CleanupScanner {
                 var meta: [String: Any] = [:]
                 if let line = firstLine(url), let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                    let payload = object["payload"] as? [String: Any] { meta = payload }
-                let known = summaries[CoreSupport.canonical(url).path]
-                let project = known?.workingDirectory ?? (meta["cwd"] as? String) ?? "Unknown project"
+                let project = (meta["cwd"] as? String) ?? "Unknown project"
                 let agent = (meta["source"] as? [String: Any])?["subagent"] != nil
-                // The date is the file's last write, the chat's last activity; the index may date a chat by when it was refreshed.
-                guard let built = try item(0, path, title: known?.title ?? Self.firstPrompt(in: url) ?? url.deletingPathExtension().lastPathComponent,
+                // The date is the file's last write, the chat's last activity.
+                guard let built = try item(0, path, title: Self.firstPrompt(in: url) ?? url.deletingPathExtension().lastPathComponent,
                     project: project) else { continue }
                 result.append(Session(item: built, agent: agent))
             }

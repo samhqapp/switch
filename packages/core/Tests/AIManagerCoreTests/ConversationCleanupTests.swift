@@ -31,8 +31,8 @@ final class ConversationCleanupTests: XCTestCase {
             accountID: account, home: home ?? self.home, userHome: user)
     }
 
-    private func scan(_ tool: CleanupTool = .codex, home: URL? = nil, summaries: [ChatThreadSummary] = []) throws -> CleanupScan {
-        try CleanupScanner(source: source(tool, home: home), summaries: summaries, now: later).scan()
+    private func scan(_ tool: CleanupTool = .codex, home: URL? = nil) throws -> CleanupScan {
+        try CleanupScanner(source: source(tool, home: home), now: later).scan()
     }
 
     private func category(_ scan: CleanupScan, _ id: String) -> CleanupCategory? { scan.categories.first { $0.id == id } }
@@ -60,18 +60,16 @@ final class ConversationCleanupTests: XCTestCase {
         try Data("synthetic auth stays intact".utf8).write(to: auth)
         let cache = try CodexUsageStatisticsCache(databaseURL: root.appending(path: "usage.sqlite"),
             activityDatabaseURL: root.appending(path: "daily.sqlite"))
-        let index = ChatHistoryIndex(home: home)
-        await index.attachActivityCache(cache)
-        _ = try await index.refresh()
+        let codexHome: URL = home
+        try await CodexTokenScanner.scan(home: codexHome, ledger: cache)
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
-        let summaries = await index.cleanupSummaries()
-        let items = try scan(summaries: summaries).categories.flatMap(\.selectable)
+        let items = try scan().categories.flatMap(\.selectable)
         XCTAssertEqual(items.count, 2)
         XCTAssertFalse(items.contains { $0.path.contains("auth") })
         let plan = try await manager.reviewCleanup(self.source(), items)
         XCTAssertEqual(plan.bytes, items.reduce(0) { $0 + $1.bytes })
         let batch = try await manager.moveToCleanupTrash(self.source(), plan) { sources in
-            try await index.preserveActivity(for: sources)
+            try await CodexTokenScanner.preserve(files: sources, home: codexHome, ledger: cache)
         }
         XCTAssertFalse(CoreSupport.entryExists(source))
         XCTAssertFalse(CoreSupport.entryExists(archived))
@@ -85,7 +83,7 @@ final class ConversationCleanupTests: XCTestCase {
         XCTAssertTrue(restoredTrash.isEmpty)
         let secondPlan = try await reopened.reviewCleanup(self.source(), items)
         let second = try await reopened.moveToCleanupTrash(self.source(), secondPlan) { sources in
-            try await index.preserveActivity(for: sources)
+            try await CodexTokenScanner.preserve(files: sources, home: codexHome, ledger: cache)
         }
         try await reopened.permanentlyRemoveCleanupTrash(self.source(), second.id)
         let emptied = try await reopened.cleanupTrash(self.source())

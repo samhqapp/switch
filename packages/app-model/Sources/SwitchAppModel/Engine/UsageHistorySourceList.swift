@@ -2,16 +2,16 @@ import Foundation
 import AIManagerCore
 
 public enum UsageHistorySourceList {
-    // shortcut: written from the Mac AccountViewModel.loadUsageHistory source list, which keeps its own copy until
-    // the Mac app adopts SwitchAppModel. The CLI `history` command calls this.
-    /// The Overview sources: the Codex activity ledger and provider charts always; Claude logs only outside a test
-    /// home; Grok and Droid logs when their folder is inside the test home. Providers with a transcript scanner are
-    /// never counted again from their charts.
+    /// Overview and CLI history use the same roots, account ownership and chart exclusion rules.
     public static func make(paths: ManagerPaths, accounts: [AccountRecord], historyAccounts: [HistoricalUsageAccount],
                             ledger: CodexUsageStatisticsCache?, providerUsage: [UUID: ProviderUsage],
+                            claudeScanner: ClaudeCostScanner? = nil, pricing: ClaudeCostScanner.Pricing? = nil,
                             environment: [String: String] = ProcessInfo.processInfo.environment) -> UsageHistorySources {
         let support = paths.applicationSupport
         var sources = UsageHistorySources(ledger: ledger)
+        sources.ingestCodex = { ledger in
+            try await CodexTokenScanner.scan(paths: paths, accounts: accounts, ledger: ledger)
+        }
         sources.accounts = Dictionary(grouping: historyAccounts, by: { $0.providerID.rawValue })
             .mapValues { $0.map { $0.id.uuidString.lowercased() } }
         // A test home never reads the real Claude, Grok, or Droid folders, nor fetches prices. Its own Grok and
@@ -20,12 +20,13 @@ public enum UsageHistorySourceList {
         if paths.allowsRead(grok) { sources.grokSessions = grok }
         let droid = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         if paths.allowsRead(droid) { sources.droidSessions = droid }
+        sources.piSessions = PiTokenIngest.sessionDirectories(paths: paths, environment: environment)
         if paths.isolationRoot == nil {
-            let pricing = ClaudePricingSource(cacheURL: support.appending(path: "cache/model-pricing.json")).loader()
-            sources.pricing = pricing
-            sources.claude = ClaudeCostScanner(
-                roots: ClaudeCostScanner.defaultRoots(environment: environment, home: paths.userHome),
-                cacheURL: ClaudeCostScanner.cacheURL(in: support), pricing: pricing)
+            let rates = pricing ?? ClaudePricingSource(cacheURL: support.appending(path: "cache/model-pricing.json")).loader()
+            sources.pricing = rates
+            sources.claude = claudeScanner ?? ClaudeCostScanner(
+                rootProvider: { ClaudeCostScanner.defaultRoots(environment: environment, home: paths.userHome) },
+                cacheURL: ClaudeCostScanner.cacheURL(in: support), pricing: rates)
             sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
         }
         let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]

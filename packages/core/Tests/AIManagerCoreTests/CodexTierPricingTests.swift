@@ -102,9 +102,7 @@ final class CodexTierPricingTests: XCTestCase {
             tokens(301_000, cached: 100_000, output: 1_100, at: "2026-03-10T09:05:00Z"),
         ], name: "terra")
         let ledger = try ledger()
-        let index = ChatHistoryIndex(home: home)
-        await index.attachActivityCache(ledger)
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
 
         // Fast long context: 4x input, 4x cached, 3x output; then one standard short request.
         let rows = try await ledger.threadDays(from: "2026-03-10", through: "2026-03-10")
@@ -130,9 +128,7 @@ final class CodexTierPricingTests: XCTestCase {
             tokens(1_600, cached: 1_200, output: 400, at: "2027-03-01T08:00:00Z"),
         ], name: "ultra")
         let ledger = try ledger()
-        let index = ChatHistoryIndex(home: home)
-        await index.attachActivityCache(ledger)
-        _ = try await index.refresh()
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
         let row = try await ledger.threadDays(from: "2027-03-01", through: "2027-03-01").first
         // Each request: 200 uncached, 600 cached, 200 output; 3x then 6x.
         XCTAssertEqual(row.map { [$0.billedInput, $0.billedCached, $0.billedOutput] }, [1_800, 5_400, 1_800])

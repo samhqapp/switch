@@ -124,8 +124,8 @@ if [[ "${1:-}" == --shell-only ]]; then
     export AI_MANAGER_CODEX_EXECUTABLE=/usr/bin/false AI_MANAGER_ACCEPTANCE_ARTIFACTS="$test_root/artifacts"
     export TMPDIR="$test_root/tmp"
     "$executable" --contract-only --menu-bar-rows-only
-    "$executable" --contract-only --conversations-check --page-switch-only
-    "$executable" --contract-only --conversations-check --memory-only
+    "$executable" --contract-only --page-check --page-switch-only
+    "$executable" --contract-only --page-check --memory-only
   )
   printf '%s\n' 'MAC_GUI_CONTRACT_PASS app shell'
   exit 0
@@ -177,24 +177,6 @@ for appearance in system light dark; do
     /usr/bin/plutil -p "$receipt" >&2
     exit 1
   fi
-
-  history_artifacts="$run_root/history-artifacts"
-  history_receipt="$history_artifacts/window-contract.json"
-  mkdir -p "$history_artifacts"
-  HOME="$run_root/home" \
-  CFFIXED_USER_HOME="$run_root/home" \
-  CODEX_HOME="$run_root/codex-home" \
-  AI_MANAGER_ROOT="$run_root/manager" \
-  AI_MANAGER_ORCA_ACCOUNTS_ROOT="$run_root/manager/orca-accounts" \
-  AI_MANAGER_CODEX_EXECUTABLE="/usr/bin/false" \
-  AI_MANAGER_ACCEPTANCE_ARTIFACTS="$history_artifacts" \
-  TMPDIR="$run_root/tmp" \
-    "$executable" --contract-only --snapshot-only --history --history-stress "--persisted-$appearance"
-  if [[ ! -f "$history_receipt" \
-      || "$(/usr/bin/plutil -extract passed raw -o - "$history_receipt")" != "true" ]]; then
-    /usr/bin/plutil -p "$history_receipt" >&2
-    exit 1
-  fi
   printf 'MAC_GUI_CONTRACT_PASS %s\n' "$appearance"
 done
 
@@ -221,9 +203,9 @@ for style in always overlay; do
 done
 
 # Focus rings: with Full Keyboard Access on (the owner's Mac, `-AppleKeyboardUIMode 2`), no
-# system focus ring may draw unless Increase Contrast is on. The history page holds the virtual
-# table, Settings the pop-ups and the shortcut recorder, Maintenance the date field.
-for focus_args in "--history --history-stress" "--accounts" "--settings" "--backup" "--cleanup"; do
+# system focus ring may draw unless Increase Contrast is on. Accounts holds the table,
+# Settings the pop-ups and the shortcut recorder, Maintenance the date field.
+for focus_args in "--accounts" "--settings" "--backup" "--cleanup"; do
   run_root="$test_root/focus-rings-${focus_args//[^a-z]/}"
   artifacts="$run_root/artifacts"
   mkdir -p "$run_root/home" "$run_root/codex-home" "$run_root/manager" "$run_root/tmp" "$artifacts"
@@ -246,12 +228,11 @@ for focus_args in "--history --history-stress" "--accounts" "--settings" "--back
   printf 'MAC_GUI_CONTRACT_PASS focus rings %s\n' "$focus_args"
 done
 
-# Conversations: long messages (code blocks of hundreds of lines, long lines, nested fences) render
-# with no clipped or overlapping row at two window widths, and every page switch renders its first
-# frame within the bound against a large synthetic dataset. Page hosts keep no growing environment
+# Pages: a page round trip keeps each page's scroll place, every page switch renders its first
+# frame within the bound against a large synthetic dataset, page hosts keep no growing environment
 # trackers across model updates, and a closed or hidden main window is freed.
-for conversation_args in "--conversations-check" "--conversations-check --page-switch-only" "--conversations-check --memory-only"; do
-  run_root="$test_root/conversations-${conversation_args//[^a-z]/}"
+for page_args in "--page-check" "--page-check --page-switch-only" "--page-check --memory-only"; do
+  run_root="$test_root/pages-${page_args//[^a-z]/}"
   mkdir -p "$run_root/home" "$run_root/codex-home" "$run_root/manager" "$run_root/tmp" "$run_root/artifacts"
   # shellcheck disable=SC2086
   HOME="$run_root/home" \
@@ -262,6 +243,6 @@ for conversation_args in "--conversations-check" "--conversations-check --page-s
   AI_MANAGER_CODEX_EXECUTABLE="/usr/bin/false" \
   AI_MANAGER_ACCEPTANCE_ARTIFACTS="$run_root/artifacts" \
   TMPDIR="$run_root/tmp" \
-    "$executable" --contract-only $conversation_args
-  printf 'MAC_GUI_CONTRACT_PASS conversations %s\n' "$conversation_args"
+    "$executable" --contract-only $page_args
+  printf 'MAC_GUI_CONTRACT_PASS pages %s\n' "$page_args"
 done

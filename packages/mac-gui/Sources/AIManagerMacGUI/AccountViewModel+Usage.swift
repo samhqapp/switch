@@ -1,5 +1,6 @@
 import Foundation
 import AIManagerCore
+import SwitchAppModel
 
 extension AccountViewModel {
     func history(for account: AccountRecord) -> HistorySummary {
@@ -214,7 +215,7 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         if isDemo { return }
         #endif
-        guard paths.isolationRoot == nil, manager != nil, !isClaudeActivityLoading,
+        guard isMainWindowOpen, paths.isolationRoot == nil, manager != nil, !isClaudeActivityLoading,
               let scanner = claudeScanner,
               status?.accounts.contains(where: { $0.identity.providerID == .claudeCode }) == true,
               ClaudeActivity.isDue(computedAt: claudeActivity?.computedAt, force: force)
@@ -222,9 +223,11 @@ extension AccountViewModel {
         isClaudeActivityLoading = true
         defer { isClaudeActivityLoading = false }
         await scanner.setProfileHomes(Array(UsageHistory.claudeProfileHomes(accounts: status?.accounts ?? []).values))
+        let generation = windowGeneration
         let summary = try? await Task.detached(priority: .utility) {
             try await ClaudeActivity.compute(scanner: scanner)
         }.value
+        guard generation == windowGeneration else { return }
         if let summary { claudeActivity = summary }  // a failed scan keeps the last good numbers
     }
 
@@ -233,7 +236,8 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         if isDemo { return }
         #endif
-        guard paths.isolationRoot == nil, manager != nil, !isDroidActivityLoading, let pricing = claudePricing,
+        guard isMainWindowOpen, paths.isolationRoot == nil, manager != nil, !isDroidActivityLoading,
+              let pricing = claudePricing,
               status?.accounts.contains(where: { $0.identity.providerID == .droid }) == true,
               ClaudeActivity.isDue(computedAt: droidActivity?.computedAt, force: force)
         else { return }
@@ -241,9 +245,57 @@ extension AccountViewModel {
         defer { isDroidActivityLoading = false }
         let sessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         let scanner = droidScanner
-        droidActivity = await Task.detached(priority: .utility) {
+        let generation = windowGeneration
+        let summary = await Task.detached(priority: .utility) {
             await ClaudeActivity.computeDroid(scanner: scanner, sessions: sessions, pricing: pricing)
         }.value
+        if generation == windowGeneration { droidActivity = summary }
+    }
+
+    // MARK: Main window lifetime
+
+    /// The window opened: keep the window state and fill the activity cards off the main actor.
+    /// The Overview page loads its own history when it appears.
+    func mainWindowOpened() {
+        windowRelease?.cancel()
+        windowRelease = nil
+        isMainWindowOpen = true
+        guard windowLoad == nil else { return }
+        windowLoad = Task { [weak self] in
+            async let claude: Void? = self?.refreshClaudeActivity()
+            async let droid: Void? = self?.refreshDroidActivity()
+            _ = await (claude, droid)
+            self?.windowLoad = nil
+        }
+    }
+
+    /// The window closed or hid to the menu bar: free its state after `delay`, unless it opens again.
+    func mainWindowClosed(after delay: Duration = .seconds(30)) {
+        isMainWindowOpen = false
+        windowRelease?.cancel()
+        windowRelease = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.releaseWindowState()
+        }
+    }
+
+    /// Drops charts, the history engine and the activity scans. The token_usage ledger stays on
+    /// disk, and the menu bar keeps reading `providerUsage`.
+    func releaseWindowState() {
+        #if AI_MANAGER_PREVIEW
+        if isDemo { return }
+        #endif
+        windowRelease = nil
+        windowLoad?.cancel()
+        windowLoad = nil
+        windowGeneration += 1
+        usageHistory = nil
+        usageEngine = nil
+        usageHistoryLoadedAt = nil
+        needsUsageHistoryReload = false
+        claudeActivity = nil
+        droidActivity = nil
     }
 
     /// Reads the Overview history off the main actor. A snapshot younger than `maxAge` stays, so a
@@ -266,6 +318,8 @@ extension AccountViewModel {
                 Task { await self.loadUsageHistory(maxAge: 0) }
             }
         }
+        let generation = windowGeneration
+        await tokenIngest?.value
         await prepareUsageCache()
         let accounts = status?.accounts ?? []
         let historyAccounts: [HistoricalUsageAccount]
@@ -275,66 +329,71 @@ extension AccountViewModel {
             usageError = "Usage history could not be loaded. \(error.localizedDescription)"
             return
         }
-        var sources = UsageHistorySources(ledger: usageCache)
-        sources.accounts = Dictionary(grouping: historyAccounts, by: { $0.providerID.rawValue })
-            .mapValues { $0.map { $0.id.uuidString.lowercased() } }
-        // A test home never reads the real Claude, Grok, or Droid folders.
-        if paths.isolationRoot == nil, let scanner = claudeScanner {
-            sources.pricing = claudePricing?.loader()
-            sources.claude = scanner
-            sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
-            await scanner.setProfileHomes(Array(sources.claudeHomes.values))
-            sources.grokSessions = paths.grokHome.appending(path: "sessions", directoryHint: .isDirectory)
-            sources.droidSessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
-        }
-        // Providers with a transcript scanner above must not be counted twice from their charts.
-        let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]
-        sources.charts = accounts.filter { !scanned.contains($0.identity.providerID) }.flatMap { account in
-            (providerUsage[account.id]?.usage?.charts ?? []).map {
-                ProviderChartSource(
-                    service: account.identity.providerID.rawValue,
-                    accountID: account.id.uuidString.lowercased(), chart: $0)
-            }
-        }
+        let usage = providerUsage.compactMapValues(\.usage)
+        let sources = await Task.detached(priority: .utility) { [paths, usageCache, claudeScanner, claudePricing] in
+            UsageHistorySourceList.make(paths: paths, accounts: accounts, historyAccounts: historyAccounts,
+                ledger: usageCache, providerUsage: usage, claudeScanner: claudeScanner, pricing: claudePricing?.loader())
+        }.value
+        await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
         let engine: UsageHistory
         if let usageEngine {
             engine = usageEngine
             await engine.updateSources(sources)
         } else {
-            engine = UsageHistory(sources: sources, droidScanner: droidScanner)
+            engine = UsageHistory(sources: sources)
         }
-        usageHistory = await Task.detached(priority: .utility) { await engine.snapshot() }.value
+        let snapshot = await Task.detached(priority: .utility) { await engine.snapshot() }.value
+        // Closed meanwhile: drop the result. Otherwise publish everything in one main-actor turn.
+        guard generation == windowGeneration else { return }
+        usageHistory = snapshot
         usageEngine = engine
         usageHistoryVersion += 1
         usageHistoryLoadedAt = Date()
     }
 
+    /// Keeps token_usage current with no window open: every pass reads only the logs that changed
+    /// since their cursor and builds no chart. Runs until its task is cancelled.
+    func watchTokenUsage(every interval: Duration = .seconds(300)) async {
+        #if AI_MANAGER_PREVIEW
+        if isDemo { return }
+        #endif
+        while !Task.isCancelled {
+            await ingestTokenUsage()
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    func ingestTokenUsage() async {
+        guard let manager, hasLoaded, !isUsageHistoryLoading, tokenIngest == nil else { return }
+        let task = Task { @MainActor in
+            await prepareUsageCache()
+            guard let usageCache, let historyAccounts = try? await manager.usageHistoryAccounts() else { return }
+            let accounts = status?.accounts ?? []
+            let usage = providerUsage.compactMapValues(\.usage)
+            await Task.detached(priority: .background) { [paths, claudeScanner, claudePricing] in
+                let sources = UsageHistorySourceList.make(paths: paths, accounts: accounts, historyAccounts: historyAccounts,
+                    ledger: usageCache, providerUsage: usage, claudeScanner: claudeScanner, pricing: claudePricing?.loader())
+                await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
+                try? await UsageHistory.ingestNative(sources, into: usageCache, now: Date())
+            }.value
+        }
+        tokenIngest = task
+        await task.value
+        tokenIngest = nil
+    }
+
     /// What the Overview day sheet needs for one UTC day, read off the main actor: the day's history
-    /// points, its sessions (nil when no engine ran), and the transcripts Conversations still holds
-    /// for the Codex sessions, by thread id.
+    /// points and its sessions (nil when no engine ran).
     func loadUsageDay(_ day: String) async -> OverviewDayInput {
         #if AI_MANAGER_PREVIEW
         if isDemo { return DemoData.usageDay(day, points: usageHistory?.points ?? []) }
         #endif
         let points = usageHistory?.points
         let engine = usageEngine
-        let provider = chatHistoryProvider
         return await Task.detached(priority: .userInitiated) {
             let dayPoints = (points ?? []).filter { $0.day == day }
-            guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil, threads: [:]) }
-            let sessions = await engine.daySessions(day: day)
-            var threads: [String: ChatThreadSummary] = [:]
-            let wanted = sessions.compactMap(\.threadID)
-            if !wanted.isEmpty, let provider {
-                for thread in (try? await provider.refresh(query: ""))?.threads ?? [] { threads[thread.threadID] = thread }
-                // Older than the newest threads the list holds: ask for the id itself.
-                for id in wanted where threads[id] == nil {
-                    if let thread = await provider.search(query: id).threads.first(where: { $0.threadID == id }) {
-                        threads[id] = thread
-                    }
-                }
-            }
-            return OverviewDayInput(points: dayPoints, sessions: sessions, threads: threads)
+            guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
+            return OverviewDayInput(points: dayPoints, sessions: await engine.daySessions(day: day))
         }.value
     }
 
@@ -520,7 +579,6 @@ extension AccountViewModel {
         do {
             let cache = try await manager.usageHistoryCache()
             usageCache = cache
-            await chatHistoryProvider?.attachActivityCache(cache)
         } catch {
             usageError = "Usage history is unavailable. \(error.localizedDescription)"
             usageErrorAccountID = nil
@@ -539,7 +597,6 @@ extension AccountViewModel {
 
     func rebuildableCacheSizes() async -> RebuildableCacheSizes {
         let usageURL = usageDatabaseURL
-        let conversationURL = paths.applicationSupport.appending(path: "cache/chat-history-v1.json")
         return await Task.detached(priority: .utility) {
             let usageBytes = usageURL.map { databaseURL in
                 ["", "-wal", "-shm"].reduce(Int64(0)) { total, suffix in
@@ -547,9 +604,7 @@ extension AccountViewModel {
                         at: URL(fileURLWithPath: databaseURL.path + suffix))
                 }
             } ?? 0
-            return RebuildableCacheSizes(
-                usageBytes: usageBytes,
-                conversationBytes: Self.regularFileSize(at: conversationURL))
+            return RebuildableCacheSizes(usageBytes: usageBytes)
         }.value
     }
 

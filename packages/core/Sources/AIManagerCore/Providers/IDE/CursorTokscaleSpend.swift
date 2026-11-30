@@ -10,10 +10,11 @@ extension CursorUsage {
     struct LocalEvent: Equatable {
         var id: String?
         var conversation: String?
-        var model: String
+        var model: String?
         var date: Date
         var tokens: Int
         var cents: Double?
+        var counts: TokenUsageCounts
     }
 
     /// Spend rows from the Tokscale cache when the dashboard events do not load. The cache names no
@@ -23,14 +24,12 @@ extension CursorUsage {
         guard let data = try? Data(contentsOf: url), let document = try? JSON(data: data),
               tokscaleTagsAgree(document) else { return nil }
         let raw = document["usageEventsDisplay"].array
-        let events = raw.compactMap(localEvent)
+        let events = raw.compactMap { localEvent($0) }
         let complete = events.count == raw.count
         let calendar = Calendar.current
         let start = calendar.date(byAdding: .day, value: -29, to: calendar.startOfDay(for: now)) ?? now
-        let entries = deduplicated(events).filter { $0.date >= start && $0.date <= now }.map {
-            MajorsSpend.Entry(date: $0.date, cost: complete ? $0.cents.map { $0 / 100 } : nil, tokens: $0.tokens)
-        }
-        return MajorsSpend.report(entries, now: now, title: "Spend (Tokscale cache)")
+        return eventReport(events.filter { $0.date >= start && $0.date <= now }, now: now,
+                           start: start, partial: !complete, shared: true)
     }
 
     /// Owner tags describe cache consistency only; a tagged cache must carry them all and agree.
@@ -46,7 +45,7 @@ extension CursorUsage {
     }
 
     /// An object row, or a positional `[conversation, timestamp, model, chargedCents, tokenUsage]` row.
-    static func localEvent(_ row: JSON) -> LocalEvent? {
+    static func localEvent(_ row: JSON, dashboard: Bool = false) -> LocalEvent? {
         func text(_ value: JSON) -> String? {
             value.string?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         }
@@ -61,29 +60,28 @@ extension CursorUsage {
         } else {
             return nil
         }
-        guard let date = fields[1].date, let model = text(fields[2]) else { return nil }
+        let model = text(fields[2])
+        guard let date = fields[1].date, dashboard || model != nil else { return nil }
         let usage = fields[4]
         let positional = usage.raw is [Any]
         if positional, usage.array.count > 5 { return nil }
         let counts = positional ? (0..<4).map { usage[$0] }
             : ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"].map { usage[$0] }
-        var tokens = 0
-        for count in counts where count.exists {
-            guard let value = count.double, value >= 0, value.rounded() == value, let int = Fmt.int(value) else { return nil }
-            let (sum, overflow) = tokens.addingReportingOverflow(int)
-            guard !overflow else { return nil }
-            tokens = sum
-        }
+        let values = counts.map(\.tokenCount)
+        guard zip(counts, values).allSatisfy({ !$0.0.exists || $0.1 != nil }) else { return nil }
+        var split = TokenUsageCounts(input: values[0], output: values[1], cacheRead: values[2], cacheWrite: values[3])
+        let tokens = min(split.displayedTotal, 1_000_000_000_000_000)
+        split.total = usage["totalTokens"].tokenCount ?? ProviderTokenDays.sum(values[0], values[1], values[2], values[3])
         let total = positional ? usage[4] : usage["totalCents"]
-        return LocalEvent(id: id, conversation: text(fields[0]), model: model, date: date, tokens: tokens,
-                          cents: cents(total) ?? cents(fields[3]))
+        return LocalEvent(id: id, conversation: text(fields[0]), model: model, date: date, tokens: Int(tokens),
+                          cents: cents(total) ?? (dashboard ? nil : cents(fields[3])), counts: split)
     }
 
     /// Repeated snapshots of one `usageEventId` count once: the largest token total wins, then the largest
     /// cost, then the earliest row. An id-less row that matches an identified event's conversation, model
     /// and time joins the smallest such id; other id-less rows all count.
     static func deduplicated(_ events: [LocalEvent]) -> [LocalEvent] {
-        struct Key: Hashable { let conversation: String?, model: String, date: Date }
+        struct Key: Hashable { let conversation: String?, model: String?, date: Date }
         func key(_ event: LocalEvent) -> Key { Key(conversation: event.conversation, model: event.model, date: event.date) }
         var smallest: [Key: String] = [:]
         for event in events { if let id = event.id { smallest[key(event)] = min(smallest[key(event)] ?? id, id) } }

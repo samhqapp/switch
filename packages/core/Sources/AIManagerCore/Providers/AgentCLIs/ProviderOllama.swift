@@ -68,34 +68,73 @@ enum OllamaUsage {
                                    headers: ["Authorization": try authorization(key, method: method, requestURI: uri)])
     }
 
-    /// Current plans carry a monthly dollar allowance; legacy plans keep session and weekly limits as
-    /// percent REMAINING. `purchased.balance_usd` is the extra credit used after the allowance runs out.
-    /// `usage` (`/api/usage`) only adds the four-week spend and fills limits that `balance` lacks.
-    /// Daily tokens and spend from `/api/usage?range=30d&group_by=model`. Nil when the reply is not day
-    /// buckets or any bucket is malformed, so a chart never shows a partial total. Tokens are input plus
-    /// output (cached input is already part of input). Plans that report request counts only give no chart.
-    static func daily(_ usage: JSON) -> [UsageChart]? {
+    /// Charts require valid UTC buckets throughout. History also accepts a provider's labeled midnight
+    /// and token counts in older responses without request or spend data.
+    static func daily(_ usage: JSON, now: Date = Date()) -> (charts: [UsageChart], rows: [TokenUsageRow])? {
         guard usage["granularity"].string == "day" else { return nil }
         let day = ISO8601DateFormatter()
         day.formatOptions = [.withFullDate]
         var tokens: [String: Double] = [:], spend: [String: Double] = [:]
+        var days = ProviderTokenDays()
+        var seen = Set<[String]>()
+        var validCharts = true
         for bucket in usage["buckets"].array {
-            guard let from = bucket["from"].string.flatMap(Fmt.iso), let until = bucket["until"].string.flatMap(Fmt.iso),
-                  from.timeIntervalSince1970.truncatingRemainder(dividingBy: 86_400) == 0,
-                  until > from, until.timeIntervalSince(from) <= 86_400,
-                  let requests = bucket["request_count"].double, requests >= 0 else { return nil }
+            guard let label = bucket["from"].string, let from = Fmt.iso(label),
+                  let until = bucket["until"].string.flatMap(Fmt.iso), until > from, until.timeIntervalSince(from) <= 86_400 else {
+                validCharts = false
+                continue
+            }
+            let utc = from.timeIntervalSince1970.truncatingRemainder(dividingBy: 86_400) == 0
+            let key = utc ? day.string(from: from) : String(label.prefix(10))
+            guard utc || (label.dropFirst(10).hasPrefix("T00:00:00") && CodexUsageStatisticsCache.validDay(key)) else {
+                validCharts = false
+                continue
+            }
+            guard seen.insert([key, bucket["model"].string ?? ""]).inserted else { continue }
             let values = ["usage_usd", "input_tokens", "output_tokens"].map { bucket[$0].double ?? 0 }
-            guard values.allSatisfy({ $0 >= 0 && $0.isFinite }) else { return nil }
-            let key = day.string(from: from)
-            spend[key, default: 0] += values[0]
-            tokens[key, default: 0] += values[1] + values[2]
+            if utc, let requests = bucket["request_count"].double, requests >= 0,
+               values.allSatisfy({ $0 >= 0 && $0.isFinite }) {
+                spend[key, default: 0] += values[0]
+                tokens[key, default: 0] += values[1] + values[2]
+            } else {
+                validCharts = false
+            }
+            let partial = until > now || until.timeIntervalSince(from) < 86_400
+            let coverage = utc ? "utc" : "provider-day"
+            let aggregate = counts(bucket)
+            var models = Set<String>()
+            let groups = bucket["groups"].array.compactMap { group -> (model: String?, counts: TokenUsageCounts)? in
+                let model = group["model"].string
+                if let model, !models.insert(model).inserted { return nil }
+                return (model, counts(group))
+            }
+            // Some servers group requests only. Model rows can replace the aggregate when they explain its token counts.
+            let fields: [KeyPath<TokenUsageCounts, Int64?>] = [\.reportedInput, \.output, \.cacheRead, \.total]
+            let grouped = !groups.isEmpty && groups.allSatisfy { $0.model != nil && $0.counts != TokenUsageCounts() }
+                && fields.allSatisfy { field in
+                    guard let expected = aggregate[keyPath: field] else { return true }
+                    return groups.reduce(Optional(Int64(0))) { ProviderTokenDays.sum($0, $1.counts[keyPath: field]) } == expected
+                }
+            if grouped {
+                for group in groups { days.add(key, model: group.model, counts: group.counts, partial: partial, coverage: coverage) }
+            } else {
+                days.add(key, model: bucket["model"].string, counts: aggregate, partial: partial, coverage: coverage)
+            }
         }
-        return [UsageChart.daily(id: "daily-tokens", title: "Daily tokens", unit: "tokens", values: tokens),
+        let charts = [UsageChart.daily(id: "daily-tokens", title: "Daily tokens", unit: "tokens", values: tokens),
                 UsageChart.daily(id: "daily-cost", title: "Daily spend", unit: "USD", values: spend)]
             .compactMap { $0 }.filter { $0.total > 0 }
+        return (validCharts ? charts : [], days.rows)
     }
 
-    static func map(balance: JSON, usage: JSON?, account: JSON?, history: JSON? = nil) throws -> ProviderUsage {
+    private static func counts(_ bucket: JSON) -> TokenUsageCounts {
+        let input = bucket["input_tokens"].tokenCount, output = bucket["output_tokens"].tokenCount
+        let cached = bucket["cached_input_tokens"].tokenCount
+        return .init(input: ProviderTokenDays.excluding(cached, from: input), output: output, cacheRead: cached,
+                     total: bucket["total_tokens"].tokenCount ?? ProviderTokenDays.sum(input, output), reportedInput: input)
+    }
+
+    static func map(balance: JSON, usage: JSON?, account: JSON?, history: JSON? = nil, now: Date = Date()) throws -> ProviderUsage {
         let included = balance["included"]
         var windows: [UsageWindow] = []
         for (id, title, minutes) in [("session", "Session", 300), ("weekly", "Weekly", 10_080)] {
@@ -124,12 +163,13 @@ enum OllamaUsage {
             sections.append(UsageSection(nil, [UsageRow("Cost, last 4 weeks", Fmt.money(spend))]))
         }
         let plan = (account?["Plan"].string ?? account?["plan"].string)?.capitalized
+        let daily = history.flatMap { Self.daily($0, now: now) }
         return ProviderUsage(windows: windows, cost: cost, sections: sections, plan: plan,
                              email: account?["Email"].string ?? account?["email"].string,
-                             charts: history.flatMap(daily) ?? [])
+                             charts: daily?.charts ?? [], tokenRows: daily?.rows ?? [])
     }
 
-    static func map(_ usage: JSON, account: JSON?, history: JSON? = nil) throws -> ProviderUsage {
+    static func map(_ usage: JSON, account: JSON?, history: JSON? = nil, now: Date = Date()) throws -> ProviderUsage {
         let limits = usage["limits"]
         guard limits.exists else { throw ProviderError.parse("Ollama returned no usage limits.") }
         // `usage` is a fraction of the plan allowance. The API sends no reset time, so none is shown.
@@ -142,9 +182,10 @@ enum OllamaUsage {
         let spend = usage.at("activity.cost").double
         guard !windows.isEmpty || spend != nil else { throw ProviderError.parse("Ollama returned no usage limits.") }
         let plan = (account?["Plan"].string ?? account?["plan"].string)?.capitalized
+        let daily = history.flatMap { Self.daily($0, now: now) }
         return ProviderUsage(windows: windows, cost: spend.map { UsageCost(used: $0, period: "Last 4 weeks") },
                              plan: plan, email: account?["Email"].string ?? account?["email"].string,
-                             charts: history.flatMap(daily) ?? [])
+                             charts: daily?.charts ?? [], tokenRows: daily?.rows ?? [])
     }
 
     // MARK: OpenSSH key container

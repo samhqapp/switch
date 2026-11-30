@@ -35,13 +35,17 @@ final class UsageHistorySourceListTests: XCTestCase {
         XCTAssertNil(isolated.pricing)
         XCTAssertEqual(isolated.grokSessions, root.appending(path: "user/.grok/sessions", directoryHint: .isDirectory))
         XCTAssertNotNil(isolated.droidSessions)
+        let user = root.appending(path: "user")
+        XCTAssertEqual(isolated.piSessions.map(\.path), [".pi/agent/sessions", ".omp/agent/sessions", ".local/share/omp/sessions"]
+            .map { user.appending(path: $0).path })
         var outside = paths(isolated: true)
         outside.grokHome = URL(fileURLWithPath: "/real/.grok")
         outside.droidHome = URL(fileURLWithPath: "/real/.factory")
         let leaking = UsageHistorySourceList.make(paths: outside, accounts: [], historyAccounts: [], ledger: nil,
-                                                  providerUsage: [:], environment: [:])
+                                                  providerUsage: [:], environment: ["PI_CODING_AGENT_SESSION_DIR": "/real/.pi", "XDG_DATA_HOME": "/real/xdg"])
         XCTAssertNil(leaking.grokSessions, "A test home never reads a Grok folder outside itself")
         XCTAssertNil(leaking.droidSessions)
+        XCTAssertEqual(leaking.piSessions.map(\.path), [user.appending(path: ".omp/agent/sessions").path])
         XCTAssertEqual(isolated.accounts, ["codex": [codex.id.uuidString.lowercased()]])
         XCTAssertEqual(isolated.charts.map(\.accountID), [other.id.uuidString.lowercased()], "Codex is scanned, not charted")
 

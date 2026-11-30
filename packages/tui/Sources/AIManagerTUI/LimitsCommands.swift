@@ -220,7 +220,7 @@ enum LimitsCommands {
 
     // MARK: history
 
-    /// `ai-manager history [--json] [--period week|month|year] [--group account|model|project]`:
+    /// `ai-manager history [--json] [--period today|week|month|year] [--group account|model|project]`:
     /// the Overview dashboard's data. Account groups come only from attributable sources.
     static func history(_ input: CommandLineInput, manager: AccountManager) async throws {
         try rejectUnknownFlags(input, allowed: ["--json", "--period", "--group"], code: 2)
@@ -228,16 +228,16 @@ enum LimitsCommands {
             input.values.firstIndex(of: name).flatMap { input.values.dropFirst($0 + 1).first }
         }
         guard let period = UsagePeriod(rawValue: option("--period") ?? "week") else {
-            throw CLIError.exit(2, "Period must be week, month, or year.")
+            throw CLIError.exit(2, "Period must be today, week, month, or year.")
         }
         guard let grouping = UsageGrouping(rawValue: option("--group") ?? "account") else {
             throw CLIError.exit(2, "Group must be account, model, or project.")
         }
         let accounts = try await manager.status().accounts
-        // No provider charts, as before: the CLI has no provider usage in memory.
+        let ledger = try await manager.usageHistoryCache()
         let sources = UsageHistorySourceList.make(
             paths: input.paths, accounts: accounts, historyAccounts: try await manager.usageHistoryAccounts(),
-            ledger: codexCache(input.paths), providerUsage: [:])
+            ledger: ledger, providerUsage: [:])
         let summary = await UsageHistory(sources: sources).snapshot().summary(period: period, grouping: grouping)
         if input.json {
             let encoder = JSONEncoder()

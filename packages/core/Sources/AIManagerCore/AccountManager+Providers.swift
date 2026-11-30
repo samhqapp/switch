@@ -197,8 +197,10 @@ extension AccountManager {
                 let fetched = try await ProviderPaths.$managerPaths.withValue(paths) {
                     try await fetchProviderUsage(accountID: accountID, interactive: interactive, claudeRefresh: claudeRefresh)
                 }
-                let usage = fetched.usage.sanitized()
-                try await retainProviderUsage(account: .init(id: accountID, providerID: fetched.providerID), usage: usage)
+                var usage = fetched.usage.sanitized()
+                try await retainProviderUsage(account: .init(id: accountID, providerID: fetched.providerID), usage: usage,
+                                              fromRequest: true)
+                usage.tokenRows = []
                 return usage
             }
             if eventLog.isFailing(accountID) { eventLog.usageRecovered(provider: providerLogID(accountID), account: accountID) }
@@ -254,25 +256,47 @@ extension AccountManager {
         return try await cache.usageHistoryAccounts()
     }
 
-    /// Retains numeric charts only. Authentication, labels, account details and quota windows stay out.
+    /// Retains parsed token history and daily chart values, including chart-only legacy snapshots.
     public func retainProviderUsage(accountID: UUID, usage: ProviderUsage) async throws {
-        guard usage.charts.contains(where: { ["tokens", "usd"].contains($0.unit.lowercased()) }) else { return }
+        guard !usage.tokenRows.isEmpty || usage.charts.contains(where: { ["tokens", "usd"].contains($0.unit.lowercased()) }) else { return }
         guard let account = try status().accounts.first(where: { $0.id == accountID }) else {
             throw AIManagerError.accountNotFound
         }
         try await retainProviderUsage(account: .init(id: accountID, providerID: account.identity.providerID), usage: usage)
     }
 
-    private func retainProviderUsage(account: HistoricalUsageAccount, usage: ProviderUsage) async throws {
-        let charts = usage.charts.map {
+    private func retainProviderUsage(account: HistoricalUsageAccount, usage: ProviderUsage, fromRequest: Bool = false) async throws {
+        let pi = account.providerID.rawValue == "pi"
+        if fromRequest, pi, !usage.tokenRows.isEmpty {
+            let roots = PiTokenIngest.sessionDirectories(paths: paths)
+            // Logs on disk are the authority; with none left, keep the fetched rows instead.
+            if try await PiTokenIngest.ingest(roots, into: usageHistoryCache(), now: usage.fetchedAt) { return }
+        }
+        // Old Cursor snapshots identify the local cache in their section title.
+        let shared = pi || usage.sharedTokenRows
+            || (account.providerID.rawValue == "cursor" && usage.sections.contains { $0.title == "Spend (Tokscale cache)" })
+        let charts = usage.charts.filter {
+            $0.unit.lowercased() != "tokens" || (usage.tokenRows.isEmpty && !shared)
+        }.map {
             ProviderChartSource(service: account.providerID.rawValue,
                                 accountID: account.id.uuidString.lowercased(), chart: $0)
         }
         let points = UsageHistory.retainedChartPoints(charts, fetchedAt: usage.fetchedAt)
-        guard !points.isEmpty else { return }
+        guard !points.isEmpty || !usage.tokenRows.isEmpty else { return }
         let cache = try usageHistoryCache()
         try await cache.retainUsageAccounts([account])
-        try await cache.retainHistoryPoints(points)
+        if !usage.tokenRows.isEmpty {
+            let workspaces = Dictionary(grouping: usage.tokenRows) { row -> String? in
+                guard shared, account.providerID.rawValue == "openrouter",
+                      let workspace = row.project, !workspace.isEmpty else { return nil }
+                return "workspace-" + CoreSupport.digest(Data(workspace.utf8))
+            }
+            for (scope, rows) in workspaces {
+                try await cache.upsertTokenUsage(provider: account.providerID.rawValue, accountID: shared ? nil : account.id,
+                                                 rows: rows, observedAt: usage.fetchedAt, scope: scope)
+            }
+        }
+        if !points.isEmpty { try await cache.retainHistoryPoints(points) }
     }
 
     private func retainLegacyProviderUsage(_ accounts: [AccountRecord]) async throws {
@@ -299,9 +323,7 @@ extension AccountManager {
         _ = try await usageHistoryAccounts()
         let cache = try usageHistoryCache()
         if target.identity.providerID == .codex {
-            let index = ChatHistoryIndex(home: target.home)
-            await index.attachActivityCache(cache)
-            _ = try await index.refresh()
+            try await CodexTokenScanner.scan(paths: paths, accounts: accounts, ledger: cache)
         } else if target.identity.providerID == .claudeCode {
             let projects = target.home.appending(path: "projects", directoryHint: .isDirectory)
             let scanner = ClaudeCostScanner(roots: [projects], cacheURL: nil, pricing: { [:] })

@@ -53,7 +53,7 @@ enum PromptBackup {
            CoreSupport.entryExists(url.deletingLastPathComponent().appending(path: "updates.jsonl")) { return nil }
         let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast
         if service == .codex {
-            let (thread, prompts) = try ChatHistoryIndex.prompts(at: url)
+            let (thread, prompts) = try CodexTranscript.prompts(at: url)
             guard !prompts.isEmpty else { return nil }
             return Document(title: thread.title, project: thread.workingDirectory ?? "No project", date: thread.updatedAt,
                 app: thread.appSource.displayLabel, prompts: prompts)

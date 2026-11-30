@@ -70,7 +70,6 @@ struct CleanupReview {
   let plan: ConversationCleanupPlan?
   let groups: [Group]
   let samples: [CleanupUsageSample]
-  let clearIndex: Bool
   var itemCount: Int { plan?.items.count ?? 0 }
   var bytes: Int64 { (plan?.bytes ?? 0) }
 }
@@ -90,11 +89,10 @@ struct CleanupPage: View {
   @State private var scannedSourceID: String?
   @State private var trash: [ConversationCleanupBatch] = []
   @State private var samples: [CleanupUsageSample] = []
-  @State private var sizes = RebuildableCacheSizes(usageBytes: 0, conversationBytes: 0)
+  @State private var sizes = RebuildableCacheSizes(usageBytes: 0)
   @State private var selection: Set<String> = []
   @State private var selectionRevision = 0
   @State private var useSamples = false
-  @State private var clearIndex = false
   @State private var anchor = Date()
   @State private var loading = false
   @State private var error: String?
@@ -152,7 +150,7 @@ struct CleanupPage: View {
     return picked.filter { !$0.isRewrite || !removed.contains($0.path) }
   }
   private var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
-  private var hasSelection: Bool { !selection.isEmpty || (useSamples && !visibleSamples.isEmpty) || clearIndex }
+  private var hasSelection: Bool { !selection.isEmpty || (useSamples && !visibleSamples.isEmpty) }
 
   var body: some View {
     VStack(spacing: AIMTheme.cardGap) {
@@ -178,7 +176,6 @@ struct CleanupPage: View {
     .onChange(of: throughTime) { _, _ in resetSelection() }
     .onChange(of: projectsData) { _, _ in resetSelection() }
     .onChange(of: titleQuery) { _, _ in resetSelection() }
-    .onChange(of: clearIndex) { _, _ in review = nil }
     .sheet(isPresented: $confirming) {
       AIMAppSheet(
         icon: .app, title: "Move \(review?.itemCount.formatted() ?? "0") items to the trash?", actionTitle: "Move to trash",
@@ -279,7 +276,6 @@ struct CleanupPage: View {
           selection = Set(items.map(\.id))
           selectionRevision &+= 1
           useSamples = false
-          clearIndex = false
           Task { await makeReview() }
         }
       }
@@ -403,14 +399,11 @@ struct CleanupPage: View {
 
   private var cacheCard: some View {
     AIMSection("Switch's own cache", accessory: {
-      Text(MaintenanceStore.size(sizes.usageBytes + sizes.conversationBytes)).aimText(.secondary).monospacedDigit()
+      Text(MaintenanceStore.size(sizes.usageBytes)).aimText(.secondary).monospacedDigit()
     }) {
       Toggle("Usage readings · \(visibleSamples.count.formatted()) in this range", isOn: Binding(
         get: { useSamples && !visibleSamples.isEmpty }, set: { useSamples = $0; review = nil }))
         .toggleStyle(AIMCheckboxToggleStyle()).disabled(visibleSamples.isEmpty)
-      Toggle("Conversation index · \(MaintenanceStore.size(sizes.conversationBytes))", isOn: $clearIndex)
-        .toggleStyle(AIMCheckboxToggleStyle()).disabled(range != .all || sizes.conversationBytes == 0)
-        .help("Choose All time to clear the search index. It rebuilds when Chat History opens.")
       Text("These caches rebuild when needed. Daily activity totals stay saved.").aimText(.secondary)
     }
     .disabled(busy)
@@ -434,13 +427,6 @@ struct CleanupPage: View {
           Spacer()
           countColumn(review.samples.count)
           sizeColumn(review.samples.reduce(0) { $0 + $1.bytes })
-        }
-      }
-      if review.clearIndex {
-        HStack {
-          Text("Conversation index").aimText(.body)
-          Spacer()
-          sizeColumn(sizes.conversationBytes)
         }
       }
       HStack {
@@ -530,7 +516,6 @@ struct CleanupPage: View {
     selection = defaultSelection()
     selectionRevision &+= 1
     useSamples = false
-    clearIndex = false
     review = nil
   }
 
@@ -546,7 +531,7 @@ struct CleanupPage: View {
       let next = try await model.cleanupScan(source)
       trash = try await model.cleanupTrash(source)
       samples = source.tool == .codex ? try await model.cleanupSamples() : []
-      sizes = source.tool == .codex ? await model.rebuildableCacheSizes() : RebuildableCacheSizes(usageBytes: 0, conversationBytes: 0)
+      sizes = source.tool == .codex ? await model.rebuildableCacheSizes() : RebuildableCacheSizes(usageBytes: 0)
       anchor = Date()
       scan = next
       scannedSourceID = source.id
@@ -571,14 +556,14 @@ struct CleanupPage: View {
       }.sorted { $0.bytes > $1.bytes }
       showReviewItems = false
       review = CleanupReview(
-        plan: plan, groups: groups, samples: useSamples ? visibleSamples : [], clearIndex: clearIndex)
+        plan: plan, groups: groups, samples: useSamples ? visibleSamples : [])
     } catch { self.error = error.localizedDescription }
   }
 
   private func apply() async {
     guard let source, let review else { return }
     do {
-      try await model.applyCleanup(source, plan: review.plan, samples: review.samples, clearIndex: review.clearIndex)
+      try await model.applyCleanup(source, plan: review.plan, samples: review.samples)
       self.review = nil
       await reload()
     } catch {
@@ -791,7 +776,6 @@ extension CleanupPage {
           selection = Set(safeList.flatMap { visible($0) }.map(\.id))
           selectionRevision &+= 1
           useSamples = false
-          clearIndex = false
           Task { await makeReview() }
         }
       }
@@ -822,7 +806,7 @@ extension CleanupPage {
       }
     }
     .disabled(busy)
-    if source?.tool == .codex, !samples.isEmpty || sizes.conversationBytes > 0 { cacheCard }
+    if source?.tool == .codex, !samples.isEmpty { cacheCard }
     conversationCard
     tierSelectionCard
     if !trash.isEmpty { trashGroup }

@@ -47,7 +47,6 @@ enum MaintenanceCommands {
             switch action {
             case "sources": break
             case "samples": allowed.insert("--older-than")
-            case "clear-index": allowed.insert("--yes")
             case "remove-samples": allowed.formUnion(["--yes", "--sample"])
             case "scan", "trash-list": count = 2
             case "review": count = 2; allowed.insert("--item")
@@ -191,13 +190,6 @@ enum MaintenanceCommands {
             }
             return
         }
-        if action == "clear-index" {
-            try AIManagerCLI.confirm(input, "Clear the conversation index cache? Chats and activity totals stay.")
-            try await ChatHistoryIndex(home: input.paths.sharedRoot,
-                cacheFile: input.paths.applicationSupport.appending(path: "cache/chat-history-v1.json")).clearCache()
-            await report(["cleared": "conversation-index"], input: input, lines: ["Conversation index cache cleared. Chats and activity totals stay."])
-            return
-        }
         let source = try await Self.source(arguments.dropFirst().first, input: input, manager: manager)
         switch action {
         case "scan":
@@ -222,12 +214,9 @@ enum MaintenanceCommands {
                 return
             }
             try AIManagerCLI.confirm(input, "Move \(plan.items.count) items (\(plan.bytes) bytes) into recoverable trash? This frees no space until purge.")
-            let index = ChatHistoryIndex(home: input.paths.sharedRoot,
-                cacheFile: input.paths.applicationSupport.appending(path: "cache/chat-history-v1.json"))
             let cache = try Self.cache(input)
-            await index.attachActivityCache(cache)
             let batch = try await manager.moveToCleanupTrash(source, plan) { urls in
-                try await index.preserveActivity(for: urls)
+                try await CodexTokenScanner.preserve(files: urls, home: input.paths.sharedRoot, ledger: cache)
             }
             await report(batch, input: input, lines: ["Trash batch: \(batch.id.uuidString)", "Moved \(batch.items.count) items, \(batch.bytes) bytes. No space is freed until purge."])
         case "trash-list":

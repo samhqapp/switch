@@ -32,10 +32,6 @@ struct OverviewDayDetail: Equatable {
     let continued: Bool
     let tokens: Int64
     let cost: Double?
-    /// The Conversations id when the transcript still exists.
-    let chatID: String?
-    /// A Codex session whose transcript is gone: only the statistics remain.
-    let removed: Bool
   }
 
   static let maxSlices = 6
@@ -118,13 +114,10 @@ struct OverviewDayDetail: Equatable {
     if let sessions = input.sessions, !sessions.isEmpty {
       let epoch = OverviewDay.epoch(day)
       rows = sessions.map { session in
-        let thread = session.threadID.flatMap { input.threads[$0] }
-        let isCodex = session.threadID != nil
-        let title = thread.map(\.title).flatMap { $0.isEmpty ? nil : $0 } ?? projectLabel(session.project)
         let continued = session.start.map { Int(($0.timeIntervalSince1970 / 86_400).rounded(.down)) != epoch } ?? true
         return Session(
-          id: session.id, title: title, tool: toolName(session.service), start: session.start, continued: continued,
-          tokens: session.tokens, cost: session.costUSD, chatID: thread?.id, removed: isCodex && thread == nil)
+          id: session.id, title: projectLabel(session.project), tool: toolName(session.service), start: session.start,
+          continued: continued, tokens: session.tokens, cost: session.costUSD)
       }
     }
     return OverviewDayDetail(
@@ -170,8 +163,6 @@ struct OverviewDaySheet: View {
   let load: (String) async -> OverviewDayInput
   let accounts: [AccountRecord]
   let hideEmails: Bool
-  /// Opens the Conversations page on a thread; the sheet closes first.
-  let openChat: (String) -> Void
   let close: () -> Void
   /// Loaded by the sheet; a render check passes it ready.
   @State var detail: OverviewDayDetail?
@@ -291,9 +282,7 @@ struct OverviewDaySheet: View {
         AIMScrollView {
           VStack(spacing: 0) {
             ForEach(sessions) { session in
-              OverviewDaySessionRow(session: session) {
-                if let id = session.chatID { openChat(id) }
-              }
+              OverviewDaySessionRow(session: session)
             }
           }
         }
@@ -330,23 +319,19 @@ private struct OverviewDayBar: View {
   }
 }
 
-/// A session row: title, tool and start time, tokens and cost. A row whose transcript exists opens
-/// it; a removed one is dimmed and does nothing.
+/// A session row: title, tool and start time, tokens and cost.
 private struct OverviewDaySessionRow: View {
   let session: OverviewDayDetail.Session
-  let open: () -> Void
-  @State private var hovered = false
 
   private var detail: String {
     var parts = [session.tool]
     if let start = session.start {
       parts.append(session.continued ? "Continued" : start.formatted(date: .omitted, time: .shortened))
     }
-    if session.removed { parts.append("Transcript removed") }
     return parts.joined(separator: " · ")
   }
 
-  private var content: some View {
+  var body: some View {
     HStack(spacing: 12) {
       VStack(alignment: .leading, spacing: 1) {
         Text(session.title).aimText(.body).lineLimit(1).truncationMode(.middle)
@@ -362,23 +347,6 @@ private struct OverviewDaySessionRow: View {
     }
     .padding(.vertical, 6)
     .padding(.horizontal, 8)
-    .background(
-      hovered && session.chatID != nil ? AIMTheme.tileFill : Color.clear,
-      in: RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous))
-    .contentShape(Rectangle())
-    .opacity(session.removed ? 0.5 : 1)
-    .onHover { hovered = $0 }
-    .animation(AIMMotion.fade(AIMMotion.hover), value: hovered)
-  }
-
-  var body: some View {
-    if session.chatID != nil {
-      Button(action: open) { content }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens the conversation")
-    } else {
-      content
-        .accessibilityElement(children: .combine)
-    }
+    .accessibilityElement(children: .combine)
   }
 }

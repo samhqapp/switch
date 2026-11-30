@@ -1,4 +1,5 @@
 import Foundation
+import CSQLite
 import XCTest
 @testable import AIManagerCore
 
@@ -232,12 +233,12 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(changed.first?.inputTokens, 1000)
     }
 
-    func testCacheStoresEventsNotDollarsWithPrivateMode() async throws {
+    func testCachedAggregatesRepriceWithPrivateMode() async throws {
         try write([line(id: "a", request: "1")])
         let first = try await scanner(rates: ["claude-sonnet-4-5": sonnet]).daily(now: now)
         let permissions = try FileManager.default.attributesOfItem(atPath: cacheURL.path)[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600)
-        // Repricing from the cached events: a different rate changes the cost without re-reading.
+        // A different rate reprices the same cached billing inputs.
         let cheaper = ModelRate(input: 1, output: 1)
         let second = scanner(rates: ["claude-sonnet-4-5": cheaper])
         let repriced = try await second.daily(now: now)
@@ -279,6 +280,20 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(finalParses, 0, "No view reopens an unchanged source log.")
     }
 
+    func testRequestedFileSubsetChoosesItsOwnWinnerAndEmptyLosingSource() async throws {
+        let older = try write([line(input: 2000)], to: "older.jsonl")
+        let recent = try write([line(input: 1000)], to: "recent.jsonl")
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-2 * 86_400)], ofItemAtPath: older.path)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: recent.path)
+        let scan = scanner()
+        let wide = try await scan.sourceHistory(days: 7, now: now)
+        XCTAssertEqual(wide.map { $0.days.map(\.tokens) }, [[2500], []])
+        let narrow = try await scan.sourceHistory(days: 1, now: now)
+        XCTAssertEqual(narrow.map { $0.days.map(\.tokens) }, [[1500]])
+        let restarted = try await scanner().sourceHistory(days: 7, now: now)
+        XCTAssertEqual(restarted.map { $0.days.map(\.tokens) }, [[2500], []])
+    }
+
     func testFailedMigrationKeepsLegacyCacheAndCorruptCacheRebuilds() async throws {
         let fm = FileManager.default
         let old = root.appending(path: "claude-cost-cache.json")
@@ -304,6 +319,51 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(decoded, 1)
     }
 
+    func testBlobTableSurvivesIncompleteMigrationThenRetiresWithMissingLogs() async throws {
+        let log = try write([line()])
+        let outside = root.appending(path: "unavailable.jsonl")
+        try Data(line().utf8).write(to: outside)
+        let store = try ClaudeUsageStore(url: cacheURL)
+        var db: OpaquePointer?, insert: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(cacheURL.path, &db), SQLITE_OK)
+        defer { sqlite3_finalize(insert); sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE claude_files(path TEXT PRIMARY KEY,size INTEGER,mtime REAL,payload BLOB)", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_prepare_v2(db, "INSERT INTO claude_files VALUES(?,1,?,X'FF')", -1, &insert, nil), SQLITE_OK)
+        for source in [log, outside] {
+            sqlite3_reset(insert)
+            XCTAssertEqual(sqlite3_bind_text(insert, 1, source.resolvingSymlinksInPath().path, -1,
+                unsafeBitCast(-1, to: sqlite3_destructor_type.self)), SQLITE_OK)
+            XCTAssertEqual(sqlite3_bind_double(insert, 2, now.timeIntervalSince1970), SQLITE_OK)
+            XCTAssertEqual(sqlite3_step(insert), SQLITE_DONE)
+        }
+        let scan = scanner()
+        let days = try await scan.daily(now: now)
+        XCTAssertEqual(days.first?.inputTokens, 1000)
+        XCTAssertTrue(store.legacyTable, "The second legacy source exists but was never imported.")
+        try FileManager.default.removeItem(at: outside)
+        _ = try await scan.daily(now: now)
+        XCTAssertFalse(store.legacyTable, "All remaining sources have committed aggregates.")
+    }
+
+    func testCommittedOffsetStopsBeforePartialRecordAndAdvancesOnCompletion() async throws {
+        let url = try write([line()])
+        let end = try Data(contentsOf: url).count
+        let next = line(id: "second", request: "other", usageExtra: #","cache_read_input_tokens":8,"cache_creation_input_tokens":7"#)
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        try file.write(contentsOf: Data(next.dropLast().utf8))
+        let scan = scanner()
+        let first = try await scan.sourceHistory(now: now)
+        XCTAssertEqual(first.first?.committedOffset, end)
+        XCTAssertEqual(first.first?.days.first?.tokens, 1500)
+        try file.write(contentsOf: Data("}\n".utf8))
+        let second = try await scan.sourceHistory(now: now)
+        let row = try XCTUnwrap(second.first?.days.first)
+        XCTAssertEqual(second.first?.committedOffset, end + next.utf8.count + 1)
+        XCTAssertEqual([row.inputTokens, row.outputTokens, row.cacheReadTokens, row.cacheWriteTokens], [2000, 1000, 8, 7])
+    }
+
     func testCacheBudgetEvictsOldestAndSkipsOversizedReplacement() throws {
         let store = try ClaudeUsageStore(url: cacheURL, maximumPayloadBytes: 10)
         let payload = Data(repeating: 42, count: 4)
@@ -326,6 +386,48 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(try store.read(path: "another", size: 4, mtime: 5), payload)
     }
 
+    func testMigrationRequiresExactFingerprintsAfterFinalBudgetEviction() throws {
+        let store = try ClaudeUsageStore(url: cacheURL, maximumPayloadBytes: 6)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(cacheURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "CREATE TABLE claude_files(path TEXT,size INTEGER,mtime REAL,payload BLOB)", nil, nil, nil), SQLITE_OK)
+        let a = ClaudeUsageStore.File(path: "a", size: 4, mtime: 1)
+        let b = ClaudeUsageStore.File(path: "b", size: 4, mtime: 2)
+        let data = Data(repeating: 1, count: 4)
+        let first = try store.update(pruneBefore: nil, migration: ([a,b], 0)) {
+            for file in [a,b] { try store.write(path: file.path, size: file.size, mtime: file.mtime, data: data) }
+        }
+        XCTAssertEqual(first.missing, ["a"])
+        XCTAssertTrue(store.legacyTable)
+        let changed = ClaudeUsageStore.File(path: "b", size: 5, mtime: 3)
+        let stale = try store.update(pruneBefore: nil, migration: ([changed], 0)) {}
+        XCTAssertEqual(stale.missing, ["b"])
+        XCTAssertTrue(store.legacyTable)
+        let complete = try store.update(pruneBefore: nil, migration: ([changed], 0)) {
+            try store.write(path: "b", size: 5, mtime: 3, data: data)
+        }
+        XCTAssertTrue(complete.durable)
+        XCTAssertFalse(store.legacyTable)
+    }
+
+    func testReopeningFinishesInterruptedMigrationCompaction() throws {
+        _ = try ClaudeUsageStore(url: cacheURL)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(cacheURL.path, &db), SQLITE_OK)
+        let sql = """
+            PRAGMA auto_vacuum=NONE; VACUUM;
+            CREATE TABLE claude_files(payload BLOB); INSERT INTO claude_files VALUES(zeroblob(524288));
+            BEGIN; DROP TABLE claude_files; PRAGMA user_version=1; COMMIT;
+            """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(db), SQLITE_OK)
+        let before = try XCTUnwrap(cacheURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        _ = try ClaudeUsageStore(url: cacheURL)
+        let after = try XCTUnwrap(URL(fileURLWithPath: cacheURL.path).resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        XCTAssertGreaterThanOrEqual(before - after, 524288)
+    }
+
     func testOversizeLineSkippedAndSymlinkedRootsCountOnce() async throws {
         let huge = String(repeating: "a", count: ClaudeLogParser.maxLineBytes + 10)
         try write([line(id: "big", request: "1", usageExtra: #","pad":"\#(huge)""#), line(id: "ok", request: "2")])
@@ -339,6 +441,15 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(days.first?.inputTokens, 1000)
         let parsed = await scanner.filesParsed
         XCTAssertEqual(parsed, 1)
+    }
+
+    func testProjectCanSpanAReadBoundaryInsideAnOversizedRecord() async throws {
+        let prefix = #"{"padding":""#
+        let padding = String(repeating: "a", count: ClaudeLogParser.maxLineBytes + 128 * 1024 - prefix.utf8.count - 5)
+        try write([prefix + padding + #"","cwd":"/original/project"}"#, line()])
+        let rows = await scanner().history(now: now)
+        XCTAssertEqual(rows.map(\.project), ["/original/project"])
+        XCTAssertEqual(rows.map(\.tokens), [1500])
     }
 
     // MARK: Pricing

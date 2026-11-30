@@ -25,7 +25,7 @@ extension EnvironmentValues {
 
 enum AppSearch {
   /// The pages whose search shows the drop-down. Accounts and Settings filter their own content.
-  static let dropdownPages: Set<AIManagerPage> = [.overview, .maintenance, .conversations]
+  static let dropdownPages: Set<AIManagerPage> = [.overview, .maintenance]
   /// Offscreen preview runs have no key window, so the field never reports focus: `--search-open` keeps the panel up.
   static var keepsDropdownOpen: Bool {
     #if AI_MANAGER_PREVIEW
@@ -271,7 +271,7 @@ struct AppSearchList {
   func setting(_ id: String) -> SettingsSearch.Entry? { settings.first { $0.id == id } }
 }
 
-/// The solid panel under the search field on Overview, Maintenance, and Conversations. The same
+/// The solid panel under the search field on Overview and Maintenance. The same
 /// 300 pt width as the field, 6 pt inside its edge, rows 28 pt. The highlight is neutral gray in Dark Mode.
 struct AppSearchDropdown: View {
   static let rowHeight: CGFloat = 28

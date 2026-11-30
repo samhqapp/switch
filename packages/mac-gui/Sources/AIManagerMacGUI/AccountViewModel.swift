@@ -8,23 +8,6 @@ struct OverviewDayInput: Sendable {
     var points: [UsageHistoryPoint]
     /// Nil when no engine could list sessions.
     var sessions: [UsageDaySession]?
-    /// Transcripts Conversations still holds, by Codex thread id.
-    var threads: [String: ChatThreadSummary]
-}
-
-protocol ChatHistoryProviding: Sendable {
-    func attachActivityCache(_ cache: CodexUsageStatisticsCache) async
-    func refresh(query: String) async throws -> ChatHistorySnapshot
-    func search(query: String) async -> ChatHistorySnapshot
-    /// Only the apps in `sources` (empty means all), filtered before the list limit.
-    func refresh(query: String, sources: Set<ChatThreadSource>) async throws -> ChatHistorySnapshot
-    func search(query: String, sources: Set<ChatThreadSource>) async -> ChatHistorySnapshot
-    func detail(for id: String) async throws -> ChatThreadDetail?
-    func page(for id: String, offset: Int, query: String, filter: ChatMessageFilter) async throws -> ChatThreadDetail?
-    func clearCache() async throws
-    func cleanupSummaries() async -> [ChatThreadSummary]
-    func preserveActivity(for sources: [URL]) async throws
-    func addClaudeRoots(_ homes: [URL]) async
 }
 
 extension AccountRecord {
@@ -34,81 +17,8 @@ extension AccountRecord {
     }
 }
 
-extension ChatHistoryProviding {
-    func attachActivityCache(_ cache: CodexUsageStatisticsCache) async {}
-    func addClaudeRoots(_ homes: [URL]) async {}
-    func refresh(query: String, sources: Set<ChatThreadSource>) async throws -> ChatHistorySnapshot {
-        try await refresh(query: query)
-    }
-    func search(query: String, sources: Set<ChatThreadSource>) async -> ChatHistorySnapshot {
-        await search(query: query)
-    }
-    func cleanupSummaries() async -> [ChatThreadSummary] { [] }
-    func preserveActivity(for sources: [URL]) async throws {
-        throw AIManagerError.operationFailed("The activity ledger is unavailable. Conversations were kept.")
-    }
-    func page(for id: String, offset: Int, query: String, filter: ChatMessageFilter) async throws -> ChatThreadDetail? {
-        guard let detail = try await detail(for: id) else { return nil }
-        let result = try await ChatMessageSearch.search(detail.messages, query: query, filter: filter)
-        let messages = Array(result.messages.dropFirst(offset).prefix(100))
-        let next = offset + messages.count
-        return ChatThreadDetail(thread: detail.thread, messages: messages, omittedMessageCount: 0,
-            matchingMessageCount: result.matchingMessageCount,
-            nextOffset: next < result.matchingMessageCount ? next : nil)
-    }
-}
-
-/// Codex chats from `index`, plus Claude Code sessions from `claude` merged into one list.
-/// Cleanup and activity stay Codex only.
-private struct IndexedChatHistoryProvider: ChatHistoryProviding {
-    let index: ChatHistoryIndex
-    let claude: ClaudeChatIndex?
-
-    func attachActivityCache(_ cache: CodexUsageStatisticsCache) async {
-        await index.attachActivityCache(cache)
-    }
-
-    func addClaudeRoots(_ homes: [URL]) async { await claude?.addRoots(homes) }
-
-    func refresh(query: String) async throws -> ChatHistorySnapshot { try await refresh(query: query, sources: []) }
-
-    func search(query: String) async -> ChatHistorySnapshot { await search(query: query, sources: []) }
-
-    func refresh(query: String, sources: Set<ChatThreadSource>) async throws -> ChatHistorySnapshot {
-        async let codex = index.refresh(query: query, sources: sources)
-        guard let claude else { return try await codex }
-        let sessions = try await claude.refresh(query: query, sources: sources)
-        return .merging(try await codex, sessions)
-    }
-
-    func search(query: String, sources: Set<ChatThreadSource>) async -> ChatHistorySnapshot {
-        let codex = await index.search(query: query, sources: sources)
-        guard let claude else { return codex }
-        return .merging(codex, await claude.search(query: query, sources: sources))
-    }
-
-    func detail(for id: String) async throws -> ChatThreadDetail? {
-        try await page(for: id, offset: 0, query: "", filter: .all)
-    }
-
-    func page(for id: String, offset: Int, query: String, filter: ChatMessageFilter) async throws -> ChatThreadDetail? {
-        if let detail = try await claude?.detail(for: id, offset: offset, query: query, filter: filter) {
-            return detail
-        }
-        return try await index.detail(for: id, offset: offset, query: query, filter: filter)
-    }
-
-    func clearCache() async throws {
-        await claude?.clearCache()
-        try await index.clearCache()
-    }
-    func cleanupSummaries() async -> [ChatThreadSummary] { await index.cleanupSummaries() }
-    func preserveActivity(for sources: [URL]) async throws { try await index.preserveActivity(for: sources) }
-}
-
 struct RebuildableCacheSizes: Equatable, Sendable {
     let usageBytes: Int64
-    let conversationBytes: Int64
 }
 
 enum AccountModalMode {
@@ -134,7 +44,7 @@ final class AccountViewModel: ObservableObject {
     }
 
     #if AI_MANAGER_PREVIEW
-    enum Scenario { case demo, empty, allStates, historyStress }
+    enum Scenario { case demo, empty, allStates }
     #endif
 
     @Published var status: ManagerStatus? {
@@ -214,20 +124,6 @@ final class AccountViewModel: ObservableObject {
     @Published var usageHistoryVersion = 0
     @Published var claudeShellIntegrationOn = false
     @Published var claudeShellIntegrationError: String?
-    @Published var chatHistory = ChatHistorySnapshot()
-    @Published var selectedChatID: String? {
-        didSet { if selectedChatID != oldValue { ChatPlace.saveSelected(selectedChatID) } }
-    }
-    @Published var selectedChat: ChatThreadDetail?
-    /// The Markdown blocks of every loaded message, parsed off the main actor together with the page,
-    /// so a row never shows plain text first and then changes height.
-    @Published var chatPresentations: [String: ChatMessagePresentation] = [:]
-    @Published var isChatHistoryLoading = true
-    @Published var isChatPageLoading = false
-    var selectedChatQuery = ""
-    var selectedChatFilter: ChatMessageFilter = .all
-    @Published var isChatLoading = false
-    @Published var chatHistoryError: String?
     @Published private(set) var isUnavailable = false
     @Published private(set) var hasLoaded = false
 
@@ -249,8 +145,15 @@ final class AccountViewModel: ObservableObject {
     var needsUsageHistoryReload = false
     /// The engine behind `usageHistory`; the day sheet asks it for the sessions of one day.
     var usageEngine: UsageHistory?
-    let chatHistoryProvider: (any ChatHistoryProviding)?
-    let chatHistoryMonitor: (any ChatHistoryMonitoring)?
+    /// The running background ingest; a history load waits for it so two passes never read one log at once.
+    var tokenIngest: Task<Void, Never>?
+    /// Charts, the history engine and the log scans exist only while the main window is open.
+    /// Headless callers (tests, the CLI checks) count as open; the app delegate says otherwise.
+    var isMainWindowOpen = true
+    var windowRelease: Task<Void, Never>?
+    var windowLoad: Task<Void, Never>?
+    /// Bumped on release, so a load that was running drops its result instead of publishing it.
+    var windowGeneration = 0
     #if AI_MANAGER_PREVIEW
     private(set) var scenario: Scenario?
     #endif
@@ -259,13 +162,6 @@ final class AccountViewModel: ObservableObject {
     private var isActivationReloading = false
     var isRefreshingDroidConversations = false
     var lastDroidBindingReport: DroidSessionBindingReport?
-    var chatSelectionGeneration = 0
-    var hasScannedChatHistory = false
-    var requestedChatHistoryQuery = ""
-    var appliedChatHistoryQuery: String?
-    var requestedChatHistorySources: Set<ChatThreadSource> = []
-    var appliedChatHistorySources: Set<ChatThreadSource> = []
-    var chatDetailTask: Task<ChatThreadDetail?, Error>?
 
     // MARK: Generic provider accounts
 
@@ -286,9 +182,7 @@ final class AccountViewModel: ObservableObject {
 
     init(
         paths: ManagerPaths,
-        manager injectedManager: AccountManager? = nil,
-        chatHistoryProvider injectedChatHistoryProvider: (any ChatHistoryProviding)? = nil,
-        chatHistoryMonitor injectedChatHistoryMonitor: (any ChatHistoryMonitoring)? = nil
+        manager injectedManager: AccountManager? = nil
     ) {
         self.paths = paths
         usageCache = nil
@@ -308,28 +202,13 @@ final class AccountViewModel: ObservableObject {
         do {
             manager = try injectedManager ?? AccountManager(paths: paths)
             Self.removeObsoleteConversationIndex(in: support)
-            chatHistoryProvider = injectedChatHistoryProvider
-                ?? IndexedChatHistoryProvider(index: ChatHistoryIndex(
-                    home: paths.sharedRoot,
-                    cacheFile: paths.applicationSupport.appending(
-                        path: "cache/chat-history-v1.json")),
-                    // A test home never reads the real Claude folders.
-                    claude: paths.isolationRoot != nil ? nil : ClaudeChatIndex(
-                        cacheFile: paths.applicationSupport.appending(path: "cache/claude-chat-history-v1.json")))
-            chatHistoryMonitor = injectedChatHistoryMonitor
-                ?? FSEventChatHistoryMonitor(home: paths.sharedRoot, claudeFolders: paths.isolationRoot != nil
-                    ? [] : ClaudeChatIndex.projectsFolders(ClaudeCostScanner.defaultRoots()))
         } catch {
             manager = nil
-            chatHistoryProvider = nil
-            chatHistoryMonitor = nil
             isUnavailable = true
             hasLoaded = true
             unavailableReason = "Switch could not open its private data folder. \(error.localizedDescription)"
             errorMessage = unavailableReason
         }
-        // Conversations reopens on the conversation that was selected at quit.
-        selectedChatID = ChatPlace.selectedID()
         watchPresentationPreferences()
     }
 
@@ -343,8 +222,6 @@ final class AccountViewModel: ObservableObject {
         usageCache = nil
         usageDatabaseURL = nil
         pricingResolver = nil
-        chatHistoryProvider = nil
-        chatHistoryMonitor = nil
         self.scenario = scenario
         reset(to: scenario)
         watchPresentationPreferences()
@@ -530,21 +407,6 @@ final class AccountViewModel: ObservableObject {
         apiPrice = CodexAPIPrice(
             model: "gpt-5.6-sol", inputPerMillion: 4,
             cachedInputPerMillion: 0.4, outputPerMillion: 20)
-        let demoThreads = scenario == .empty
-            ? [] : (scenario == .historyStress ? DemoData.stressChatThreads : DemoData.chatThreads)
-        chatHistory = ChatHistorySnapshot(
-            threads: demoThreads,
-            totalThreadCount: demoThreads.count,
-            matchingThreadCount: demoThreads.count)
-        selectedChatID = demoThreads.first?.id
-        selectedChat = selectedChatID.flatMap(DemoData.chatDetail)
-        chatPresentations = Dictionary(uniqueKeysWithValues: (selectedChat?.messages ?? []).compactMap { message in
-            (try? ChatMessagePresenter.parse(message)).map { (message.id, $0) }
-        })
-        isChatHistoryLoading = false
-        isChatLoading = false
-        chatHistoryError = nil
-        hasScannedChatHistory = true
         hasLoaded = true
     }
 

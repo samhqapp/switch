@@ -148,21 +148,32 @@ enum CursorUsage {
 
     // MARK: Spend history
 
-    struct Event: Equatable {
-        var date: Date
-        var tokens: Int
-        /// API-rate cost in cents that Cursor reports for the event.
-        var cents: Double?
+    static func parseEvents(_ page: JSON) -> [LocalEvent] {
+        page["usageEventsDisplay"].array.compactMap { localEvent($0, dashboard: true) }
     }
 
-    static func parseEvents(_ page: JSON) -> [Event] {
-        page["usageEventsDisplay"].array.compactMap { event in
-            guard let date = event["timestamp"].date else { return nil }
-            let usage = event["tokenUsage"]
-            let tokens = ["inputTokens", "outputTokens", "cacheWriteTokens", "cacheReadTokens"]
-                .reduce(0.0) { $0 + max(0, usage[$1].double ?? 0) }
-            return Event(date: date, tokens: Fmt.clampedInt(tokens, 0...1_000_000_000_000_000), cents: usage["totalCents"].double.flatMap { $0 >= 0 ? $0 : nil })
+    static func eventReport(_ events: [LocalEvent], now: Date, start: Date, completeFrom: Date? = nil,
+                            partial: Bool = false, shared: Bool = false) -> MajorsSpend.Report? {
+        let entries = deduplicated(events).map {
+            MajorsSpend.Entry(date: $0.date, cost: shared && partial ? nil : $0.cents.map { $0 / 100 },
+                              tokens: $0.tokens, model: $0.model, key: $0.id, counts: $0.counts)
         }
+        var days = ProviderTokenDays()
+        let first = ProviderTokenDays.utcDay.format(completeFrom ?? start), last = ProviderTokenDays.utcDay.format(now)
+        let partialFirst = completeFrom != nil || start.timeIntervalSince1970.truncatingRemainder(dividingBy: 86400) != 0
+        for entry in entries {
+            let day = ProviderTokenDays.utcDay.format(entry.date)
+            if let counts = entry.counts {
+                days.add(day, model: entry.model, counts: counts,
+                         partial: shared || partial || day == last || (day == first && partialFirst))
+            }
+        }
+        let report = MajorsSpend.report(entries, now: now, completeFrom: completeFrom,
+                                       title: shared ? "Spend (Tokscale cache)" : "Spend (API-rate estimate)")
+        let rows = days.rows
+        guard report != nil || !rows.isEmpty else { return nil }
+        return MajorsSpend.Report(section: report?.section, chart: report?.chart,
+                                  tokenRows: rows, sharedTokenRows: shared)
     }
 
     /// Today, Yesterday and Last 30 days from the usage events the Cursor dashboard lists, newest first.
@@ -171,9 +182,10 @@ enum CursorUsage {
     static func spendSection(cookie: [String: String], now: Date = Date()) async -> MajorsSpend.Report? {
         let calendar = Calendar.current
         let start = calendar.date(byAdding: .day, value: -29, to: calendar.startOfDay(for: now)) ?? now
-        var all: [Event] = []
+        var all: [LocalEvent] = []
         var total = Int.max
-        for page in 0..<5 where all.count < total {
+        var received = 0, malformed = false
+        for page in 0..<5 where received < total {
             let body: [String: Any] = ["startDate": String(Int(start.timeIntervalSince1970 * 1000)),
                                        "endDate": String(Int(now.timeIntervalSince1970 * 1000)),
                                        "page": page + 1, "pageSize": 1000]
@@ -181,15 +193,17 @@ enum CursorUsage {
                 "https://cursor.com/api/dashboard/get-filtered-usage-events", method: "POST",
                 headers: cookie.merging(["Origin": "https://cursor.com"]) { $1 }, object: body) else { return nil }
             let batch = parseEvents(json)
-            total = json["totalUsageEventsCount"].int ?? batch.count
+            let size = json["usageEventsDisplay"].array.count
+            received += size
+            let reportedTotal = json["totalUsageEventsCount"].int
+            malformed = malformed || batch.count != size || (reportedTotal == nil && size == 1000)
+            total = reportedTotal ?? received
             all += batch
-            if batch.isEmpty { break }
+            if size == 0 { break }
         }
-        let complete = all.count >= total
+        let complete = received >= total
         let oldest = all.map(\.date).min()
-        return MajorsSpend.report(
-            all.map { MajorsSpend.Entry(date: $0.date, cost: $0.cents.map { $0 / 100 }, tokens: $0.tokens) },
-            now: now, completeFrom: complete ? nil : oldest, title: "Spend (API-rate estimate)")
+        return eventReport(all, now: now, start: start, completeFrom: complete ? nil : oldest, partial: malformed)
     }
 
     // MARK: Identity
@@ -324,7 +338,7 @@ enum CursorUsage {
             return ProviderUsage(
                 windows: windows, cost: mergedCost(merged), sections: [spend?.section].compactMap { $0 },
                 plan: self.plan(resolvedPlanName(name, membership: seat)), email: email,
-                charts: [spend?.chart].compactMap { $0 })
+                charts: [spend?.chart].compactMap { $0 }, tokenRows: spend?.tokenRows ?? [], sharedTokenRows: spend?.sharedTokenRows == true)
         }
         if let auto { windows.append(window("auto", "Cursor models", auto)) }
         if let api { windows.append(window("api", "Other models", api)) }
@@ -355,7 +369,7 @@ enum CursorUsage {
             windows: windows,
             cost: cost(used: onDemand, limit: onDemandLimit, creditCents: credit, reset: reset),
             sections: [spend?.section].compactMap { $0 }, plan: self.plan(resolvedPlanName(name, membership: seat)), email: email,
-            charts: [spend?.chart].compactMap { $0 })
+            charts: [spend?.chart].compactMap { $0 }, tokenRows: spend?.tokenRows ?? [], sharedTokenRows: spend?.sharedTokenRows == true)
     }
 
     /// Enterprise and team accounts: included requests from `/api/usage` and percentages, dollars and
@@ -418,7 +432,7 @@ enum CursorUsage {
             cost: cost(used: onDemand?.used ?? 0, limit: onDemand?.limit ?? 0, creditCents: creditsCents(credits, stripe: stripeCents),
                        reset: reset),
             sections: [spend?.section].compactMap { $0 }, plan: plan(name), email: email,
-            charts: [spend?.chart].compactMap { $0 })
+            charts: [spend?.chart].compactMap { $0 }, tokenRows: spend?.tokenRows ?? [], sharedTokenRows: spend?.sharedTokenRows == true)
     }
 
     private static func dollars(_ bucket: JSON) -> (used: Double, limit: Double)? {
@@ -505,6 +519,7 @@ enum MajorsSpend {
         /// Set by sources that know the model and an id that repeats in copied logs.
         var model: String? = nil
         var key: String? = nil
+        var counts: TokenUsageCounts? = nil
     }
 
     /// `completeFrom`: the oldest moment the entries fully cover. A period that starts before it is left out.
@@ -534,6 +549,8 @@ enum MajorsSpend {
     struct Report {
         var section: UsageSection?
         var chart: UsageChart?
+        var tokenRows: [TokenUsageRow] = []
+        var sharedTokenRows = false
     }
 
     static func report(_ entries: [Entry], now: Date, completeFrom: Date? = nil, calendar: Calendar = .current,

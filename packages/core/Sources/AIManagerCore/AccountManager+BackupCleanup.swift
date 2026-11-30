@@ -2,9 +2,9 @@ import Foundation
 
 extension AccountManager {
     /// Scans one source. It reads only metadata and runs without the manager lock.
-    public static func scanCleanup(_ source: CleanupSource, summaries: [ChatThreadSummary] = [],
+    public static func scanCleanup(_ source: CleanupSource,
                                    progress: ((CleanupScanProgress) -> Void)? = nil) throws -> CleanupScan {
-        try CleanupScanner(source: source, summaries: summaries).scan(progress: progress)
+        try CleanupScanner(source: source).scan(progress: progress)
     }
 
     public func reviewCleanup(_ source: CleanupSource, _ items: [CleanupItem]) throws -> ConversationCleanupPlan {
