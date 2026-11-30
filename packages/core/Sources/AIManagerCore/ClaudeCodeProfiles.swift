@@ -662,6 +662,73 @@ private extension ISO8601DateFormatter {
 
 // MARK: - Usage
 
+public enum ClaudeUsageRefresh: Sendable {
+    case automatic(cached: ProviderUsage? = nil, surfacesVisible: @MainActor @Sendable () -> Bool = { true })
+    case manual
+}
+
+private actor ClaudeUsageProbeQueue {
+    private var running = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var failures: [URL: (error: Error, retryAt: Date, delay: TimeInterval)] = [:]
+
+    func run(
+        config: URL, refresh: ClaudeUsageRefresh, lockURL: URL, fileManager: FileManager,
+        latestUsage: () -> ProviderUsage?, operation: () async throws -> ProviderUsage
+    ) async throws -> ProviderUsage {
+        if let cached = try await deferredUsage(config, refresh: refresh, latestUsage: latestUsage) { return cached }
+        if running {
+            await withCheckedContinuation { waiters.append($0) }
+        } else {
+            running = true
+        }
+        defer {
+            if waiters.isEmpty { running = false } else { waiters.removeFirst().resume() }
+        }
+
+        // The app and its command-line client can both use the same profiles.
+        try Task.checkCancellation()
+        let lock = try OperationLock(at: lockURL, fileManager: fileManager)
+        defer { withExtendedLifetime(lock) {} }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !lock.hold() {
+            guard ContinuousClock.now < deadline else {
+                throw ProviderError.unavailable("Another Switch process is checking Claude Code usage.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Task.checkCancellation()
+        if let cached = try await deferredUsage(config, refresh: refresh, latestUsage: latestUsage) { return cached }
+
+        do {
+            let usage = try await operation()
+            failures.removeValue(forKey: config)
+            return usage
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let delay = failures[config].map { min($0.delay * 2, 3_600) } ?? 300
+            failures[config] = (error, Date().addingTimeInterval(delay), delay)
+            throw error
+        }
+    }
+
+    private func deferredUsage(
+        _ config: URL, refresh: ClaudeUsageRefresh, latestUsage: () -> ProviderUsage?
+    ) async throws -> ProviderUsage? {
+        guard case let .automatic(saved, surfacesVisible) = refresh else { return nil }
+        let now = Date()
+        let cached = [saved, latestUsage()].compactMap { $0 }.max { $0.fetchedAt < $1.fetchedAt }
+        if let cached {
+            let age = now.timeIntervalSince(cached.fetchedAt)
+            if age < ClaudeCodeProfiles.usageInterval { return cached }
+            if age < 30 * 60, await !surfacesVisible() { return cached }
+        }
+        if let failure = failures[config], now < failure.retryAt { throw failure.error }
+        return nil
+    }
+}
+
 private final class ClaudeUsageCache: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [UUID: (at: Date, result: Result<ProviderUsage, Error>)] = [:]
@@ -670,6 +737,11 @@ private final class ClaudeUsageCache: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard let entry = entries[id], Date().timeIntervalSince(entry.at) < interval else { return nil }
         return entry.result
+    }
+
+    func latestUsage(_ id: UUID) -> ProviderUsage? {
+        lock.lock(); defer { lock.unlock() }
+        return try? entries[id]?.result.get()
     }
 
     func store(_ id: UUID, _ result: Result<ProviderUsage, Error>) {
@@ -707,37 +779,53 @@ extension ClaudeCodeProfiles {
     /// terminal probe takes seconds.
     static let usageInterval: TimeInterval = 10 * 60
     private static let usageCache = ClaudeUsageCache()
+    private static let usageProbeQueue = ClaudeUsageProbeQueue()
 
     /// Usage of one profile without ever refreshing its token: Claude Code owns the refresh token.
-    func usage(accountID: UUID) async throws -> ProviderUsage {
-        guard try accounts().contains(where: { $0.id == accountID }) else { throw AIManagerError.accountNotFound }
-        if let cached = Self.usageCache.value(accountID, within: Self.usageInterval) { return try cached.get() }
-        let result: Result<ProviderUsage, Error>
-        do { result = .success(try await fetchUsage(accountID)) } catch is CancellationError {
-            throw CancellationError()
-        } catch { result = .failure(error) }
-        // A blocked start clears as soon as the owner allows access, so it is not cached.
-        if case .failure(let error) = result, error as? ProviderError == ClaudeUsageProbe.silentStart {
-            return try result.get()
-        }
-        Self.usageCache.store(accountID, result)
-        return try result.get()
-    }
-
-    private func fetchUsage(_ id: UUID) async throws -> ProviderUsage {
-        let config = home(id)
-        let cli = executable()
-        var usage: ProviderUsage
+    func usage(
+        accountID id: UUID, refresh: ClaudeUsageRefresh = .automatic(),
+        fetchOAuth: (JSON, URL?) async throws -> ProviderUsage = ClaudeUsage.fetch
+    ) async throws -> ProviderUsage {
+        guard let account = try accounts().first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
+        let config = account.home
         if let data = Self.boundedRead(config.appending(path: ".credentials.json")),
            let credentials = try? JSON(data: data), ClaudeUsage.liveToken(credentials) != nil {
-            usage = try await ClaudeUsage.fetch(credentials: credentials, executable: cli)
-        } else {
-            guard let cli else { throw AIManagerError.operationFailed("Claude Code CLI was not found.") }
-            try? lock.withLock { linkSharedHistory(id) }
-            usage = try await ClaudeUsageProbe.run(
-                configDir: config, executable: cli,
-                environment: launchSpec(executable: cli, home: config, arguments: []).environment)
+            if let cached = Self.usageCache.value(id, within: Self.usageInterval) { return try cached.get() }
+            do {
+                let cli = executable()
+                let fetched = try await fetchOAuth(credentials, cli)
+                let usage = await usageWithProfileDetails(fetched, accountID: id, config: config, cli: cli)
+                Self.usageCache.store(id, .success(usage))
+                return usage
+            } catch {
+                try Task.checkCancellation()
+                Self.usageCache.store(id, .failure(error))
+                throw error
+            }
         }
+        return try await Self.usageProbeQueue.run(
+            config: config, refresh: refresh, lockURL: root.appending(path: "usage-probe.lock"), fileManager: fileManager,
+            latestUsage: { Self.usageCache.latestUsage(id) }
+        ) {
+            guard try accounts().contains(where: { $0.id == id && $0.home == config }) else {
+                throw AIManagerError.sourceChanged
+            }
+            guard let cli = executable() else { throw AIManagerError.operationFailed("Claude Code CLI was not found.") }
+            _ = try? lock.withLock { linkSharedHistory(id) }
+            let fetched = try await ClaudeUsageProbe.run(
+                configDir: config, executable: cli,
+                environment: launchSpec(executable: cli, home: config, arguments: []).environment,
+                workingDirectory: paths.isolationRoot?.appending(path: "switch-claude-probe"))
+            let usage = await usageWithProfileDetails(fetched, accountID: id, config: config, cli: cli)
+            Self.usageCache.store(id, .success(usage))
+            return usage
+        }
+    }
+
+    private func usageWithProfileDetails(
+        _ fetched: ProviderUsage, accountID id: UUID, config: URL, cli: URL?
+    ) async -> ProviderUsage {
+        var usage = fetched
         var status = Self.statusCache.value(id)
         if status == nil, let cli, let fresh = try? await statusCheck(launchSpec(executable: cli, home: config, arguments: ["auth", "status"])),
            fresh.loggedIn {

@@ -373,6 +373,7 @@ struct MenuBarPopoverActions {
   let openMainWindow: () -> Void
   let switchAccount: (UUID) async throws -> Void
   let refreshUsage: () async -> Void
+  let refreshUsageOnOpen: () async -> Void
   let copyText: ((String) -> Void)?
   let openSettings: () -> Void
   let quit: () -> Void
@@ -387,6 +388,7 @@ struct MenuBarPopoverActions {
     openMainWindow: @escaping () -> Void,
     switchAccount: @escaping (UUID) async throws -> Void,
     refreshUsage: @escaping () async -> Void = {},
+    refreshUsageOnOpen: (() async -> Void)? = nil,
     copyText: ((String) -> Void)? = nil,
     openSettings: @escaping () -> Void = {},
     quit: @escaping () -> Void = {},
@@ -401,6 +403,7 @@ struct MenuBarPopoverActions {
     self.openMainWindow = openMainWindow
     self.switchAccount = switchAccount
     self.refreshUsage = refreshUsage
+    self.refreshUsageOnOpen = refreshUsageOnOpen ?? refreshUsage
     self.copyText = copyText
     self.openTool = openTool
     self.refreshAccount = refreshAccount
@@ -605,11 +608,11 @@ final class MenuBarPopoverStore: ObservableObject {
     !isRefreshingUsage && snapshot.accounts.contains { $0.showsUsage && $0.supportsUsageRefresh }
   }
 
-  func refreshUsage() async {
+  func refreshUsage(automatic: Bool = false) async {
     guard canRefreshUsage else { return }
     isRefreshingUsage = true
     defer { isRefreshingUsage = false }
-    await actions.refreshUsage()
+    if automatic { await actions.refreshUsageOnOpen() } else { await actions.refreshUsage() }
   }
 
   func refresh(_ account: MenuBarAccountSnapshot) async {

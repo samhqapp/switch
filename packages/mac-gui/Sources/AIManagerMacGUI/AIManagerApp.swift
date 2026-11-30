@@ -59,6 +59,11 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         autoSwitch = AutoSwitchController(model: model) { notifier.inputs() }
         model.messagePoster = ActionMessage.post
         model.presentDroidConfirm = AIMAppSheetPresenter.confirmDroid
+        model.usageSurfacesVisible = { [weak self] in
+            let window = self?.windowController?.window
+            return (window?.isVisible == true && window?.isMiniaturized == false)
+                || self?.statusItemController?.isPopoverShown == true
+        }
         instanceActivationObserver = DistributedNotificationCenter.default().addObserver(
             forName: AIManagerSingleInstance.activationNotification(
                 bundleIdentifier: AIManagerSingleInstance.bundleIdentifier()),
@@ -82,6 +87,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
                     try await self.switchAccountFromMenuBar(accountID)
                 },
                 refreshUsage: { [weak self] in await self?.refreshEnabledUsage() },
+                refreshUsageOnOpen: { [weak self] in await self?.refreshEnabledUsage(automatic: true) },
                 openSettings: { [weak self] in self?.menuController?.showSettings(nil) },
                 quit: { NSApp.terminate(nil) },
                 openTool: { [weak self] accountID in await self?.model.openAccount(accountID) },
@@ -113,8 +119,11 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             refreshNow: { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    if !self.model.isBusy { await self.model.refresh() }
-                    await self.refreshEnabledUsage()
+                    if self.model.isBusy {
+                        await self.refreshEnabledUsage()
+                    } else {
+                        await self.model.refresh(additionalUsageAccountIDs: self.menuUsageAccountIDs())
+                    }
                 }
             }
         )
@@ -201,11 +210,14 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Refresh the accounts that have usage enabled in the popover.
-    private func refreshEnabledUsage() async {
-        let accounts = model.status?.accounts.filter {
+    private func refreshEnabledUsage(automatic: Bool = false) async {
+        await model.refreshAnyUsage(accountIDs: menuUsageAccountIDs(), automatic: automatic)
+    }
+
+    private func menuUsageAccountIDs() -> [UUID] {
+        model.status?.accounts.filter {
             MenuBarUsagePreferences.showsUsage(for: $0.id) && $0.identity.providerID.supportsMenuUsageRefresh
-        } ?? []
-        await model.refreshAnyUsage(accountIDs: accounts.map(\.id))
+        }.map(\.id) ?? []
     }
 
     /// The popover row menu's refresh: one account.

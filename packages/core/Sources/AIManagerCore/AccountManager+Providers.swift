@@ -178,7 +178,9 @@ extension AccountManager {
     /// A store account whose credential the provider rejected is saved as `.needsSignIn`. Automatic reads
     /// with that same credential answer from that state without a request; signing in again, a changed
     /// credential, or an `interactive` read (an explicit check) asks the provider again.
-    public func readProviderUsage(accountID: UUID, interactive: Bool = false) async throws -> ProviderUsage {
+    public func readProviderUsage(
+        accountID: UUID, interactive: Bool = false, claudeRefresh: ClaudeUsageRefresh = .automatic()
+    ) async throws -> ProviderUsage {
         let digest = storeCredentialDigest(accountID)
         let verification = try? providerStore.accounts().first { $0.id == accountID }?.verification
         let saved = verification?.state
@@ -192,7 +194,7 @@ extension AccountManager {
                 .init(log: eventLog, account: accountID, probe: probe)
             ) {
                 let fetched = try await ProviderPaths.$managerPaths.withValue(paths) {
-                    try await fetchProviderUsage(accountID: accountID, interactive: interactive)
+                    try await fetchProviderUsage(accountID: accountID, interactive: interactive, claudeRefresh: claudeRefresh)
                 }
                 let usage = fetched.usage.sanitized()
                 try await retainProviderUsage(account: .init(id: accountID, providerID: fetched.providerID), usage: usage)
@@ -315,7 +317,7 @@ extension AccountManager {
         }
     }
 
-    private func fetchProviderUsage(accountID: UUID, interactive: Bool) async throws
+    private func fetchProviderUsage(accountID: UUID, interactive: Bool, claudeRefresh: ClaudeUsageRefresh) async throws
         -> (providerID: ProviderID, usage: ProviderUsage) {
         if try providerStore.contains(accountID) {
             let spec = try providerStore.spec(forAccount: accountID)
@@ -328,7 +330,7 @@ extension AccountManager {
         }
         guard let account = try loadRegistry().accounts.first(where: { $0.id == accountID }) else {
             if try claudeProfiles.accounts().contains(where: { $0.id == accountID }) {
-                return (.claudeCode, try await claudeProfiles.usage(accountID: accountID))
+                return (.claudeCode, try await claudeProfiles.usage(accountID: accountID, refresh: claudeRefresh))
             }
             throw AIManagerError.accountNotFound
         }

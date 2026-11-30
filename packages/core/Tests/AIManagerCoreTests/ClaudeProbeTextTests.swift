@@ -213,6 +213,7 @@ final class ClaudeProbeTextTests: XCTestCase {
         read line
         if [ "$(wc -l < '\(runs.path)')" -lt 2 ]; then
           printf 'Current week (all models)\\n30%% used  (Resets Dec 2 at 12am (UTC))\\n'
+          exit 0
         else
           printf 'Current session\\n12%% used  (Resets 5am (UTC))\\nCurrent week (all models)\\n30%% used  (Resets Dec 2 at 12am (UTC))\\n'
         fi
@@ -226,5 +227,25 @@ final class ClaudeProbeTextTests: XCTestCase {
         XCTAssertEqual(usage.windows.map(\.id), ["session", "weekly"])
         XCTAssertEqual(usage.windows.map(\.usedPercent), [12, 30])
         XCTAssertEqual(try String(contentsOf: runs, encoding: .utf8).split(separator: "\n").count, 2)
+    }
+
+    func testProbeKeepsPartialPanelWithoutRetryAfterTimeout() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "claude-partial-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runs = root.appending(path: "runs.txt")
+        let claude = try TestCLI.write("""
+        #!/bin/sh
+        echo run >> '\(runs.path)'
+        printf 'Welcome\\n> '
+        read line
+        printf 'Current week (all models)\\n30%% used  (Resets Dec 2 at 12am (UTC))\\n'
+        exec sleep 60
+        """, to: root.appending(path: "claude"))
+        let usage = try await ClaudeUsageProbe.run(configDir: root.appending(path: "cfg"), executable: claude,
+                                                   environment: ["PATH": "/usr/bin:/bin"],
+                                                   workingDirectory: root.appending(path: "cwd"), timeout: 5)
+        XCTAssertEqual(usage.windows.map(\.id), ["weekly"])
+        XCTAssertEqual(try String(contentsOf: runs, encoding: .utf8), "run\n")
     }
 }
