@@ -138,12 +138,7 @@ final class BackupEngineTests: XCTestCase {
         let snapshot = try await engine.snapshot(set)
         func mode(_ url: URL) throws -> Int { (try fm.attributesOfItem(atPath: url.path)[.posixPermissions] as! NSNumber).intValue }
         XCTAssertEqual(try mode(snapshot.folder.appending(path: "files/sessions/private.jsonl")), 0o600)
-#if os(Windows)
-        // A copy takes the private snapshot folder's access list, so a shared file is stored owner-only.
-        XCTAssertEqual(try mode(snapshot.folder.appending(path: "files/config.toml")), 0o600)
-#else
         XCTAssertEqual(try mode(snapshot.folder.appending(path: "files/config.toml")), 0o644)
-#endif
         XCTAssertEqual(try mode(snapshot.folder), 0o700)
         XCTAssertEqual(try mode(dest.appending(path: "Switch Backups/Codex")), 0o700)
         let second = try await engine.snapshot(set)
@@ -152,11 +147,7 @@ final class BackupEngineTests: XCTestCase {
 
     func testSpecialFilesAreSkippedSilently() async throws {
         try write("sessions/a.jsonl", "a")
-#if os(Windows)
-        throw XCTSkip("Windows has no FIFOs.")
-#else
         XCTAssertEqual(mkfifo(home.appending(path: "sessions/pipe").path, 0o600), 0)
-#endif
         let snapshot = try await engine.snapshot(makeSet())
         XCTAssertFalse(snapshot.manifest.entries.contains { $0.path.hasSuffix("pipe") })
         XCTAssertTrue(snapshot.manifest.skipped.isEmpty)
@@ -205,7 +196,6 @@ final class BackupEngineTests: XCTestCase {
     }
 
     func testRestoreCreatesMissingNestedFolderOnMountedExternalVolume() async throws {
-        #if os(macOS)
         let dataRoot = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AGENT_DATA_DIR"]
             ?? "/Volumes/External1TB/data/_custom/codex", isDirectory: true)
         guard fm.fileExists(atPath: "/Volumes/External1TB") else {
@@ -227,7 +217,6 @@ final class BackupEngineTests: XCTestCase {
         XCTAssertNil(restored.safetySnapshot)
         XCTAssertEqual(try String(contentsOf: target.appending(path: "config.toml"), encoding: .utf8), "backup configuration")
         XCTAssertEqual(try String(contentsOf: home.appending(path: "config.toml"), encoding: .utf8), "current configuration")
-        #endif
     }
 
     func testRestoreInPlaceTakesSafetySnapshotAndKeepsExtraFiles() async throws {
@@ -351,13 +340,8 @@ final class BackupEngineTests: XCTestCase {
     }
 
     func testMissingVolumeWaitsAndCreatesNothing() async throws {
-#if os(Windows)
-        let volume = try XCTUnwrap("ZYXWVUTSRQPONMLKJIHGF".map { "\($0):" }.first { !fm.fileExists(atPath: $0 + "\\") })
-        let volumeRoot = volume + "\\"
-#else
         let volume = "SwitchMissingDrive-\(UUID().uuidString)"
         let volumeRoot = "/Volumes/\(volume)"
-#endif
         var set = makeSet()
         set.destination = URL(fileURLWithPath: volumeRoot).appending(path: "Backups")
         try write("config.toml", "x")
@@ -489,8 +473,6 @@ final class BackupEngineTests: XCTestCase {
         XCTAssertEqual(second.files, 2_000)
         XCTAssertEqual(second.newBytes, 0)
         print("BACKUP TIMING 2000 files: write \(writeTime), full \(fullTime), incremental \(incrementalTime)")
-        // The full snapshot takes about a third of the write time on Linux and four times it on a Windows VM
-        // (access lists and the virus scanner).
         let limit = max(.seconds(30), writeTime * 10)
         XCTAssertLessThan(fullTime, limit)
         XCTAssertLessThan(incrementalTime, limit)

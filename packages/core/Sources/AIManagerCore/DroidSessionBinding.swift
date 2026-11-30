@@ -1,16 +1,6 @@
 import Foundation
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public struct DroidSessionBindingReport: Codable, Equatable, Sendable {
     public var updatedCount: Int
@@ -339,14 +329,6 @@ enum DroidSessionBinding {
         let target = root.appending(path: journal.path)
         try safe(target, within: root)
         let temporary = target.deletingLastPathComponent().appending(path: journal.temporary)
-#if os(Windows)
-        if CoreSupport.entryExists(WindowsFiles.aside(for: target)) {
-            try safe(temporary, within: root)
-            try safe(WindowsFiles.aside(for: target), within: root)
-            try beforeWrite()
-            try WindowsFiles.recoverExchange(temporary, target)
-        }
-#endif
         let targetDigest = try digest(target)
         if CoreSupport.entryExists(temporary) {
             try safe(temporary, within: root)
@@ -373,9 +355,7 @@ enum DroidSessionBinding {
         try beforeWrite()
         if journal.updatedDigest != nil, targetDigest == journal.updatedDigest {
             var attributes: [FileAttributeKey: Any] = [.modificationDate: journal.modified, .posixPermissions: journal.permissions]
-            #if os(macOS)
             if let createdDate = journal.createdDate { attributes[.creationDate] = createdDate }
-            #endif
             try fm.setAttributes(attributes, ofItemAtPath: target.path)
         }
         guard unlink(journalURL.path) == 0 else { throw Failure.unsafe }

@@ -437,7 +437,6 @@ final class UsageHistoryTests: XCTestCase {
         }
         let each = Date().timeIntervalSince(start) / 9
         print("usage history: \(points.count) points built in \(Int(buildTime * 1000)) ms, \(Int(each * 1000)) ms per summary")
-        // Linux: one summary takes about a sixth of the build time.
         XCTAssertLessThan(each, max(0.1, buildTime))
     }
 

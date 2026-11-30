@@ -2,13 +2,7 @@ import Foundation
 import XCTest
 @testable import AIManagerCore
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 final class FilesystemFailureContractTests: XCTestCase {
     private let fileManager = FileManager.default
@@ -37,14 +31,11 @@ final class FilesystemFailureContractTests: XCTestCase {
         let source = root.appending(path: "denied-source")
         try writeAuth(home: source, account: "denied")
         let auth = source.appending(path: "auth.json")
-#if os(Windows)
-        throw XCTSkip("chmod cannot deny reads on Windows.")
-#endif
         XCTAssertEqual(chmod(source.path, 0), 0)
         defer { _ = chmod(source.path, S_IRWXU) }
 
         errno = 0
-        let descriptor = open(auth.path, O_RDONLY, mode_t(0)) // typed mode: only the Windows shim takes a mode_t
+        let descriptor = open(auth.path, O_RDONLY, mode_t(0))
         if descriptor >= 0 {
             close(descriptor)
             XCTFail("The synthetic denied source remained readable; EACCES could not be simulated")

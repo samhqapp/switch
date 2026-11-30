@@ -292,9 +292,6 @@ extension AccountManager {
         _ operation: RecoveryOperation,
         choice: RecoveryConflictChoice
     ) throws -> RecoveryResult {
-#if os(Windows)
-        try recoverInterruptedExchanges(operation)
-#endif
         if operation.kind == "delete-account" {
             return try resolveDeleteAccountConflict(operation, choice: choice)
         }
@@ -315,7 +312,7 @@ extension AccountManager {
             for target in targets {
                 if let backup = target.backup {
                     try CoreSupport.privateDirectory(
-                        target.destination.deletingLastPathComponent(), fileManager: fileManager, preserveExistingACL: true)
+                        target.destination.deletingLastPathComponent(), fileManager: fileManager)
                     let staged = target.destination.deletingLastPathComponent()
                         .appending(path: ".\(target.destination.lastPathComponent).\(operation.id.uuidString).recovery")
                     if CoreSupport.entryExists(staged) { try fileManager.removeItem(at: staged) }
@@ -711,31 +708,8 @@ extension AccountManager {
         }
     }
 
-#if os(Windows)
-    private func recoverInterruptedExchanges(_ operation: RecoveryOperation) throws {
-        for target in try recoveryTargets(operation) {
-            let destination = target.destination
-            guard CoreSupport.entryExists(WindowsFiles.aside(for: destination)) else { continue }
-            let stage: URL
-            if operation.phase == .conflicted {
-                stage = destination.deletingLastPathComponent()
-                    .appending(path: ".\(destination.lastPathComponent).\(operation.id.uuidString).recovery")
-            } else if ["import", "import-grok"].contains(operation.kind),
-                      CoreSupport.sameLocation(destination, operation.destination) {
-                stage = paths.applicationSupport.appending(path: "staging/\(operation.id.uuidString)/home")
-            } else {
-                stage = destination.deletingLastPathComponent()
-                    .appending(path: ".\(destination.lastPathComponent).\(operation.id.uuidString).stage")
-            }
-            try WindowsFiles.recoverExchange(stage, destination)
-        }
-    }
-#endif
 
     private func recoverOperation(_ operation: RecoveryOperation) throws -> RecoveryResult {
-#if os(Windows)
-        try recoverInterruptedExchanges(operation)
-#endif
         if operation.kind == "usage-credential-refresh" {
             return try recoverUsageCredentialRefresh(operation)
         }

@@ -1,11 +1,7 @@
 import CSQLite
 import Foundation
 import XCTest
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 @testable import AIManagerCore
 
 /// Parity tests for the "majors" providers. Fixtures come from the OpenUsage and CodexBar test suites.

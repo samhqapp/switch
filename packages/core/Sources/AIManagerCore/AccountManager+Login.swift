@@ -1,12 +1,6 @@
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 extension AccountManager {
     public func startAccountLogin(accountID: UUID, confirmDroidAccount: Bool = false) async throws -> AccountLoginStart {

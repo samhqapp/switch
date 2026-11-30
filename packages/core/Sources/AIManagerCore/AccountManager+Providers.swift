@@ -1,12 +1,6 @@
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 extension AccountManager {
     private struct UsageReadLease {
@@ -84,9 +78,6 @@ extension AccountManager {
     @discardableResult
     public func importLiveProviderAccount(providerID: ProviderID) throws -> AccountRecord {
         if providerID == .droid { return try importDroidAccount(name: "Droid 1") }
-        if let spec = providerStore.spec(providerID), !spec.supportedOS.contains(.current), spec.id.rawValue != "copilot" {
-            throw AIManagerError.unsupportedSource("\(spec.name) is not available on \(ProviderOS.current.rawValue) yet.")
-        }
         return named(try providerStore.importLive(providerID))
     }
 
@@ -102,7 +93,7 @@ extension AccountManager {
         let removed = Set(removedLogins())
         var added: [AccountRecord] = []
         let skipped: Set<ProviderID> = [.codex, .grokBuild, .claudeCode, .droid]
-        for spec in providerSpecs where spec.style == .files && spec.supportedOS.contains(.current) && !skipped.contains(spec.id) {
+        for spec in providerSpecs where spec.style == .files && !skipped.contains(spec.id) {
             if let record = try? providerStore.autoImportLive(spec.id, removed: removed) { added.append(record) }
         }
         if let record = try? importLiveDroidLogin(removed: removed) { added.append(record) }
@@ -153,7 +144,6 @@ extension AccountManager {
 
     /// Read-only identity of the login currently in the provider's real home.
     public func liveProviderIdentity(providerID: ProviderID) -> CredentialIdentity? {
-        guard providerStore.spec(providerID)?.supportedOS.contains(.current) == true else { return nil }
         return providerStore.liveIdentity(providerID)
     }
 
@@ -165,19 +155,13 @@ extension AccountManager {
         }
     }
 
-    public static var shellIntegrationSupported: Bool { ProviderOS.current != .Windows }
-
     /// Whether the opt-in shell function that makes a plain `claude` use the default Claude account is installed.
     public func claudeShellIntegrationInstalled() -> Bool {
-        Self.shellIntegrationSupported && claudeProfiles.shellIntegrationInstalled()
+        claudeProfiles.shellIntegrationInstalled()
     }
 
     /// Adds (or removes) the Claude shell integration. Install keeps a one-time `.switch-backup` of each rc file.
     public func setClaudeShellIntegration(_ enabled: Bool) throws {
-        guard Self.shellIntegrationSupported else {
-            if enabled { throw AIManagerError.unsupportedSource("Claude shell integration is not available on Windows.") }
-            return
-        }
         if enabled {
             try claudeProfiles.installShellIntegration()
         } else {
@@ -398,7 +382,7 @@ extension AccountManager {
         // waitUntilExit on a worker thread can miss that exit and block forever.
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             process.terminationHandler = { _ in done.resume() }
-            do { try ChildProcess.run(process) } catch {
+            do { try process.run() } catch {
                 process.terminationHandler = nil
                 done.resume()
                 return

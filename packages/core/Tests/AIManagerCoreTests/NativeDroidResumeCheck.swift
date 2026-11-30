@@ -1,17 +1,7 @@
 import Foundation
 import AIManagerCore
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 enum NativeDroidResumeCheck {
     private struct CheckFailure: LocalizedError {

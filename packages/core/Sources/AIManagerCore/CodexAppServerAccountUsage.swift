@@ -1,12 +1,6 @@
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public struct CodexAppServerSource: Sendable, Equatable {
     public let codexHome: URL
@@ -535,7 +529,7 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
             try? input.fileHandleForWriting.close()
             processBox.stop()
         }
-        do { try ChildProcess.run(process) } catch {
+        do { try process.run() } catch {
             throw CodexAppServerError.launchFailed("Could not start Codex app-server: \(error.localizedDescription)")
         }
         if processBox.isCancelled {
@@ -544,12 +538,7 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
         }
 
         let deadline = Date().addingTimeInterval(limits.timeout)
-#if os(Windows)
-        let readerDescriptor = WindowsFiles.descriptor(duplicating: output.fileHandleForReading._handle)
-        defer { if readerDescriptor >= 0 { _close(readerDescriptor) } }
-#else
         let readerDescriptor = output.fileHandleForReading.fileDescriptor
-#endif
         let reader = BoundedJSONLReader(
             descriptor: readerDescriptor,
             maximumTotalBytes: limits.maximumOutputBytes,

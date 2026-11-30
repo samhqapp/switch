@@ -3,19 +3,9 @@ import XCTest
 @testable import AIManagerCore
 
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 final class RealCopyIntegrationTests: XCTestCase {
     func testAuthorizedPrivateCopyPlanningMemory() async throws {
@@ -121,16 +111,8 @@ final class RealCopyIntegrationTests: XCTestCase {
     }
 
     nonisolated private static func peakRSS() -> Int {
-#if os(Windows)
-        return -1 // only printed; Windows has no getrusage
-#elseif os(Linux)
-        var usage = rusage()
-        return getrusage(__rusage_who_t(RUSAGE_SELF.rawValue), &usage) == 0
-            ? usage.ru_maxrss * 1_024 : -1
-#else
         var usage = rusage()
         return getrusage(RUSAGE_SELF, &usage) == 0 ? usage.ru_maxrss : -1
-#endif
     }
 
     nonisolated private static func record(_ line: String, to url: URL) {

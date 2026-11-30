@@ -5,50 +5,8 @@ import XCTest
 final class ProviderPathsTests: XCTestCase {
     private let home = URL(fileURLWithPath: "/synthetic/profile", isDirectory: true)
 
-    func testLinuxConfigDataCacheAndOverrides() {
-        let paths = ProviderPaths(home: home, env: [
-            "XDG_CONFIG_HOME": "/synthetic/config",
-            "XDG_DATA_HOME": "/synthetic/data",
-            "XDG_CACHE_HOME": "/synthetic/cache",
-            "KIMI_CODE_HOME": "/synthetic/kimi",
-            "OPENCODE_DATA_DIR": "/synthetic/opencode",
-            "OPENCODE_DB": "channels/preview.db",
-        ], os: .Linux)
-        XCTAssertEqual(paths.root(.cursor).path, "/synthetic/config/Cursor")
-        XCTAssertEqual(paths.root(.windsurf).path, "/synthetic/config/Windsurf")
-        XCTAssertEqual(paths.root(.kiro).path, "/synthetic/data/kiro-cli")
-        XCTAssertEqual(paths.root(.kilo).path, "/synthetic/data/kilo")
-        XCTAssertEqual(paths.root(.devin).path, "/synthetic/data/devin")
-        XCTAssertEqual(paths.appConfig("JetBrains").path, "/synthetic/config/JetBrains")
-        XCTAssertEqual(paths.ideLogs("JetBrains").path, "/synthetic/cache/JetBrains")
-        XCTAssertEqual(paths.root(.kimi).path, "/synthetic/kimi")
-        XCTAssertEqual(paths.root(.openCode).path, "/synthetic/opencode")
-        XCTAssertEqual(paths.openCodeDatabase(in: paths.root(.openCode))?.path, "/synthetic/opencode/channels/preview.db")
-        let defaults = ProviderPaths(home: home, env: [:], os: .Linux)
-        XCTAssertEqual(defaults.root(.cursor).path, home.appending(path: ".config/Cursor").path)
-        XCTAssertEqual(defaults.root(.openCode).path, home.appending(path: ".local/share/opencode").path)
-    }
-
-    func testWindowsRoamingLocalAndProviderOverrides() {
-        let paths = ProviderPaths(home: home, env: [
-            "AppData": "/synthetic/roaming", "LOCALAPPDATA": "/synthetic/local",
-            "GEMINI_CLI_HOME": "/synthetic/gemini",
-            "XDG_DATA_HOME": "relative",
-        ], os: .Windows)
-        XCTAssertEqual(paths.root(.cursor).path, "/synthetic/roaming/Cursor")
-        XCTAssertEqual(paths.root(.windsurf).path, "/synthetic/roaming/Windsurf")
-        XCTAssertEqual(paths.root(.gcloud).path, "/synthetic/roaming/gcloud")
-        XCTAssertEqual(paths.root(.kiro).path, "/synthetic/local/kiro-cli")
-        XCTAssertEqual(paths.ideLogs("JetBrains").path, "/synthetic/local/JetBrains")
-        XCTAssertEqual(paths.root(.gemini).path, "/synthetic/gemini/.gemini")
-        XCTAssertEqual(paths.root(.devin).path, "/synthetic/roaming/devin")
-        XCTAssertEqual(paths.root(.kilo).path, home.appending(path: ".local/share/kilo").path)
-        XCTAssertEqual(ProviderPaths(home: home, env: [:], os: .Windows).root(.cursor).path,
-                       home.appending(path: "AppData/Roaming/Cursor").path)
-    }
-
     func testMacDefaultsStayInTheirExistingFolders() {
-        let paths = ProviderPaths(home: home, env: [:], os: .macOS)
+        let paths = ProviderPaths(home: home, env: [:])
         XCTAssertEqual(paths.root(.cursor).path, home.appending(path: "Library/Application Support/Cursor").path)
         XCTAssertEqual(paths.root(.windsurf).path, home.appending(path: "Library/Application Support/Windsurf").path)
         XCTAssertEqual(paths.root(.kiro).path, home.appending(path: "Library/Application Support/kiro-cli").path)
@@ -64,11 +22,11 @@ final class ProviderPathsTests: XCTestCase {
         let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),
                                  defaultHome: user.appending(path: ".codex"), sharedRoot: user.appending(path: ".codex"),
                                  orcaAccountsRoot: root.appending(path: "orca"), isolationRoot: root)
-        let store = try ProviderAccountStore(paths: paths, environment: [:], os: .macOS)
+        let store = try ProviderAccountStore(paths: paths, environment: [:])
         for spec in ProviderCatalog.all where !spec.files.isEmpty {
             XCTAssertEqual(store.credentialPaths(spec.id), spec.files.map { user.appending(path: $0.path).path }, spec.name)
         }
-        let mac = ProviderPaths(home: user, env: [:], os: .macOS)
+        let mac = ProviderPaths(home: user, env: [:])
         XCTAssertEqual(mac.root(.kimi).appending(path: "device_id").path, user.appending(path: ".kimi-code/device_id").path)
         XCTAssertEqual(mac.root(.gemini).path, user.appending(path: ".gemini").path)
         XCTAssertEqual(mac.root(.openCode).path, user.appending(path: ".local/share/opencode").path)
@@ -86,19 +44,12 @@ final class ProviderPathsTests: XCTestCase {
         XCTAssertEqual(standard.userHome.path, user.path)
     }
 
-    func testMacUsageHelpersMatchMaster() throws {
-        try XCTSkipUnless(ProviderOS.current == .macOS)
+    func testMacUsageHelpersMatchMaster() {
         let user = URL(fileURLWithPath: "/synthetic/user", isDirectory: true)
         XCTAssertEqual(WindsurfLocal.databaseURL(home: user, env: [:]).path,
                        user.appending(path: "Library/Application Support/Windsurf/User/globalStorage/state.vscdb").path)
         XCTAssertEqual(HTTP.userAgent, "Switch/3 (macOS)")
         XCTAssertTrue(AntigravityCLIUsage.userAgent.contains("os_type=darwin;"))
-        XCTAssertTrue(AccountManager.shellIntegrationSupported)
-    }
-
-    func testWindowsDriveOverridesAreAbsolute() {
-        let paths = ProviderPaths(home: home, env: ["XDG_DATA_HOME": #"C:\custom\data"#], os: .Windows)
-        XCTAssertTrue(paths.root(.kilo).path.replacingOccurrences(of: "\\", with: "/").hasSuffix("C:/custom/data/kilo"))
     }
 
     func testDedicatedCLIOverridesKeepTheProviderProfileIndependent() {
@@ -124,16 +75,5 @@ final class ProviderPathsTests: XCTestCase {
         init(home: URL) { self.home = home }
         override var homeDirectoryForCurrentUser: URL { home }
         override func urls(for directory: FileManager.SearchPathDirectory, in domainMask: FileManager.SearchPathDomainMask) -> [URL] { [] }
-    }
-
-    func testProviderAvailabilityLeavesAPIKeyAndPastedSessionSourcesEnabled() {
-        for os in [ProviderOS.Linux, .Windows] {
-            let catalog = AccountManager.descriptors(for: ProviderCatalog.all, os: os)
-            let unavailable = catalog.filter { $0.availability == .unavailable }
-            XCTAssertEqual(Set(unavailable.map(\.id.rawValue)), ["antigravity-cli", "copilot"])
-            XCTAssertTrue(unavailable.allSatisfy { $0.unavailableReason?.contains(os.rawValue) == true })
-            XCTAssertEqual(catalog.first { $0.id.rawValue == "windsurf" }?.availability, .enabled)
-            XCTAssertEqual(catalog.first { $0.id.rawValue == "kimi-api" }?.availability, .enabled)
-        }
     }
 }

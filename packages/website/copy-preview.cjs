@@ -9,7 +9,7 @@ const output = path.resolve(process.argv.find(arg => arg.endsWith('.html')) || '
 const choices = [
   { name: 'Accounts first', title: 'Switch: AI coding accounts in your menu bar', hero: '<em class="hw">Switch AI coding accounts.</em><span class="g">From your menu bar.</span>', subtitle: "Save logins for Claude Code, Codex, and other tools. Check usage and choose an account from your Mac's menu bar.", description: 'Switch is a free, open-source Mac app for saved AI coding accounts. Check usage and choose supported logins from your menu bar.' },
   { name: 'Switching first', title: 'Switch: change saved coding accounts', hero: '<em class="hw">Change coding accounts.</em><span class="g">Keep your local conversations.</span>', subtitle: 'Keep saved logins for your coding tools. Choose another supported account when you need it.', description: "Change coding accounts and keep your local conversations. Save logins for supported tools and check usage from your Mac's menu bar." },
-  { name: 'Usage first', title: 'Switch: AI usage and saved coding accounts', hero: '<em class="hw">Track AI usage.</em><span class="g">Choose your next account.</span>', subtitle: 'See limits, reset times, and token use for saved accounts. Choose which supported account your coding tool uses.', description: 'Check limits, reset times, and token use for saved AI coding accounts. Switch is a native Mac app with a Mac and Linux CLI.' },
+  { name: 'Usage first', title: 'Switch: AI usage and saved coding accounts', hero: '<em class="hw">Track AI usage.</em><span class="g">Choose your next account.</span>', subtitle: 'See limits, reset times, and token use for saved accounts. Choose which supported account your coding tool uses.', description: 'Check limits, reset times, and token use for saved AI coding accounts on your Mac.' },
 ];
 const fields = [];
 function field(selector, values, attribute) {
@@ -53,7 +53,7 @@ field('.safe > div:nth-child(3) p', 'Switch does not read the macOS Keychain or 
 field('.safe > div:nth-child(4) h3', 'Read the source');
 field('.safe > div:nth-child(4) p', 'MIT licensed. The Mac download is signed and notarized.');
 field('[data-g="terminal"] h2', 'Run Switch in your terminal');
-field('[data-g="terminal"] > div:first-child > p', 'Use the same saved accounts from the command line.<br>Available on Mac and Linux. The npm package is Mac-only.');
+field('[data-g="terminal"] > div:first-child > p', 'Use the same saved accounts from the command line on your Mac.');
 field('[data-g="faq"] .q h2', 'Questions about Switch');
 field('[data-g="faq"] .q p', 'For other questions, open an issue on GitHub.');
 field('.bigicon > h2', 'Download Switch for Mac');
@@ -62,12 +62,12 @@ field('.fbrand > div > span', ['Coding accounts and usage, in the menu bar.', 'S
 field('.fcols > div:first-child > h4', 'Downloads');
 const faq = [
   ['Is Switch free?', 'Yes. Switch is free and open source under the MIT license.'],
-  ['Does Switch work on Mac and Linux?', 'The Mac app requires macOS 14 or later on Apple silicon. The standalone CLI supports Linux x86_64 with glibc 2.38 or later. The npm package is for Apple Silicon Macs.'],
+  ['What does Switch require?', 'Switch requires macOS 14 or later on Apple silicon.'],
   ['How much CPU and memory does it use?', 'Switch is a native Swift app with no Electron or web views. It refreshes usage and sleeps between checks. In the published day-long measurement, it averaged 0.6% CPU and about 20 MB of idle memory.'],
   ['What changes when I switch accounts?', 'For supported tools, Switch updates the login while keeping local settings and workspace data in place. Some tools use separate account profiles. Other providers support usage checks without changing a coding tool login. Cloud history and attachments can still require the original account.'],
   ['What if a switch fails?', 'Switch backs up the previous login and replaced data. Failed changes have recovery options.'],
   ['Does Switch read Keychain or browser cookies?', 'No. Switch does not read the macOS Keychain or browser cookie stores. Providers that need a browser session accept a session value you paste.'],
-  ['Do I need the terminal?', 'No. On Mac, you can use the app and menu bar. The optional CLI uses the same saved accounts; Linux uses the CLI.'],
+  ['Do I need the terminal?', 'You can use the app and menu bar. The optional CLI uses the same saved accounts.'],
 ];
 faq.forEach(([question, answer], index) => {
   field(`[data-faq] details:nth-child(${index + 1}) summary`, question);

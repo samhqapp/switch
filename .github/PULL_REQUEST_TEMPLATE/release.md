@@ -9,12 +9,9 @@ Version bump for Switch X.Y.Z. Branch `release/vX.Y.Z`. Release issue: #
 
 ## Checks (Switch is in production)
 
-<!-- Mac only for now (owner, 2026-11-30)
-- [ ] Swift core suite passes on lin1 (Linux) and in the Windows container on lin1
--->
 - [ ] Mac gates: `scripts/check-native.sh`, `scripts/check-mac-gui-contract.sh`,
       `scripts/check-mac-gui-production.sh`, `scripts/check-mac-gui-lint.sh`
-- [ ] CLI: `scripts/check-npm-tui.sh`, `scripts/check-installer.sh`<!-- Mac only for now (owner, 2026-11-30): `scripts/check-linux.sh` -->
+- [ ] CLI: `scripts/check-npm-tui.sh`, `scripts/check-installer.sh`
 - [ ] `scripts/check-release-readiness.sh`
 
 ## After the merge

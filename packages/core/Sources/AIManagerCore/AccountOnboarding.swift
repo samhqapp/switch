@@ -1,12 +1,6 @@
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public enum ProviderAvailability: String, Codable, Sendable {
     case enabled
@@ -168,7 +162,7 @@ private final class FoundationLoginProcesses: @unchecked Sendable {
         processes[id] = RunningLogin(process: process, input: input)
         lock.unlock()
         do {
-            try ChildProcess.run(process)
+            try process.run()
             try? childInput?.close()
         } catch {
             lock.lock()
@@ -214,11 +208,6 @@ private final class FoundationLoginProcesses: @unchecked Sendable {
         guard spec.environment["GROK_HOME"] != nil, spec.arguments == ["login", "--oauth"] else {
             return (nil, nil)
         }
-#if os(Windows)
-        // A pipe has no console, so nothing echoes the typed secret; stdout and stderr already go nowhere.
-        let pipe = Pipe()
-        return (pipe.fileHandleForWriting, pipe.fileHandleForReading)
-#else
         var master: Int32 = -1
         var slave: Int32 = -1
         guard openpty(&master, &slave, nil, nil, nil) == 0 else {
@@ -233,7 +222,6 @@ private final class FoundationLoginProcesses: @unchecked Sendable {
             FileHandle(fileDescriptor: master, closeOnDealloc: true),
             FileHandle(fileDescriptor: slave, closeOnDealloc: true)
         )
-#endif
     }
 }
 

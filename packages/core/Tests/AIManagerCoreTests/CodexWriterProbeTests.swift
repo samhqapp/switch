@@ -2,13 +2,7 @@ import Foundation
 import XCTest
 @testable import AIManagerCore
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 final class CodexWriterProbeTests: XCTestCase {
     func testHeldRuntimeLockScopesWritersAndTheirSharedTargets() throws {
@@ -32,12 +26,7 @@ final class CodexWriterProbeTests: XCTestCase {
         process.arguments = ["30"]
         process.standardInput = handle
         try process.run()
-#if os(Windows)
-        // A LockFileEx lock ends when the handle that took it closes, not when the child's copy does; keep it.
-        defer { try? handle.close() }
-#else
         try handle.close()
-#endif
         defer { if process.isRunning { process.terminate() }; process.waitUntilExit() }
         let pids = [process.processIdentifier]
 

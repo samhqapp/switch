@@ -195,7 +195,6 @@ final class ProvidersAuditCLIsTests: XCTestCase {
     }
 
     func testPiScanReadsEveryRootAndSplitsByModel() throws {
-        // The temporary folder, not "/tmp": Foundation on Windows cannot enumerate a path with no drive letter.
         let base = FileManager.default.temporaryDirectory.appending(path: "pi-audit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }
         let stamp = ISO8601DateFormatter().string(from: Date())
@@ -297,7 +296,7 @@ final class ProvidersAuditCLIsTests: XCTestCase {
         let paths = ProviderPaths(home: home, env: [:])
         let options = paths.appConfig("JetBrains").appending(path: "IntelliJIdea2026.1/options")
         let logRoot = paths.ideLogs("JetBrains").appending(path: "IntelliJIdea2026.1")
-        let logs = paths.os == .macOS ? logRoot : logRoot.appending(path: "log")
+        let logs = logRoot
         try FileManager.default.createDirectory(at: options, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         let xmlFile = options.appending(path: "AIAssistantQuotaManager2.xml")

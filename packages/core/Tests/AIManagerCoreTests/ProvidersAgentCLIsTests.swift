@@ -1,10 +1,6 @@
 import Foundation
 import XCTest
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 @testable import AIManagerCore
 
 final class ProvidersAgentCLIsTests: XCTestCase {
@@ -337,7 +333,6 @@ final class ProvidersAgentCLIsTests: XCTestCase {
     }
 
     func testPiScanSkipsOldFiles() throws {
-        // The temporary folder, not "/tmp": Foundation on Windows cannot enumerate a path with no drive letter.
         let directory = FileManager.default.temporaryDirectory.appending(path: "pi-test-\(UUID().uuidString)")
         let session = directory.appending(path: "--project--")
         try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)

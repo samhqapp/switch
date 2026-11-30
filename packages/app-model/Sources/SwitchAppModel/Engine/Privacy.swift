@@ -16,15 +16,9 @@ public struct PrivacySettings: Equatable, Sendable {
         self.hideEmails = hideEmails
         self.showDomains = showDomains
     }
-
-    init(_ store: any SettingsStore) {
-        func on(_ key: String) -> Bool { store.effective(key) == .bool(true) }
-        self.init(privacyMode: on("privacyMode"), hideEmails: on("hideEmailAddresses"), showDomains: on("showEmailDomains"))
-    }
 }
 
-/// Email abbreviation, masking, made-up names, and the account label (settings.md 5.2-5.5). The one copy: the Mac
-/// `EmailPrivacy` and `displayLabel`, Qt, the tray, and the CLI all call it.
+/// Email abbreviation, masking, made-up names, and the account label (settings.md 5.2-5.5).
 public enum PrivacyText {
     private static let firstNames = [
         "Jon", "Jane", "Alex", "Sam", "Max", "Mia", "Ben", "Ava", "Leo", "Eva", "Tom", "Zoe",

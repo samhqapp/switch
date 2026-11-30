@@ -265,13 +265,8 @@ final class RunningCLIProcessTests: XCTestCase {
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appending(path: "running-cli-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root.appending(path: "bin"), withIntermediateDirectories: true)
-#if os(Windows)
-        // A copy of Git's sleep.exe named codex.exe; its runtime DLL comes from Git's folder on PATH.
-        try FileManager.default.copyItem(at: TestCLI.sleepExecutable, to: root.appending(path: "bin/codex.exe"))
-#else
         try FileManager.default.createSymbolicLink(
             at: root.appending(path: "bin/codex"), withDestinationURL: URL(fileURLWithPath: "/bin/sleep"))
-#endif
     }
 
     override func tearDown() {
@@ -301,26 +296,14 @@ final class RunningCLIProcessTests: XCTestCase {
     /// Starts a `codex` child that sleeps with `rollout` open, and waits until its command line shows.
     private func launchFakeCodex(holding rollout: URL) throws -> Int32 {
         let process = Process()
-#if os(Windows)
-        // The fake codex holds the rollout open as its standard input.
-        process.executableURL = root.appending(path: "bin/codex.exe")
-        process.arguments = ["600"]
-        let held = try FileHandle(forReadingFrom: rollout)
-        process.standardInput = held
-        let started = "/bin/codex.exe 600"
-#else
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", #"exec 3<"$1"; exec "$2" 600"#, "sh", rollout.path, root.appending(path: "bin/codex").path]
         // No inherited pipes: a child that outlives a killed test run must not hold the runner's output open.
         process.standardInput = FileHandle.nullDevice
         let started = "/bin/codex 600"
-#endif
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-#if os(Windows)
-        try held.close()
-#endif
         child = process
         let pid = process.processIdentifier
         let deadline = Date().addingTimeInterval(5)

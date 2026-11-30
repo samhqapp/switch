@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(os)
 import os
-#endif
 
 /// Append-only JSON Lines event log at `<app data>/logs/events.jsonl`, so a reported failure can be
 /// traced after a restart. Callers pass structured fields only; `message` is sanitized and capped, and
@@ -64,16 +62,7 @@ public final class EventLog: @unchecked Sendable {
         return log
     }
 
-    /// `macos`, `linux` or `windows`, for the start event.
-    public static var platform: String {
-        #if os(macOS)
-        "macos"
-        #elseif os(Windows)
-        "windows"
-        #else
-        "linux"
-        #endif
-    }
+    public static let platform = "macos"
 
     /// The start event of an app or command-line run.
     public func recordStart(event: String, version: String) {
@@ -186,7 +175,6 @@ public final class EventLog: @unchecked Sendable {
         guard var data = try? Self.encoder.encode(line) else { return }
         data.append(0x0A)
         append(data, at: date)
-        #if canImport(os)
         let text = "\(line.event) provider=\(line.provider ?? "-") account=\(line.account ?? "-") status=\(status.map(String.init) ?? "-") \(line.message)"
         let logger = Logger(subsystem: Limits.osSubsystem, category: line.area)
         switch level {
@@ -194,7 +182,6 @@ public final class EventLog: @unchecked Sendable {
         case .warn: logger.warning("\(text, privacy: .public)")
         case .error: logger.error("\(text, privacy: .public)")
         }
-        #endif
     }
 
     private func append(_ data: Data, at date: Date) {

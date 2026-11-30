@@ -1,6 +1,0 @@
-build/
-build-*/
-*.config.log
-shots/
-*.png.tmp
-CMakeLists.txt.user

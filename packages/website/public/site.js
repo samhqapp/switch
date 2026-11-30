@@ -30,7 +30,6 @@
   document.querySelectorAll('[data-dl]').forEach(a => {
     a.href = DL;
     a.addEventListener('click', () => {
-      // Restore with the OS-specific buttons: if (a.closest('[data-grab]')) return;
       a.classList.remove('going'); void a.offsetWidth; a.classList.add('going');
       setTimeout(() => a.classList.remove('going'), 1200);
       say('Downloading Switch ' + (document.querySelector('[data-version]')?.textContent || ''), 'Open it from Downloads, then move it to Applications.');
@@ -43,38 +42,10 @@
     dtoast.classList.add('show'); clearTimeout(timer); timer = setTimeout(() => dtoast.classList.remove('show'), 4800);
   }
 
-  /* Mac only for now: the split button used to follow the visitor's OS.
-  const CURL = 'curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh';
-  const plat = (navigator.userAgentData?.platform || navigator.platform || '') + ' ' + navigator.userAgent;
-  const os = new URLSearchParams(location.search).get('os')
-    || (/Android/i.test(plat) ? 'mac' : /Win/i.test(plat) ? 'windows' : /Linux|X11|CrOS/i.test(plat) && !/Mac/i.test(plat) ? 'linux' : 'mac');
-  const mains = [...document.querySelectorAll('.dd > .bk1')];
-  if (os !== 'mac') {
-    const L = os === 'linux'
-      ? ['<i class="ap os tux" aria-hidden="true"></i>', 'Install on Linux', 'Copies the install command']
-      : ['<svg class="ap os" aria-hidden="true"><use href="#i-win"/></svg>', 'Windows: coming soon', 'Arrives with Switch 3.10'];
-    mains.forEach(a => {
-      a.innerHTML = `${L[0]}<span class="tx">${L[1]}<small>${L[2]}</small></span>`;
-      a.parentElement.setAttribute('data-grab', ''); // the Mac download toast skips this button
-      a.removeAttribute('href');
-      if (os === 'windows') a.setAttribute('aria-disabled', 'true'); else { a.setAttribute('role', 'button'); a.tabIndex = 0; }
-      a.addEventListener('click', () => { if (os === 'linux') { navigator.clipboard?.writeText(CURL).catch(() => {}); say('Install command copied', 'Paste it in a terminal. Needs glibc 2.38 or newer.'); } });
-      a.addEventListener('keydown', e => { if (os === 'linux' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); a.click(); } });
-    });
-    document.querySelectorAll('.brew').forEach(b => {
-      if (os === 'windows') { b.hidden = true; return; }
-      b.dataset.copy = CURL; b.setAttribute('aria-label', 'Copy the Linux install command');
-      b.firstElementChild.textContent = 'Or in a terminal:'; b.querySelector('code').textContent = CURL;
-    });
-  }
-  */
-
   const menu = document.querySelector('.dmenu');
   if (menu) {
     document.body.appendChild(menu);
-    // Restore the “this computer” label with OS detection.
-    // menu.querySelectorAll(`[data-os="${os}"] b`).forEach((b, i) => { if (!i) b.closest('.dm-i').classList.add('you'); });
-    const items = [...menu.querySelectorAll('.dm-i:not([aria-disabled])')];
+    const items = [...menu.querySelectorAll('.dm-i')];
     let owner = null, scrollAt = 0;
     const close = refocus => {
       if (!owner) return;
@@ -98,7 +69,7 @@
     });
     menu.addEventListener('click', e => {
       const it = e.target.closest('.dm-i');
-      if (!it || it.getAttribute('aria-disabled')) return;
+      if (!it) return;
       if (it.dataset.copy) say('Command copied', 'Paste it in a terminal.');
       close(true);
     });

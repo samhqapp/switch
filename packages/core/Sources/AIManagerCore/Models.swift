@@ -63,42 +63,20 @@ public struct ManagerPaths: Sendable {
         self.isolationRoot = isolationRoot
     }
 
-    /// `~/Library/Application Support/AI Manager` on macOS; `~/.local/share/switch` on Linux (moved once from
-    /// `AI Manager` by `AppLocations.migrateDataRoot`); `%LOCALAPPDATA%\Switch` on Windows (no earlier install).
-    #if os(Linux)
-    static let dataFolderName = "switch"
-    #elseif os(Windows)
-    static let dataFolderName = "Switch"
-    #else
+    /// The data folder inside the user's application support directory.
     static let dataFolderName = "AI Manager"
-    #endif
 
     /// The per-user application support folder under the home, for when Foundation lists none.
-    #if os(Windows)
-    static let applicationSupportInHome = "AppData/Roaming"
-    #elseif os(Linux)
-    static let applicationSupportInHome = ".local/share"
-    #else
     static let applicationSupportInHome = "Library/Application Support"
-    #endif
 
     public static func standard(fileManager: FileManager = .default) -> Self {
         let home = fileManager.homeDirectoryForCurrentUser
-        // Windows Foundation returns no URL when the profile has no AppData\Roaming (USERPROFILE set to a new,
-        // empty folder, as the app's --root isolation does); indexing [0] then trapped before serve started.
         let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? home.appending(path: applicationSupportInHome, directoryHint: .isDirectory)
         let factoryHome = ProcessInfo.processInfo.environment["FACTORY_HOME_OVERRIDE"]
             .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).appending(path: ".factory") }
-#if os(Windows)
-        // %LOCALAPPDATA%: secrets and SQLite stay out of the roaming profile (architecture.md section 5).
-        let data = ProcessInfo.processInfo.environment["LOCALAPPDATA"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-            ?? home.appending(path: "AppData/Local", directoryHint: .isDirectory)
-#else
-        let data = support
-#endif
         return .init(
-            applicationSupport: data.appending(path: dataFolderName, directoryHint: .isDirectory),
+            applicationSupport: support.appending(path: dataFolderName, directoryHint: .isDirectory),
             credentialStore: home.appending(path: ".switch/codex", directoryHint: .isDirectory),
             defaultHome: home.appending(path: ".codex", directoryHint: .isDirectory),
             sharedRoot: home.appending(path: ".codex", directoryHint: .isDirectory),

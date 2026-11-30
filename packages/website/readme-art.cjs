@@ -56,7 +56,7 @@ ${figure(`<div class="win">${lights}<img src="${url(theme === 'dark' ? 'ins-fram
 ${figure(`<div class="pop"><img src="${url(`menubar-${theme}.webp`)}"></div>`, 'Limits at a glance.', 'Session and weekly use, in the menu bar.').replace('class="tile"', 'class="tile plain"')}
 </div>
 <div class="row" style="grid-template-columns:1fr 1.9fr">
-${figure(`<div class="tw"><div class="twbar">${lights}<span>switch — 80×24</span></div><pre>${accounts}</pre></div>`, 'Also in the terminal.', 'Same accounts on macOS and Linux.')}
+${figure(`<div class="tw"><div class="twbar">${lights}<span>switch — 80×24</span></div><pre>${accounts}</pre></div>`, 'Also in the terminal.', 'Use the same saved accounts from the command line.')}
 ${figure(`<div class="nt"><img src="${url('icon-256.webp')}"><div><div class="nth"><b>Switch</b><span>now</span></div><p>${autoSwitch}</p></div></div>`, 'Switches before you run out.', 'Auto switch moves to an account with room left.')}
 </div></div></body></html>`;
 

@@ -58,7 +58,6 @@ enum WayfinderUsage {
                 let dollars = savings["priced"].bool == true ? (saved < 0.01 ? "<$0.01" : Fmt.money(saved)) : nil
                 rows.append(UsageRow("Saved (30d)", [dollars, percent].compactMap { $0 }.joined(separator: ", ")))
             }
-            // Explicit types keep the Linux type checker within its time limit.
             let counts: [(name: String, requests: Double)] = savings["by_route"].object.map {
                 (name: $0.key, requests: $0.value["requests"].double ?? 0)
             }

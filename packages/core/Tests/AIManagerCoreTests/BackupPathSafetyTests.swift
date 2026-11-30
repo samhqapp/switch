@@ -28,9 +28,6 @@ final class BackupPathSafetyTests: XCTestCase {
         let destination = root.appending(path: "restore")
         let manifest = snapshot.folder.appending(path: BackupEngine.manifestName)
         var invalid = ["../x", "a/../../x", "/x", "a//x"]
-#if os(Windows)
-        invalid += [#"..\x"#, #"C:\x"#, #"\\server\x"#, #"a\..\..\x"#, #"\x"#, #"a\c:relative"#]
-#endif
         for path in invalid {
             do {
                 _ = try await engine.restore(snapshot, set: set, items: [path], to: destination)
@@ -66,13 +63,7 @@ final class BackupPathSafetyTests: XCTestCase {
         let snapshot = try await engine.snapshot(set)
         let destination = root.appending(path: "restore")
         let result = try await engine.restore(snapshot, set: set, items: [#"SESSIONS\one"#], to: destination)
-#if os(Windows)
-        XCTAssertTrue(CoreSupport.isContained(root.appending(path: "RESTORE/child"), by: destination))
-        XCTAssertEqual(result.restored, 1)
-        XCTAssertEqual(try Data(contentsOf: destination.appending(path: "sessions/one")), Data("synthetic".utf8))
-#else
         XCTAssertEqual(result.restored, 0)
-#endif
         XCTAssertFalse(CoreSupport.isContained(root.appending(path: "restore-other"), by: destination))
     }
 }

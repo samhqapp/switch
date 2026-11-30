@@ -113,8 +113,7 @@ enum JetBrainsUsage {
     private static func logEntry(paths: ProviderPaths, vendor: String, ide: String) -> LogEntry? {
         guard ["JetBrains", "Google"].contains(vendor), CoreSupport.safeRelativePath(ide),
               !ide.contains("/"), !ide.contains("\\") else { return nil }
-        let name = paths.os == .macOS ? "idea.log" : "log/idea.log"
-        let file = paths.ideLogs(vendor).appending(path: ide).appending(path: name)
+        let file = paths.ideLogs(vendor).appending(path: ide).appending(path: "idea.log")
         guard paths.allowsRead(file), let handle = FileHandle(forReadingAtPath: file.path)
         else { return nil }
         defer { try? handle.close() }

@@ -2,7 +2,7 @@
 
 Switch is a native Swift package. The Mac app requires macOS 14 or later and
 Xcode. Apple Silicon is the verified GUI target; an Intel GUI build still needs
-verification. <!-- Mac only for now: The core library and CLI also run on Linux. -->
+verification.
 
 ## Build and check
 
@@ -39,9 +39,6 @@ command -v ai-manager switch
 The installer replaces `ai-manager` atomically in `~/.local/bin` and refuses to overwrite an
 unrelated `switch` there. Put this directory before older command directories in `PATH`.
 It never changes `/usr/local/bin/switch`. Pass a second argument to choose another bin directory.
-<!-- Mac only for now:
-On Linux, pass the executable produced by `swift build --configuration release --product ai-manager`.
--->
 
 Run the terminal interface from the repository root with `make tui`. The npm
 package is assembled and checked locally with:
@@ -53,13 +50,10 @@ npm pack
 
 `npm pack` builds the release CLI into the package; packed installs do not
 need Swift or Xcode.
-Keep the version in `package.json` and `packages/tui/Sources/AIManagerTUI/BuildInfo.swift` equal.
+Keep the version in `package.json` and `packages/core/Sources/AIManagerCore/BuildInfo.swift` equal.
 Package preparation and the installed-package check reject a version mismatch.
 Complete the CLI publication and installation rule in `AGENTS.md` with each app update.
 
-<!-- Mac only for now:
-On Linux, `scripts/check-linux.sh` checks the core, CLI, and isolated acceptance flow.
--->
 The Swift package needs no Node.js, Electron, local server, or
 provider configuration. Codex CLI and Grok Build are optional for discovery and
 offline tests. Install the provider CLI for its live sign-in and launch flow;
@@ -175,11 +169,6 @@ It checks the developer signature and notarization before installing the app
 into `~/Applications`. It installs the CLI under
 `${XDG_DATA_HOME:-~/.local/share}/switch/cli/<version>` and links commands in
 `~/.local/bin`.
-<!-- Mac only for now:
-Linux supports x86_64 and aarch64 (including the arm64 alias),
-with glibc 2.38 or later, SQLite 3, and libcurl 4. Swift runtime libraries stay
-beside the executable; neither Linux archive is a static musl build.
--->
 The installer does not need sudo, change shell profiles, or touch account data.
 Run `bash scripts/check-installer.sh` for isolated installation and failure checks.
 It currently installs the public Mac app 3.10.0 and CLI 3.9.1. Publish
@@ -187,22 +176,12 @@ It currently installs the public Mac app 3.10.0 and CLI 3.9.1. Publish
 `cli-v<version>` release. Keep the app ZIP and its checksum under `v<version>`.
 Update the script's pinned versions only after publishing matching assets.
 
-<!-- Mac only for now:
-Publish `Switch-cli-v<version>-linux-x86_64.tar.gz` and
-`Switch-cli-v<version>-linux-aarch64.tar.gz` in the same release and checksums file.
-Build each Linux archive on its matching CPU architecture. Keep `ai-manager`,
-its required Swift `.so` libraries, `LICENSE`, and `SWIFT-LICENSE.txt` at the
-archive root. Use `$ORIGIN` library lookup and check the glibc requirements of
-the executable and bundled libraries before setting the installer minimum.
--->
-
 ## README art
 
-The README header follows Hushpen: app icon, Jost wordmark, a two-line promise,
-links, then four captioned tiles (app window, menu bar popover, the terminal app's
-Accounts screen, and the Auto switch notification). Run
-`node packages/website/readme-art.cjs` from the repository root to render
-`docs/readme/` in light and dark. It uses the website assets and the Playwright
+The README header shows the app icon, Jost wordmark, and Mac overview in light
+and dark. Run `node packages/website/readme-art.cjs` from the repository root
+to generate the header icons, wordmark, and four optional feature tiles in
+`docs/readme/`. It uses the website assets and the Playwright
 installation under `packages/mac-gui/ui-lint`; set `PLAYWRIGHT_MODULE` or
 `CHROME_PATH` to use another renderer. It also needs `cwebp` and ImageMagick.
 Keep the terminal tile text in step with the terminal app's Accounts screen.

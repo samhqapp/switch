@@ -1,70 +1,19 @@
 import Foundation
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-
-@_silgen_name("renameat2")
-private func linuxRenameAt2(
-    _ oldDirectory: Int32,
-    _ oldPath: UnsafePointer<CChar>,
-    _ newDirectory: Int32,
-    _ newPath: UnsafePointer<CChar>,
-    _ flags: UInt32
-) -> Int32
-#endif
 
 @inline(__always)
 func withAutoreleasePool<T>(_ body: () throws -> T) rethrows -> T {
-#if canImport(ObjectiveC)
     return try autoreleasepool(invoking: body)
-#else
-    return try body()
-#endif
 }
 
 public enum PlatformText {
-    /// The machine in user-facing text: "this Mac" on macOS, "this computer" on Linux and Windows.
-    public static let thisComputer: String = {
-#if os(macOS)
-        return "this Mac"
-#else
-        return "this computer"
-#endif
-    }()
-
-    /// Where the app icon lives in user-facing text: "menu bar" on macOS, "notification area" on Windows,
-    /// "system tray" on Linux.
-    public static let trayName: String = {
-#if os(macOS)
-        return "menu bar"
-#elseif os(Windows)
-        return "notification area"
-#else
-        return "system tray"
-#endif
-    }()
-
-    /// `trayName` as a heading: "Menu bar", "Notification area", "System tray".
-    public static let trayTitle = trayName.prefix(1).uppercased() + trayName.dropFirst()
-
-    /// The app icon there: the Mac keeps its hyphenated "menu-bar icon".
-    public static let trayIcon: String = {
-#if os(macOS)
-        return "menu-bar icon"
-#else
-        return "\(trayName) icon"
-#endif
-    }()
+    public static let thisComputer = "this Mac"
+    public static let trayName = "menu bar"
+    public static let trayTitle = "Menu bar"
+    public static let trayIcon = "menu-bar icon"
 
     /// The sign-in CLI check failed; the text says so, apart from a terminal that could not open.
     public static func missingCommand(_ name: String, _ command: String) -> String {
@@ -113,7 +62,6 @@ enum CoreSupport {
 
     /// `cancellable`: check Cancel before every chunk (backup work), so a large file cannot hold up a cancelled run.
     static func digest(file url: URL, cancellable: Bool = false) throws -> String {
-        // open(), not FileHandle(forReadingFrom:): Foundation on Windows cannot open a path over 260 characters.
         let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -157,10 +105,7 @@ enum CoreSupport {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    static func privateDirectory(_ url: URL, fileManager: FileManager, preserveExistingACL: Bool = false) throws {
-#if os(Windows)
-        try WindowsFiles.privateDirectory(url, preserveExistingACL: preserveExistingACL)
-#else
+    static func privateDirectory(_ url: URL, fileManager: FileManager) throws {
         if entryExists(url),
            (try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
             throw AIManagerError.unsafePath("private directory is a symbolic link: \(url.path)")
@@ -171,16 +116,10 @@ enum CoreSupport {
             throw AIManagerError.unsafePath("private path is not a directory: \(url.path)")
         }
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-#endif
     }
 
     static func atomicWrite(_ data: Data, to destination: URL, permissions: Int = 0o600, fileManager: FileManager,
                             beforeReplace: () throws -> Void = {}) throws {
-#if os(Windows)
-        // Always owner-only: Windows has no group or other bits to honour `permissions` with.
-        try privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager, preserveExistingACL: true)
-        try WindowsFiles.writePrivate(data, to: destination, beforeReplace: beforeReplace)
-#else
         try privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager)
         let temporary = destination.deletingLastPathComponent().appending(path: ".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
         try data.write(to: temporary, options: [.atomic])
@@ -190,7 +129,6 @@ enum CoreSupport {
         guard rename(temporary.path, destination.path) == 0 else {
             throw posixError()
         }
-#endif
     }
 
     static func publish(_ staged: URL, replacing destination: URL, fileManager: FileManager) throws {
@@ -204,20 +142,8 @@ enum CoreSupport {
     }
 
     static func exchange(_ first: URL, _ second: URL) throws {
-#if os(Windows)
-        try WindowsFiles.exchange(first, second)
-#else
-#if os(Linux)
-        let result = first.path.withCString { stagedPath in
-            second.path.withCString { destinationPath in
-                linuxRenameAt2(AT_FDCWD, stagedPath, AT_FDCWD, destinationPath, 2)
-            }
-        }
-#else
         let result = renamex_np(first.path, second.path, UInt32(RENAME_SWAP))
-#endif
         guard result == 0 else { throw posixError() }
-#endif
     }
 
     private static func posixError() -> NSError {

@@ -1,8 +1,7 @@
 import Foundation
 import AIManagerCore
 
-// Foundation-only search logic: the Settings index the toolbar search reads (`app.searchIndex`), and the
-// Settings strings it shares with the Mac page.
+// Settings search and the strings it shares with the Settings page.
 
 /// The Settings rows the toolbar search finds. Every row of `SettingsPage` has one entry; the page
 /// shows a row only when its id matches. A term must appear in the section, title, help, or keywords.
@@ -52,12 +51,6 @@ public enum SettingsSearch {
       Entry(id: "claude-shell", section: "Accounts", title: c.claudeShell, help: c.claudeShellHelp,
             keywords: "terminal zsh shell"),
     ]
-    #if !os(macOS)
-    // Linux and Windows pick the terminal for sign-ins (rpc.md terminalEmulator); the Mac has no such row.
-    list.append(Entry(id: "terminal", section: "Accounts", title: "Terminal app",
-                      help: "Opens sign-ins and tools. Empty uses the first one found.",
-                      keywords: "terminal emulator console konsole gnome-terminal wt"))
-    #endif
     list += [
       Entry(id: "auto", section: "Auto switch", title: c.autoSwitch, help: c.autoSwitchHelp,
             keywords: "automatic rotate limit"),
@@ -187,11 +180,7 @@ public enum SettingsCopy {
   public static let onePerService = "One account per service"
   public static let onePerServiceHelp =
     "The \(PlatformText.trayName) shows the default account of each service, or its first account with usage."
-  #if os(macOS)
   public static let showAccountUsageHelp = "Accounts without their own choice show cached usage in Menubar."
-  #else
-  public static let showAccountUsageHelp = "Accounts without their own choice show cached usage in the \(PlatformText.trayName)."
-  #endif
   public static let resetSettings = "Reset settings"
   public static let resetSettingsHelp =
     "Return every Settings choice, hidden usage row, and the menu shortcut to its default. Accounts stay."

@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // Generic provider layer. Every provider beyond the Codex and Grok transaction engines
 // is a `ProviderSpec`: a credential style plus one async `fetch` that returns `ProviderUsage`.
@@ -421,7 +418,6 @@ public struct ProviderSpec: Sendable, Identifiable {
     public let login: [String]?
     /// Extra environment for the sign-in command, such as SSH_TTY=1 to force file storage.
     public let loginEnv: [String: String]
-    public let supportedOS: [ProviderOS]
     public let dashboard: URL?
     /// Statuspage.io base such as https://status.openai.com.
     public let statusPage: URL?
@@ -431,7 +427,7 @@ public struct ProviderSpec: Sendable, Identifiable {
     public init(id: String, name: String, style: CredentialStyle = .secret,
                 fields: [CredentialField] = [], files: [LiveFile] = [], login: [String]? = nil,
                 loginEnv: [String: String] = [:], dashboard: String? = nil, statusPage: String? = nil,
-                identify: Identify? = nil, supportedOS: [ProviderOS] = [.macOS, .Linux, .Windows],
+                identify: Identify? = nil,
                 fetch: @escaping Fetch) {
         self.id = ProviderID(rawValue: id)
         self.name = name
@@ -443,7 +439,6 @@ public struct ProviderSpec: Sendable, Identifiable {
         self.dashboard = dashboard.flatMap(URL.init(string:))
         self.statusPage = statusPage.flatMap(URL.init(string:))
         self.identify = identify
-        self.supportedOS = supportedOS
         self.fetch = fetch
     }
 
@@ -451,10 +446,10 @@ public struct ProviderSpec: Sendable, Identifiable {
     public init(id: String, name: String, style: CredentialStyle = .secret,
                 fields: [CredentialField] = [], files: [LiveFile] = [], login: [String]? = nil,
                 loginEnv: [String: String] = [:], dashboard: String? = nil, statusPage: String? = nil,
-                identify: Identify? = nil, supportedOS: [ProviderOS] = [.macOS, .Linux, .Windows],
+                identify: Identify? = nil,
                 usage: @escaping @Sendable (ProviderCredential) async throws -> ProviderUsage) {
         self.init(id: id, name: name, style: style, fields: fields, files: files, login: login,
-                  loginEnv: loginEnv, dashboard: dashboard, statusPage: statusPage, identify: identify, supportedOS: supportedOS,
+                  loginEnv: loginEnv, dashboard: dashboard, statusPage: statusPage, identify: identify,
                   fetch: { FetchResult(try await usage($0)) })
     }
 }
@@ -545,7 +540,7 @@ public enum HTTP {
         }
     }
 
-    public static let userAgent = "Switch/3 (\(ProviderOS.current.rawValue))"
+    public static let userAgent = "Switch/3 (macOS)"
 
     /// Sends one request and returns any status. Network failures throw `ProviderError.network`.
     public static func send(_ url: String, method: String = "GET", headers: [String: String] = [:],
@@ -677,15 +672,10 @@ public struct JSON: @unchecked Sendable {
     public var exists: Bool { raw != nil }
 
     /// True for a decoded JSON boolean. Darwin bridges NSNumber 0 and 1 to Bool, so it checks the
-    /// CoreFoundation type; Linux Foundation decodes booleans as Swift Bool values.
+    /// CoreFoundation type.
     public static func isBoolean(_ value: Any?) -> Bool {
-#if canImport(Darwin)
         guard let number = value as? NSNumber else { return false }
         return CFGetTypeID(number) == CFBooleanGetTypeID()
-#else
-        if let number = value as? NSNumber { return String(cString: number.objCType) == "c" }
-        return value is Bool
-#endif
     }
 
     public var string: String? {
@@ -751,8 +741,7 @@ public enum Fmt {
         guard digits > 2 else {
             return formatter.string(from: NSNumber(value: value)) ?? "\(currency) \(value)"
         }
-        // Linux Foundation caps fraction digits on its number formatters, so round with printf
-        // and group only the whole part.
+        // Round to the requested precision and group the whole part.
         let fixed = String(format: "%.\(digits)f", abs(value))
         let parts = fixed.split(separator: ".", maxSplits: 1)
         let whole = Double(parts[0]).map { number($0) } ?? String(parts[0])

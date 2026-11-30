@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 // The update check: one anonymous GET to the release server. The request carries only the platform,
 // the version, the derived build, and a once-a-day (d=1) and once-a-month (m=1) counting flag.

@@ -1,11 +1,5 @@
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public enum BackupSchedule: String, Codable, Sendable { case off, daily, weekly }
 
@@ -328,20 +322,6 @@ private enum BackupIO {
     // Check every ancestor, including broken links. Traversal never crosses a link.
     // realpath on the longest existing prefix; the missing tail is appended unchanged.
     static func real(_ url: URL) -> URL {
-#if os(Windows)
-        var existing = url.path
-        var tail: [String] = []
-        while true {
-            if let resolved = realpath(existing, nil) {
-                defer { free(resolved) }
-                return tail.reduce(URL(fileURLWithPath: String(cString: resolved))) { $0.appending(path: $1) }
-            }
-            let parent = (existing as NSString).deletingLastPathComponent
-            guard !parent.isEmpty, parent.count < existing.count else { return url } // a drive root ends the walk
-            tail.insert((existing as NSString).lastPathComponent, at: 0)
-            existing = parent
-        }
-#else
         var existing = url.path
         var tail: [String] = []
         while existing != "/" {
@@ -353,22 +333,9 @@ private enum BackupIO {
             existing = (existing as NSString).deletingLastPathComponent
         }
         return url
-#endif
     }
     // Not standardizedFileURL: it would strip /private and hide the /var link.
     static func noLinks(_ url: URL, leafMayBeLink: Bool) throws {
-#if os(Windows)
-        // lstat reports junctions and symbolic links as S_IFLNK; the walk ends at the drive root.
-        var cursor = url.path
-        if leafMayBeLink { cursor = (cursor as NSString).deletingLastPathComponent }
-        while !cursor.isEmpty {
-            var info = stat()
-            if lstat(cursor, &info) == 0, info.st_mode & S_IFMT == S_IFLNK { throw BackupError.unsafe("symbolic link ancestor") }
-            let parent = (cursor as NSString).deletingLastPathComponent
-            guard parent.count < cursor.count else { break }
-            cursor = parent
-        }
-#else
         var cursor = URL(fileURLWithPath: url.path)
         if leafMayBeLink { cursor.deleteLastPathComponent() }
         while cursor.path != "/" {
@@ -376,7 +343,6 @@ private enum BackupIO {
             if lstat(cursor.path, &info) == 0, info.st_mode & S_IFMT == S_IFLNK { throw BackupError.unsafe("symbolic link ancestor") }
             cursor.deleteLastPathComponent()
         }
-#endif
     }
     static func metadata(_ url: URL) throws -> stat {
         var info = stat()
@@ -384,36 +350,20 @@ private enum BackupIO {
         return info
     }
     static func modified(_ info: stat) -> Double {
-        #if canImport(Darwin)
         return Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-        #else
-        return Double(info.st_mtim.tv_sec) + Double(info.st_mtim.tv_nsec) / 1e9
-        #endif
     }
     static func unchanged(_ a: stat, _ b: stat) -> Bool {
-        #if canImport(Darwin)
         let sameChange = a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
-        #else
-        let sameChange = a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec
-        #endif
         return a.st_ino == b.st_ino && a.st_dev == b.st_dev && a.st_size == b.st_size
             && a.st_mode == b.st_mode && modified(a) == modified(b) && sameChange
     }
     static func missingVolume(_ destination: URL) -> String? {
-#if os(Windows)
-        // A drive letter is the volume: "E:" while that drive is not connected.
-        let native = WindowsFiles.native(destination.path)
-        let drive = String(native.prefix(2))
-        if drive.count == 2, drive.last == ":", !fm.fileExists(atPath: drive + "\\") { return drive }
-        return nil
-#else
         let parts = destination.standardizedFileURL.pathComponents
         if parts.count > 2, parts[1] == "Volumes" {
             let volume = URL(fileURLWithPath: "/Volumes/\(parts[2])")
             if !fm.fileExists(atPath: volume.path) { return parts[2] }
         }
         return nil
-#endif
     }
     static func missingDestination(_ destination: URL) -> String? {
         if let volume = missingVolume(destination) { return volume }
@@ -736,7 +686,7 @@ private enum BackupIO {
                 }, skipped: { _ in })
             }
         }
-        for targetHome in homes { try CoreSupport.privateDirectory(targetHome, fileManager: fm, preserveExistingACL: true) }
+        for targetHome in homes { try CoreSupport.privateDirectory(targetHome, fileManager: fm) }
         var count = 0
         var bytes: Int64 = 0
         for entry in entries.sorted(by: { $0.path < $1.path }) {
@@ -745,10 +695,10 @@ private enum BackupIO {
             try noLinks(target, leafMayBeLink: true)
             if entry.kind == .directory {
                 try noLinks(target, leafMayBeLink: false)
-                try CoreSupport.privateDirectory(target, fileManager: fm, preserveExistingACL: true)
+                try CoreSupport.privateDirectory(target, fileManager: fm)
                 continue
             }
-            try CoreSupport.privateDirectory(target.deletingLastPathComponent(), fileManager: fm, preserveExistingACL: true)
+            try CoreSupport.privateDirectory(target.deletingLastPathComponent(), fileManager: fm)
             if CoreSupport.entryExists(target), try metadata(target).st_mode & S_IFMT == S_IFDIR {
                 throw BackupError.unsafe("restoring a file would remove a current directory")
             }

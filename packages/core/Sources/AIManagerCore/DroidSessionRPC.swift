@@ -1,11 +1,5 @@
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public enum DroidSessionRPCError: LocalizedError, Equatable {
     case couldNotStart
@@ -95,7 +89,7 @@ public struct DroidSessionRPC: Sendable {
         process.terminationHandler = { _ in collector.processEnded() }
 
         do {
-            try ChildProcess.run(process)
+            try process.run()
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
             errors.fileHandleForReading.readabilityHandler = nil

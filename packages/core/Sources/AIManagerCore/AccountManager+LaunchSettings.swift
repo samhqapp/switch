@@ -1,18 +1,8 @@
 import Foundation
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 extension AccountManager {
     public func launchSpec(accountID: UUID, arguments: [String] = [], workingDirectory: URL? = nil) throws -> LaunchSpec {
@@ -109,7 +99,7 @@ extension AccountManager {
             _ = try claudeProfiles.makeDefault(accountID)
             let process = configuredProcess(try claudeProfiles.launchSpec(
                 accountID, arguments: arguments, workingDirectory: workingDirectory))
-            try ChildProcess.run(process)
+            try process.run()
             process.waitUntilExit()
             return process.terminationStatus
         }
@@ -152,7 +142,7 @@ extension AccountManager {
                     workingDirectory: workingDirectory
                 )
             )
-            try ChildProcess.run(process)
+            try process.run()
             do {
                 try faultInjector(.afterProcessStart)
             } catch {
@@ -245,7 +235,7 @@ extension AccountManager {
     @discardableResult
     public func run(_ spec: LaunchSpec) async throws -> Int32 {
         let process = configuredProcess(spec)
-        try ChildProcess.run(process)
+        try process.run()
         process.waitUntilExit()
         return process.terminationStatus
     }
@@ -454,13 +444,9 @@ extension AccountManager {
                 try copyPortable(child, to: destination.appending(path: child.lastPathComponent), visited: visited, depth: depth + 1)
             }
         } else if values.isRegularFile == true {
-            try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager, preserveExistingACL: true)
-#if os(Windows)
-            _ = try CoreSupport.copyHashing(source, to: destination)
-#else
+            try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager)
             try fileManager.copyItem(at: source, to: destination)
             try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
-#endif
         } else {
             throw AIManagerError.unsafePath("special file cannot be copied")
         }
@@ -514,7 +500,7 @@ extension AccountManager {
         let expected = try treeDigest(temporary)
         operation.touchedItems![operation.touchedItems!.count - 1].expectedDigest = expected
         try saveOperation(operation)
-        try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager, preserveExistingACL: true)
+        try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager)
         try CoreSupport.publish(temporary, replacing: destination, fileManager: fileManager)
     }
 

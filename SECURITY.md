@@ -1,7 +1,7 @@
 # Security policy
 
 Switch provides a native Mac account-manager GUI and shared core and
-terminal tools for macOS and Linux. It does not provide a proxy, provider
+terminal tools for macOS. It does not provide a proxy, provider
 router, hosted service, or OAuth implementation.
 
 ## Report a vulnerability

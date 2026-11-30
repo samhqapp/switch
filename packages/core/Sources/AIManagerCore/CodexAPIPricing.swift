@@ -1,8 +1,5 @@
 import Foundation
 
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
 public struct CodexAPIPrice: Sendable, Equatable {
     public let model: String
@@ -213,9 +210,6 @@ public actor CodexAPIPricingResolver {
     }
 
     private func store(_ data: Data) throws {
-#if os(Windows)
-        try CoreSupport.atomicWrite(data, to: cacheURL, fileManager: .default)
-#else
         let directory = cacheURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true,
@@ -223,6 +217,5 @@ public actor CodexAPIPricingResolver {
         try data.write(to: cacheURL, options: .atomic)
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
-#endif
     }
 }

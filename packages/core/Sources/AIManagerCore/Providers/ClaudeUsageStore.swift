@@ -1,13 +1,7 @@
 import CSQLite
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 /// One unpriced payload per source log. A scan writes only files whose fingerprints changed.
 final class ClaudeUsageStore {
@@ -25,7 +19,7 @@ final class ClaudeUsageStore {
     init(url: URL, maximumPayloadBytes: Int = 512 * 1_024 * 1_024) throws {
         self.maximumPayloadBytes = maximumPayloadBytes
         let parent = url.deletingLastPathComponent()
-        try CoreSupport.privateDirectory(parent, fileManager: .default, preserveExistingACL: true)
+        try CoreSupport.privateDirectory(parent, fileManager: .default)
         // Foundation can shorten /private/var to /var. SQLite NOFOLLOW requires the physical parent path.
         guard let physicalParent = realpath(parent.path, nil) else { throw Self.failure }
         defer { free(physicalParent) }
