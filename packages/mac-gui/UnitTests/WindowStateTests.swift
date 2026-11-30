@@ -18,6 +18,7 @@ final class WindowStateTests: XCTestCase {
         model.usageEngine = UsageHistory(sources: .init())
         model.claudeActivity = ClaudeActivity.summarize([], now: Date())
         model.droidActivity = ClaudeActivity.summarize([], now: Date())
+        model.tokenActivity = ["shared:codex": ClaudeActivity.summarize([], now: Date())]
     }
 
     @MainActor func testOpenThenCloseDropsTheWindowState() async throws {
@@ -34,6 +35,7 @@ final class WindowStateTests: XCTestCase {
         XCTAssertNil(model.usageEngine)
         XCTAssertNil(model.claudeActivity)
         XCTAssertNil(model.droidActivity)
+        XCTAssertTrue(model.tokenActivity.isEmpty)
         XCTAssertNil(model.windowLoad)
         XCTAssertEqual(model.windowGeneration, generation + 1, "A load still running must drop its result")
     }

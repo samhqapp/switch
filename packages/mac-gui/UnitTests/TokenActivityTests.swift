@@ -1,0 +1,98 @@
+import AIManagerCore
+import AppKit
+import SwiftUI
+import XCTest
+@testable import AIManagerMacGUI
+
+final class TokenActivityTests: XCTestCase {
+  private let now = Date(timeIntervalSince1970: 1_791_633_600)  // 2026-10-10T12:00:00Z
+
+  private func point(_ account: String, _ day: String, _ tokens: Int64, _ counts: TokenUsageCounts,
+                     cost: Double? = nil, service: String = "codex") -> UsageHistoryPoint {
+    UsageHistoryPoint(day: day, service: service, accountID: account, tokens: tokens, costUSD: cost, counts: counts)
+  }
+
+  private func split(_ input: Int64, _ output: Int64, _ read: Int64, _ write: Int64) -> TokenUsageCounts {
+    .init(input: input, output: output, cacheRead: read, cacheWrite: write)
+  }
+
+  func testLedgerSummarySumsDaysAndShowsNAForMissingCounters() throws {
+    let shared = UsageHistory.sharedAccount("codex")
+    let summaries = ClaudeActivity.summarize(ledger: [
+      point(shared, "2026-10-10", 1_110, split(100, 10, 1_000, 0), cost: 0.5),
+      point(shared, "2026-10-09", 500, .init(total: 500)),
+      point(shared, "2026-09-11", 20, split(10, 10, 0, 0), cost: 0.25),
+      point(shared, "2026-09-10", 999, split(999, 0, 0, 0)),  // 31 days ago: out of range
+      point("shared:claude-code", "2026-10-10", 7, split(7, 0, 0, 0), service: "claude-code"),
+      point("idle", "2026-10-10", 0, split(0, 0, 0, 0), service: "openai"),
+    ], now: now)
+    XCTAssertEqual(Array(summaries.keys), [shared], "Claude Code, or an account with no usage, got a ledger card")
+    let rows = try XCTUnwrap(summaries[shared]).rows
+    XCTAssertEqual(rows.map(\.tokens), [1_110, 500, 1_630])
+    XCTAssertEqual(rows.map(\.costUSD), [0.5, nil, 0.75])
+    XCTAssertEqual(rows[0].detail, "Input 100, output 10, cache read 1,000, cache write 0 tokens.")
+    XCTAssertTrue(rows[1].detail.hasPrefix("Input N/A, output N/A, cache read N/A, cache write N/A tokens."))
+    XCTAssertTrue(rows[2].detail.hasPrefix("Input N/A,"), "A total-only day inside the period made the split look known")
+    let chart = try XCTUnwrap(summaries[shared]?.chart)
+    XCTAssertEqual(chart.points.count, 30)
+    XCTAssertEqual(chart.unit, "USD")
+    XCTAssertEqual(chart.total, 0.75, accuracy: 1e-9)
+  }
+
+  func testCardPicksTheSharedGroupBeforeTheAccount() {
+    let id = UUID()
+    let one = ClaudeActivity.summarize(days: [], now: now, chartID: "a")
+    var two = one
+    two.computedAt = now.addingTimeInterval(1)
+    let both = [UsageHistory.sharedAccount("codex"): one, id.uuidString.lowercased(): two]
+    XCTAssertEqual(ClaudeActivityPanel.ledger(both, provider: .codex, accountID: id)?.shared, true)
+    XCTAssertEqual(ClaudeActivityPanel.ledger(both, provider: ProviderID(rawValue: "openai"), accountID: id)?.summary, two)
+    XCTAssertNil(ClaudeActivityPanel.ledger(both, provider: ProviderID(rawValue: "openai"), accountID: UUID()))
+  }
+
+  /// Writes Light and Dark PNGs of the cards when SWITCH_RENDER_DIR is set. No window is shown.
+  @MainActor func testRenderCards() throws {
+    guard let folder = ProcessInfo.processInfo.environment["SWITCH_RENDER_DIR"] else { throw XCTSkip("No render folder") }
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),
+      defaultHome: root.appending(path: "home/.codex"), sharedRoot: root.appending(path: "home/.codex"),
+      orcaAccountsRoot: root.appending(path: "orca"), isolationRoot: root)
+    let model = AccountViewModel(paths: paths, manager: try AccountManager(paths: paths, writerCheck: { _ in .inactive }))
+    let today = Date()
+    let api = UUID()
+    let day = DateFormatter()
+    day.locale = Locale(identifier: "en_US_POSIX")
+    day.timeZone = TimeZone(identifier: "UTC")
+    day.dateFormat = "yyyy-MM-dd"
+    var points: [UsageHistoryPoint] = []
+    for offset in 0..<30 {
+      let name = day.string(from: today.addingTimeInterval(-Double(offset) * 86_400))
+      let wave = Int64(1 + offset % 7)
+      // Codex: older days come only as account totals, so the 30-day split is N/A.
+      points.append(point(UsageHistory.sharedAccount("codex"), name, wave * 3_000_000,
+        offset < 7 ? split(wave * 600_000, wave * 150_000, wave * 2_250_000, 0) : .init(total: wave * 3_000_000),
+        cost: Double(wave) * 1.9))
+      points.append(point(UsageHistory.sharedAccount("grok-build"), name, wave * 400_000,
+        split(wave * 90_000, wave * 30_000, wave * 280_000, 0), service: "grok-build"))
+      points.append(point(api.uuidString.lowercased(), name, wave * 120_000,
+        split(wave * 70_000, wave * 20_000, wave * 30_000, 0), cost: Double(wave) * 0.41, service: "openrouter"))
+    }
+    model.tokenActivity = ClaudeActivity.summarize(ledger: points, now: today)
+    let cards: [(String, ProviderID)] = [("codex", .codex), ("grok", .grokBuild), ("openrouter", ProviderID(rawValue: "openrouter"))]
+    for (name, provider) in cards {
+      for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        let view = ClaudeActivityPanel(model: model, providerID: provider, accountID: api)
+          .padding(20).frame(width: 680).background(Color(nsColor: .windowBackgroundColor))
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: appearance)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+          .write(to: URL(filePath: folder).appending(path: "activity-\(name)-\(look).png"))
+      }
+    }
+  }
+}

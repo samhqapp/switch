@@ -187,7 +187,8 @@ extension AccountViewModel {
         async let activity: Void = refreshClaudeActivity(force: forceClaudeActivity)
         async let droid: Void = refreshDroidActivity(force: forceClaudeActivity)
         async let missions: Void = refreshDroidMissions()
-        _ = await (status, activity, droid, missions)
+        async let tokens: Void = refreshTokenActivity(force: forceClaudeActivity)
+        _ = await (status, activity, droid, missions, tokens)
     }
 
     // MARK: Provider status
@@ -263,6 +264,29 @@ extension AccountViewModel {
         if generation == windowGeneration { droidActivity = summary }
     }
 
+    /// Reads every other provider's last 30 days from the token_usage ledger off the main actor, at
+    /// most every 15 minutes unless `force`. The ingest keeps the ledger current; this only reads it.
+    func refreshTokenActivity(force: Bool = false) async {
+        #if AI_MANAGER_PREVIEW
+        if isDemo { return }
+        #endif
+        guard isMainWindowOpen, paths.isolationRoot == nil, manager != nil, !isTokenActivityLoading,
+              ClaudeActivity.isDue(computedAt: tokenActivityAt, force: force)
+        else { return }
+        isTokenActivityLoading = true
+        defer { isTokenActivityLoading = false }
+        await prepareUsageCache()
+        guard let ledger = usageCache else { return }
+        let pricing = claudePricing?.loader()
+        let generation = windowGeneration
+        let summaries = try? await Task.detached(priority: .utility) {
+            try await ClaudeActivity.computeLedger(ledger: ledger, pricing: pricing)
+        }.value
+        guard generation == windowGeneration, let summaries else { return }  // a failed read keeps the last numbers
+        tokenActivity = summaries
+        tokenActivityAt = Date()
+    }
+
     // MARK: Main window lifetime
 
     /// The window opened: keep the window state and fill the activity cards off the main actor.
@@ -306,6 +330,8 @@ extension AccountViewModel {
         needsUsageHistoryReload = false
         claudeActivity = nil
         droidActivity = nil
+        tokenActivity = [:]
+        tokenActivityAt = nil
         droidScanner = DroidSessionScanner()
     }
 
