@@ -30,6 +30,14 @@
 	<true/>
 	<key>LSMultipleInstancesProhibited</key>
 	<true/>
+	<key>SUFeedURL</key>
+	<string>https://api.samhq.app/appcast/switch.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>eCrQeWm0IMrh6a00QdhnKvZqqe8L2Z1BxF3k7qM4aRk=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>AIManagerBuildConfiguration</key>
 	<string>release</string>
 	<key>AIManagerSourceRevision</key>

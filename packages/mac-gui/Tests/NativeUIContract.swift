@@ -912,9 +912,9 @@ enum AIManagerNativeContract {
     return failures
   }
 
-  /// Settings > General > Version: the installed version on the right and, only with a newer build, an
-  /// "Update available" button in the same row. Both states, Light and Dark: the value and button sit on
-  /// the row's center line and end where the other General controls end. Measures the lint frames.
+  /// Settings > General > Version: the installed version on the right, no button (Sparkle's own window offers
+  /// updates). Light and Dark: the value sits on the row's center line and ends where the other General
+  /// controls end. Measures the lint frames.
   @MainActor static func updateRowFailures() -> [String] {
     var failures: [String] = []
     func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -926,18 +926,15 @@ enum AIManagerNativeContract {
       return CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
     }
     let model = AccountViewModel(scenario: .demo)
-    let previous = UpdateChecker.shared.available
     let wasRecording = uiLintRecording(true)
     defer {
-      UpdateChecker.shared.showForPreview(previous)
       uiLintRecording(wasRecording)
       UILintStore.shared.items.removeAll()
       UILintStore.shared.colors.removeAll()
     }
     for dark in [false, true] {
-      for update in [false, true] {
-        let name = "\(dark ? "Dark" : "Light") \(update ? "with" : "without") an update"
-        UpdateChecker.shared.showForPreview(update ? UpdateChecker.previewInfo : nil)
+      do {
+        let name = dark ? "Dark" : "Light"
         let size = NSSize(width: 900, height: 1900)
         let host = NSHostingView(rootView: AnyView(SettingsPage(model: model)
           .frame(width: size.width, height: size.height).background(AIMTheme.page)))
@@ -975,7 +972,7 @@ enum AIManagerNativeContract {
         for control in items.filter(isControl).map(frame) where row.insetBy(dx: -1, dy: -1).contains(control) && !buttons.contains(control) {
           buttons.append(control)
         }
-        expect(buttons.count == (update ? 1 : 0), "\(name): \(buttons.count) Update available buttons in the Version row")
+        expect(buttons.isEmpty, "\(name): \(buttons.count) buttons in the Version row")
         let peers = items.filter {
           isControl($0) && frame($0).maxX <= size.width && frame($0).maxY <= row.minY + 1
             && row.minY - frame($0).maxY < 160 && frame($0).minX > row.minX - 400
@@ -999,10 +996,6 @@ enum AIManagerNativeContract {
           if let own, let other = offset(peer) {
             expect(abs(own - other) <= 2, "\(name): the Version row is off the center line other General rows use (\(own) vs \(other))")
           }
-        }
-        if let button = buttons.first {
-          expect(abs(button.midY - row.midY) <= 1.5, "\(name): the button is off the row center line (\(button.midY) vs \(row.midY))")
-          expect(abs(button.maxX - row.maxX) <= 1, "\(name): the button does not end the row (\(button.maxX) vs \(row.maxX))")
         }
       }
     }
@@ -1408,6 +1401,11 @@ enum AIManagerNativeContract {
     if mainMenu.item(withTitle: applicationName)?.submenu?.item(withTitle: "About \(applicationName)")?.action
       != #selector(AIManagerMenuController.showAbout(_:)) {
       failures.append("\(applicationName) > About \(applicationName) does not open the Switch About window")
+    }
+    if let appMenu = mainMenu.item(withTitle: applicationName)?.submenu,
+      appMenu.items.count < 2 || appMenu.items[1].title != "Check for Updates…"
+        || appMenu.items[1].action != #selector(AIManagerMenuController.performCheckForUpdates(_:)) {
+      failures.append("\(applicationName) > Check for Updates… does not sit right under About")
     }
     for (menu, title, action) in [
       (applicationName, "Hide \(applicationName)", #selector(NSApplication.hide(_:))),

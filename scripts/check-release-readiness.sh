@@ -20,6 +20,9 @@ fail() {
 test -x "$app_path/Contents/MacOS/AIManager" || fail "app executable is missing"
 test -x "$app_path/Contents/Helpers/ai-manager" || fail "bundled account launcher is missing"
 test -x "$cli_path" || fail "CLI executable is missing"
+test -d "$app_path/Contents/Frameworks/Sparkle.framework" || fail "Sparkle.framework is missing; build with scripts/build-native.sh"
+test ! -e "$app_path/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" || \
+  fail "Sparkle XPC services must not ship in a non-sandboxed app"
 /usr/bin/plutil -lint "$app_path/Contents/Info.plist" >/dev/null || fail "Info.plist is invalid"
 [[ "$(/usr/bin/plutil -extract CFBundleDisplayName raw -o - "$app_path/Contents/Info.plist")" == "Switch" ]] || fail "display name is incorrect"
 [[ "$(/usr/bin/plutil -extract LSMultipleInstancesProhibited raw -o - "$app_path/Contents/Info.plist")" == "true" ]] || fail "multiple instances are not prohibited"

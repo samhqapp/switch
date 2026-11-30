@@ -83,6 +83,12 @@ ditto "$repo_root/packages/mac-gui/Resources/Icons" "$app_path/Contents/Resource
 # SamPermissions' panel text; Bundle.module looks in Contents/Resources.
 ditto "$bin_path/PermissionFlow_PermissionFlow.bundle" \
   "$app_path/Contents/Resources/PermissionFlow_PermissionFlow.bundle"
+# Sparkle 2. The app is not sandboxed, so Sparkle's XPC services never ship (CVE-2025-10015 and -10016).
+sparkle="$app_path/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$app_path/Contents/Frameworks"
+ditto "$bin_path/Sparkle.framework" "$sparkle"
+rm -rf "$sparkle/XPCServices" "$sparkle/Versions/B/XPCServices"
+/usr/bin/install_name_tool -add_rpath @executable_path/../Frameworks "$app_path/Contents/MacOS/AIManager"
 install -m 0644 "$repo_root/packages/mac-gui/Resources/Icons/AppIcon.icns" \
   "$app_path/Contents/Resources/AppIcon.icns"
 install -m 0644 "$repo_root/packages/mac-gui/Resources/Icons/AppIcon.car" \
@@ -99,7 +105,9 @@ fi
 
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" \
   "$app_path/Contents/Info.plist"
-/usr/bin/plutil -replace CFBundleVersion -string "$version" \
+# Sparkle compares this number: major*1000000 + minor*1000 + patch, the build in samhq_backend releases.json.
+IFS=. read -r major minor patch <<< "$version"
+/usr/bin/plutil -replace CFBundleVersion -string "$((10#$major * 1000000 + 10#$minor * 1000 + 10#$patch))" \
   "$app_path/Contents/Info.plist"
 /usr/bin/plutil -replace AIManagerBuildConfiguration -string "$configuration" \
   "$app_path/Contents/Info.plist"
@@ -148,6 +156,10 @@ if [[ -n "$signing_identity" ]]; then
     --sign "$signing_identity" \
     "$artifact_path/ai-manager"
   install -m 0755 "$artifact_path/ai-manager" "$app_path/Contents/Helpers/ai-manager"
+  # Inside out: Sparkle's helpers, then the framework, then the app.
+  for part in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
+    /usr/bin/codesign --force --options runtime --timestamp --sign "$signing_identity" "$part"
+  done
   /usr/bin/codesign \
     --force \
     --options runtime \
@@ -158,6 +170,9 @@ if [[ -n "$signing_identity" ]]; then
 else
   /usr/bin/codesign --force --sign - "$artifact_path/ai-manager"
   install -m 0755 "$artifact_path/ai-manager" "$app_path/Contents/Helpers/ai-manager"
+  for part in "$sparkle/Versions/B/Autoupdate" "$sparkle/Versions/B/Updater.app" "$sparkle"; do
+    /usr/bin/codesign --force --sign - "$part"
+  done
   /usr/bin/codesign \
     --force \
     --entitlements "$repo_root/packaging/macos/AIManager.entitlements" \
