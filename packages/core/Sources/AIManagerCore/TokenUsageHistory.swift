@@ -38,7 +38,7 @@ extension CodexUsageStatisticsCache {
                        u.billed_output,t.first_event,u.reported_input
                 FROM token_usage u LEFT JOIN activity_threads t ON u.provider='codex' AND u.session=t.thread_id
                 WHERE u.day BETWEEN ?1 AND ?2 AND \(grain) \(sessions)
-                  AND (u.provider NOT IN ('grok-build','pi') OR u.event='' OR NOT EXISTS(
+                  AND (u.provider NOT IN ('grok-build','pi','antigravity-cli') OR u.event='' OR NOT EXISTS(
                       SELECT 1 FROM token_usage d WHERE d.provider=u.provider AND d.event=u.event AND d.lane=u.lane
                         AND (d.quarter<0)=(u.quarter<0) AND d.source<u.source))
                 """)
