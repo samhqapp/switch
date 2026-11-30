@@ -322,37 +322,16 @@ private struct TranscriptParseState: Codable, Sendable {
     let tools: TranscriptMessageStatsState
     let others: TranscriptMessageStatsState
     let unreadableRecords: Int
-    let activityDays: [String: Int64]
-    let previousTokens: Int64
-    let activityEventCount: Int
-    let firstActivityEvent: String
-    let activityComplete: Bool
+    let tokenTotals: CodexTokenScanner.Totals
     let inheritedHistory: Bool
     let hasSessionMetadata: Bool
-    /// Per-day, per-model token split. Nil in states saved before models were kept; such a state
-    /// cannot resume, so one full parse fills it.
-    var activityModels: [String: CodexModelUsage]? = nil
-    /// The last two days of tokens per 15-minute slot and model. Nil in states saved before slots
-    /// were kept; such a state cannot resume, so one full parse fills it.
-    var activityQuarters: [String: CodexModelUsage]? = nil
     var currentModel: String? = nil
-    /// The thread's `service_tier` (`priority`, `ultrafast`); nil means standard.
-    var currentTier: String? = nil
     var appSource: ChatThreadSource = .codex
-    var previousSplit: CodexModelUsage? = nil
 }
 
 public actor ChatHistoryIndex {
-    fileprivate struct FileSignature: Sendable, Equatable {
-        let byteCount: Int64
-        let modifiedAt: Date
-    }
-
-    fileprivate struct Candidate: Sendable {
-        let url: URL
-        let archived: Bool
-        let signature: FileSignature
-    }
+    fileprivate typealias FileSignature = CodexTokenScanner.FileSignature
+    fileprivate typealias Candidate = CodexTokenScanner.Candidate
 
     private struct CachedThread: Sendable {
         let signature: FileSignature
@@ -360,7 +339,6 @@ public actor ChatHistoryIndex {
         let summary: ChatThreadSummary
         let searchText: String
         let parseState: TranscriptParseState?
-        var activityRecorded = false
     }
 
     private struct CachedDetail: Sendable {
@@ -425,7 +403,6 @@ public actor ChatHistoryIndex {
         let appSource: ChatThreadSource
         let model: String?
         let searchText: String
-        let activityRecorded: Bool?
         let parseState: TranscriptParseState?
     }
 
@@ -500,7 +477,10 @@ public actor ChatHistoryIndex {
         let metadataTask = shouldReadMetadata
             ? Task.detached(priority: .utility) { [home] in Self.threadMetadata(in: home) }
             : nil
-        let candidates = try Self.transcriptCandidates(in: home)
+        let candidates = try CodexTokenScanner.candidates(in: home)
+        if let activityCache {
+            try await CodexTokenScanner.scan(candidates, home: home, ledger: activityCache, accountID: nil)
+        }
         let currentPaths = Set(candidates.map { $0.url.path })
         let removedCachedFile = cache.keys.contains(where: { !currentPaths.contains($0) })
         let removedFailedFile = failedSignatures.keys.contains(where: { !currentPaths.contains($0) })
@@ -513,8 +493,7 @@ public actor ChatHistoryIndex {
 
         let changed = candidates.filter { candidate in
             let path = candidate.url.path
-            return (cache[path]?.signature != candidate.signature
-                    || (activityCache != nil && cache[path]?.activityRecorded != true))
+            return cache[path]?.signature != candidate.signature
                 && failedSignatures[path] != candidate.signature
         }
         var libraryChanged = removedCachedFile || removedFailedFile || !changed.isEmpty
@@ -544,29 +523,17 @@ public actor ChatHistoryIndex {
                 } else {
                     fullyParsedFileCount += 1
                 }
-                if let activityCache {
-                    let fallback = CoreSupport.digest(Data(
-                        (home.path + "\u{0}" + candidate.url.lastPathComponent).utf8))
-                    try await activityCache.recordTranscriptActivity(transcript.activity, fallbackID: fallback)
-                }
                 cache[path] = CachedThread(
                     signature: candidate.signature,
                     transcriptSummary: transcript.summary,
                     summary: transcript.summary,
                     searchText: transcript.searchText,
-                    parseState: transcript.parseState,
-                    activityRecorded: activityCache != nil)
+                    parseState: transcript.parseState)
                 orderedCacheIsDirty = true
                 failedSignatures[path] = nil
                 detailCache[path] = nil
             case let .failed(candidate):
                 let path = candidate.url.path
-                if let activityCache, let previous = cache[path] {
-                    try await activityCache.recordTranscriptActivity(.init(
-                        threadID: previous.summary.threadID, project: previous.summary.workingDirectory,
-                        firstEvent: "", eventCount: 0, totalTokens: 0, days: [:], complete: false),
-                        fallbackID: "")
-                }
                 if cache[path] != nil { orderedCacheIsDirty = true }
                 cache[path] = nil
                 failedSignatures[path] = candidate.signature
@@ -710,20 +677,7 @@ public actor ChatHistoryIndex {
 
     public func preserveActivity(for sources: [URL]) async throws {
         guard let activityCache else { throw AIManagerError.operationFailed("The activity ledger is unavailable. Conversations were kept.") }
-        let candidates = try Self.transcriptCandidates(in: home)
-        let byPath = Dictionary(uniqueKeysWithValues: candidates.map { (CoreSupport.canonical($0.url).path, $0) })
-        for source in sources {
-            guard let candidate = byPath[CoreSupport.canonical(source).path] else { throw AIManagerError.sourceChanged }
-            let task = Task.detached(priority: .utility) { try TranscriptParser.parse(candidate, includeMessages: false) }
-            let parsed = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: { task.cancel() }
-            guard parsed.activity.complete else {
-                throw AIManagerError.invalidSource("Activity could not be fully preserved for \(source.lastPathComponent). The conversations were kept.")
-            }
-            let fallback = CoreSupport.digest(Data((home.path + "\u{0}" + source.lastPathComponent).utf8))
-            try await activityCache.recordTranscriptActivity(parsed.activity, fallbackID: fallback)
-        }
+        try await CodexTokenScanner.preserve(files: sources, home: home, ledger: activityCache)
     }
 
     public func clearCache() async throws {
@@ -864,10 +818,7 @@ public actor ChatHistoryIndex {
                 transcriptSummary: transcriptSummary,
                 summary: summary,
                 searchText: item.searchText,
-                parseState: parseState,
-                // A state saved before models were kept re-records once so the ledger fills model_days.
-                activityRecorded: (item.activityRecorded ?? false) && parseState?.activityModels != nil
-                    && parseState?.activityQuarters != nil)
+                parseState: parseState)
         }
         for item in document.failures where validPersistentPath(item.path) {
             guard item.path.count <= 4_096, item.byteCount >= 0 else { continue }
@@ -902,7 +853,6 @@ public actor ChatHistoryIndex {
                 appSource: summary.appSource,
                 model: summary.model,
                 searchText: cached.searchText,
-                activityRecorded: cached.activityRecorded,
                 parseState: cached.parseState)
         }
         let failures = failedSignatures.keys.sorted().compactMap { path -> PersistentFailure? in
@@ -966,8 +916,7 @@ public actor ChatHistoryIndex {
                 transcriptSummary: transcript,
                 summary: summary,
                 searchText: searchText,
-                parseState: cached.parseState,
-                activityRecorded: cached.activityRecorded)
+                parseState: cached.parseState)
             orderedCacheIsDirty = true
             changed = true
         }
@@ -1058,17 +1007,10 @@ public actor ChatHistoryIndex {
             && state.boundaryDigest.count <= 128
             && state.sequence >= 0
             && state.unreadableRecords >= 0
-            && state.activityEventCount >= 0
-            && state.previousTokens >= 0
-            && state.activityDays.count <= 100_000
-            && state.activityDays.allSatisfy { $0.key.count <= 32 && $0.value >= 0 }
-            && (state.activityModels?.count ?? 0) <= 100_000
-            && (state.activityModels?.allSatisfy { $0.key.count <= 300 && $0.value.tokens >= 0 } ?? true)
-            && (state.activityQuarters?.count ?? 0) <= 100_000
-            && (state.activityQuarters?.allSatisfy { $0.key.count <= 300 && $0.value.tokens >= 0 } ?? true)
+            && state.tokenTotals.count >= 0 && state.tokenTotals.previous >= 0
             && (state.threadID?.count ?? 0) <= 1_024
             && (state.workingDirectory?.count ?? 0) <= 4_096
-            && state.firstActivityEvent.count <= 4_096
+            && state.tokenTotals.first.utf8.count <= 256
             && valid(state.responseUsers)
             && valid(state.eventUsers)
             && valid(state.assistants)
@@ -1122,49 +1064,6 @@ public actor ChatHistoryIndex {
             return results
         }
     }
-
-    private static func transcriptCandidates(in home: URL) throws -> [Candidate] {
-        let fileManager = FileManager.default
-        var candidates: [Candidate] = []
-        var visited = 0
-        let keys: Set<URLResourceKey> = [
-            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
-            .contentModificationDateKey, .fileSizeKey,
-        ]
-        for (directory, archived) in [("sessions", false), ("archived_sessions", true)] {
-            let root = home.appending(path: directory, directoryHint: .isDirectory)
-            guard fileManager.fileExists(atPath: root.path) else { continue }
-            let rootValues = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { continue }
-            guard let enumerator = fileManager.enumerator(
-                at: root,
-                includingPropertiesForKeys: Array(keys),
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else { continue }
-            while let url = enumerator.nextObject() as? URL {
-                try Task.checkCancellation()
-                visited += 1
-                guard visited <= 500_000 else {
-                    throw AIManagerError.invalidSource(
-                        "History exceeds the 500,000-entry inspection limit.")
-                }
-                guard let values = try? url.resourceValues(forKeys: keys) else { continue }
-                if values.isSymbolicLink == true {
-                    continue
-                }
-                guard values.isRegularFile == true, url.pathExtension.lowercased() == "jsonl" else {
-                    continue
-                }
-                candidates.append(Candidate(
-                    url: url.standardizedFileURL,
-                    archived: archived,
-                    signature: FileSignature(
-                        byteCount: Int64(values.fileSize ?? 0),
-                        modifiedAt: values.contentModificationDate ?? .distantPast)))
-            }
-        }
-        return candidates.sorted { $0.url.path < $1.url.path }
-    }
 }
 
 private struct ChatMessageReference: Sendable {
@@ -1180,7 +1079,6 @@ private struct ParsedTranscript: Sendable {
     let summary: ChatThreadSummary
     let searchText: String
     let references: [ChatMessageReference]
-    let activity: CodexTranscriptActivity
     let parseState: TranscriptParseState?
     let parsedByteCount: Int64
     let wasIncremental: Bool
@@ -1261,8 +1159,6 @@ private enum TranscriptParser {
               candidate.signature.byteCount > previousSignature.byteCount,
               previousState.parsedByteCount == previousSignature.byteCount,
               previousState.endedAtRecordBoundary,
-              previousState.activityModels != nil,
-              previousState.activityQuarters != nil,
               previousState.boundaryByteCount <= previousSignature.byteCount,
               let digest = try? boundaryDigest(
                 url: candidate.url,
@@ -1305,10 +1201,7 @@ private enum TranscriptParser {
             fileByteCount: signature.byteCount,
             source: source,
             unreadableRecordCount: state.unreadableRecords,
-            totalTokens: state.activityEventCount > 0
-                && state.activityComplete
-                && !state.inheritedHistory
-                ? state.previousTokens : nil,
+            totalTokens: state.inheritedHistory ? nil : state.tokenTotals.display,
             appSource: state.appSource, model: state.currentModel)
     }
 
@@ -1329,24 +1222,9 @@ private enum TranscriptParser {
             wholeSecond.formatOptions = [.withInternetDateTime]
             wholeSecondDateParser = wholeSecond
         }
-        let dayParser = ISO8601DateFormatter()
-        dayParser.formatOptions = [.withFullDate]
-        dayParser.timeZone = TimeZone(secondsFromGMT: 0)
-        var activityDays = state?.activityDays ?? [:]
-        var activityModels = state?.activityModels ?? [:]
-        // Only the last two days feed Today (local midnight is at most 26 hours back in any zone).
-        let firstQuarter = Int64((Date().timeIntervalSince1970 - 2 * 86_400) / 900)
-        var activityQuarters = (state?.activityQuarters ?? [:]).filter {
-            ($0.key.split(separator: "\u{1F}").first.flatMap { Int64($0) } ?? 0) >= firstQuarter
-        }
+        var tokenTotals = state?.tokenTotals ?? CodexTokenScanner.Totals()
         var currentModel = state?.currentModel
-        var currentTier = state?.currentTier
         var appSource = state?.appSource ?? .codex
-        var previousSplit = state?.previousSplit ?? CodexModelUsage()
-        var previousTokens = state?.previousTokens ?? 0
-        var activityEventCount = state?.activityEventCount ?? 0
-        var firstActivityEvent = state?.firstActivityEvent ?? ""
-        var activityComplete = state?.activityComplete ?? true
         var inheritedHistory = state?.inheritedHistory ?? false
         var hasSessionMetadata = state?.hasSessionMetadata ?? false
         var threadID = state?.threadID
@@ -1378,7 +1256,7 @@ private enum TranscriptParser {
                 record.removeFirst(3)
             }
             guard record.count <= 64 * 1_024 * 1_024 else {
-                activityComplete = false
+                tokenTotals.complete = false
                 continue
             }
             if record.count > 64 * 1_024, !mayContainVisibleMessage(record) { continue }
@@ -1402,9 +1280,7 @@ private enum TranscriptParser {
                     ?? nonempty(payload["session_id"] as? String)
                     ?? threadID
                 workingDirectory = nonempty(payload["cwd"] as? String) ?? workingDirectory
-                inheritedHistory = payload["forked_from_id"] is String
-                    || payload["history_base"] is [String: Any]
-                    || payload["subagent_history_start_ordinal"] is NSNumber
+                inheritedHistory = CodexTokenScanner.inherited(payload)
                 continue
             }
 
@@ -1413,58 +1289,8 @@ private enum TranscriptParser {
                 continue
             }
 
-            // Thread settings hold until replaced; a missing or `default` tier is standard.
-            if type == "event_msg", payload?["type"] as? String == "thread_settings_applied" {
-                let tier = (payload?["thread_settings"] as? [String: Any])?["service_tier"] as? String
-                currentTier = ["priority", "fast", "ultrafast"].contains(tier ?? "") ? tier : nil
-            }
-
             if tokenEvent {
-                guard let info = payload?["info"] as? [String: Any] else { continue }
-                guard let usage = info["total_token_usage"] as? [String: Any],
-                      let number = usage["total_tokens"] as? NSNumber,
-                      String(cString: number.objCType) != "c",
-                      let total = Int64(number.stringValue), total >= 0 else {
-                    activityComplete = false
-                    continue
-                }
-                activityEventCount += 1
-                if firstActivityEvent.isEmpty {
-                    firstActivityEvent = "\(object["timestamp"] as? String ?? ""):\(total)"
-                }
-                guard !inheritedHistory, total >= previousTokens else {
-                    activityComplete = false
-                    continue
-                }
-                let delta = total - previousTokens
-                previousTokens = total
-                func counter(_ key: String, _ old: Int64) -> Int64 {
-                    (usage[key] as? NSNumber).map { max($0.int64Value, old) } ?? old
-                }
-                let split = CodexModelUsage(
-                    input: counter("input_tokens", previousSplit.input),
-                    cached: counter("cached_input_tokens", previousSplit.cached),
-                    output: counter("output_tokens", previousSplit.output))
-                let step = CodexModelUsage(
-                    tokens: delta, input: split.input - previousSplit.input,
-                    cached: split.cached - previousSplit.cached, output: split.output - previousSplit.output)
-                previousSplit = split
-                guard let timestamp else { activityComplete = false; continue }
-                guard activityComplete else { continue }
-                let day = dayParser.string(from: timestamp)
-                let (sum, overflow) = activityDays[day, default: 0].addingReportingOverflow(delta)
-                if overflow { activityComplete = false } else {
-                    activityDays[day] = sum
-                    let factors = CodexRequestPricing.multipliers(
-                        model: currentModel ?? "", tier: currentTier, date: timestamp, input: step.input)
-                    let key = day + "\u{1F}" + (currentModel ?? "unknown")
-                    activityModels[key, default: CodexModelUsage()].add(step, factors: factors)
-                    let quarter = Int64((timestamp.timeIntervalSince1970 / 900).rounded(.down))
-                    if quarter >= firstQuarter {
-                        let slot = "\(quarter)\u{1F}" + (currentModel ?? "unknown")
-                        activityQuarters[slot, default: CodexModelUsage()].add(step, factors: factors)
-                    }
-                }
+                _ = tokenTotals.observe(object, at: timestamp, inherited: inheritedHistory)
                 continue
             }
 
@@ -1557,7 +1383,7 @@ private enum TranscriptParser {
             fileByteCount: candidate.signature.byteCount,
             source: candidate.url,
             unreadableRecordCount: unreadableRecords,
-            totalTokens: activityEventCount > 0 && activityComplete && !inheritedHistory ? previousTokens : nil,
+            totalTokens: inheritedHistory ? nil : tokenTotals.display,
             appSource: appSource, model: currentModel)
         let references = (users.references + assistants.references + tools.references + others.references)
             .sorted { $0.sequence < $1.sequence }
@@ -1590,29 +1416,16 @@ private enum TranscriptParser {
                 tools: tools.persistentState(),
                 others: others.persistentState(),
                 unreadableRecords: unreadableRecords,
-                activityDays: activityDays,
-                previousTokens: previousTokens,
-                activityEventCount: activityEventCount,
-                firstActivityEvent: firstActivityEvent,
-                activityComplete: activityComplete,
+                tokenTotals: tokenTotals,
                 inheritedHistory: inheritedHistory,
                 hasSessionMetadata: hasSessionMetadata,
-                activityModels: activityModels,
-                activityQuarters: activityQuarters,
                 currentModel: currentModel,
-                currentTier: currentTier,
-                appSource: appSource,
-                previousSplit: previousSplit)
+                appSource: appSource)
         } else {
             parseState = nil
         }
         return ParsedTranscript(
             summary: summary, searchText: searchText, references: references,
-            activity: CodexTranscriptActivity(
-                threadID: threadID, project: workingDirectory, firstEvent: firstActivityEvent,
-                eventCount: activityEventCount, totalTokens: previousTokens, days: activityDays,
-                complete: activityComplete && !inheritedHistory && unreadableRecords == 0 && unchanged,
-                models: activityModels, quarters: activityQuarters),
             parseState: parseState,
             parsedByteCount: parsedByteCount,
             wasIncremental: state != nil)

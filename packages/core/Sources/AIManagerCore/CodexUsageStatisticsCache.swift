@@ -123,6 +123,8 @@ struct CodexModelUsage: Codable, Sendable, Equatable {
     var billedInput: Double? = nil
     var billedCached: Double? = nil
     var billedOutput: Double? = nil
+    var cacheWrite: Int64? = nil
+    var reported: TokenUsageCounts? = nil
 
     var billed: (input: Double, cached: Double, output: Double) {
         (billedInput ?? Double(max(input - cached, 0)), billedCached ?? Double(cached), billedOutput ?? Double(output))
@@ -130,6 +132,10 @@ struct CodexModelUsage: Codable, Sendable, Equatable {
 
     mutating func add(_ step: CodexModelUsage, factors: (input: Double, cached: Double, output: Double)) {
         let old = billed
+        if let next = step.reported {
+            reported = reported?.combined(with: next) ?? next
+        }
+        cacheWrite = reported?.cacheWrite
         tokens += step.tokens
         input += step.input
         cached += step.cached
@@ -152,6 +158,7 @@ struct CodexTranscriptActivity: Sendable {
     var models: [String: CodexModelUsage] = [:]
     /// Recent tokens per 15-minute slot, keyed by `quarter + "\u{1F}" + model` (epoch seconds / 900).
     var quarters: [String: CodexModelUsage] = [:]
+    var accountID: String? = nil
 }
 
 /// Transcript tokens with one model in one 15-minute slot, for the Today view. Quarter hours, not
@@ -212,12 +219,11 @@ public struct CodexLedgerAccountDay: Sendable, Equatable {
 public actor CodexUsageStatisticsCache {
     public static let schemaVersion: Int32 = 1
     /// Activity tables migrate in place and remain separate from expiring quota samples.
-    /// Additive tables (`thread_quarters`, the `_billed` tier sums) keep this version so an older
-    /// build still opens and writes the file.
-    static let activitySchemaVersion: Int32 = 3
+    /// Version four replaces the old per-provider facts with the common token ledger.
+    static let activitySchemaVersion: Int32 = 4
 
     private let databaseURL: URL
-    private let activityDatabaseURL: URL?
+    let activityDatabaseURL: URL?
     private let policy: CodexUsageStatisticsCachePolicy
     private let now: @Sendable () -> Date
     private let encoder: JSONEncoder
@@ -270,6 +276,7 @@ public actor CodexUsageStatisticsCache {
                     throw CodexUsageStatisticsCacheError.unsupportedSchema(version)
                 }
                 try Self.transaction(database) {
+                    guard try Self.scalarInt(database, "PRAGMA user_version") < Self.activitySchemaVersion else { return }
                     try Self.execute(database, """
                         CREATE TABLE IF NOT EXISTS account_days(
                             account_id TEXT NOT NULL, day TEXT NOT NULL,
@@ -325,6 +332,16 @@ public actor CodexUsageStatisticsCache {
                             PRIMARY KEY(thread_id, slot, model)
                         ) WITHOUT ROWID;
                         PRAGMA user_version = \(Self.activitySchemaVersion);
+                        """)
+                    try Self.installTokenLedger(database, decoder: JSONDecoder())
+                    try Self.execute(database, """
+                        DROP TABLE historical_usage;
+                        DROP TABLE model_days_billed;
+                        DROP TABLE thread_quarters_billed;
+                        DROP TABLE thread_quarters;
+                        DROP TABLE model_days;
+                        DROP TABLE project_days;
+                        DROP TABLE account_days;
                         """)
                 }
             }
@@ -402,66 +419,10 @@ public actor CodexUsageStatisticsCache {
 
     func retainHistoryPoints(_ points: [RetainedHistoryPoint]) throws {
         guard let activityDatabaseURL, !points.isEmpty else { return }
-        guard points.allSatisfy({ $0.isValid }) else { throw CodexUsageStatisticsCacheError.invalidSnapshot }
         try Self.withDatabase(at: activityDatabaseURL) { database in
             try Self.transaction(database) {
-                for point in points {
-                    let statement = try Self.prepare(database, """
-                        INSERT INTO historical_usage VALUES(?1, ?2, ?3, ?4)
-                        ON CONFLICT(point_key) DO UPDATE SET payload = excluded.payload, observed_at = excluded.observed_at
-                        WHERE excluded.observed_at >= historical_usage.observed_at
-                        """)
-                    defer { sqlite3_finalize(statement) }
-                    Self.bind(point.key, to: statement, at: 1)
-                    Self.bind(point.point.day, to: statement, at: 2)
-                    var retained = point
-                    if point.point.costUSD == nil {
-                        let old = try Self.prepare(database, "SELECT payload FROM historical_usage WHERE point_key = ?1")
-                        defer { sqlite3_finalize(old) }
-                        Self.bind(point.key, to: old, at: 1)
-                        if sqlite3_step(old) == SQLITE_ROW, let bytes = sqlite3_column_blob(old, 0) {
-                            let count = sqlite3_column_bytes(old, 0)
-                            guard count > 0, count <= 32_768 else { throw CodexUsageStatisticsCacheError.invalidSnapshot }
-                            let previous = try decoder.decode(RetainedHistoryPoint.self, from: Data(bytes: bytes, count: Int(count)))
-                            if previous.point.tokens == point.point.tokens {
-                                var merged = point.point
-                                merged.costUSD = previous.point.costUSD
-                                retained = .init(key: point.key, point: merged, observedAt: point.observedAt)
-                            }
-                        }
-                    }
-                    let data = try encoder.encode(retained)
-                    data.withUnsafeBytes { bytes in
-                        _ = sqlite3_bind_blob(statement, 3, bytes.baseAddress, Int32(bytes.count), Self.transient)
-                    }
-                    sqlite3_bind_double(statement, 4, point.observedAt.timeIntervalSince1970)
-                    guard sqlite3_step(statement) == SQLITE_DONE else { throw Self.databaseError(database, "Could not retain usage history") }
-                }
+                for point in points { try Self.saveRetained(database, item: point) }
             }
-        }
-    }
-
-    func retainedHistoryPoints(from startDay: String, through endDay: String) throws -> [RetainedHistoryPoint] {
-        guard let activityDatabaseURL else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { database in
-            let statement = try Self.prepare(database, "SELECT payload FROM historical_usage WHERE day BETWEEN ?1 AND ?2")
-            defer { sqlite3_finalize(statement) }
-            Self.bind(startDay, to: statement, at: 1)
-            Self.bind(endDay, to: statement, at: 2)
-            var points: [RetainedHistoryPoint] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
-                let size = sqlite3_column_bytes(statement, 0)
-                guard size > 0, size <= 32_768, let bytes = sqlite3_column_blob(statement, 0) else {
-                    throw CodexUsageStatisticsCacheError.invalidSnapshot
-                }
-                let point = try decoder.decode(RetainedHistoryPoint.self, from: Data(bytes: bytes, count: Int(size)))
-                guard point.isValid else { throw CodexUsageStatisticsCacheError.invalidSnapshot }
-                points.append(point)
-            }
-            guard sqlite3_errcode(database) == SQLITE_OK || sqlite3_errcode(database) == SQLITE_DONE else {
-                throw Self.databaseError(database, "Could not read retained usage")
-            }
-            return points
         }
     }
 
@@ -674,7 +635,7 @@ public actor CodexUsageStatisticsCache {
         guard let activityDatabaseURL else { return [] }
         return try Self.withDatabase(at: activityDatabaseURL) { database in
             let statement = try Self.prepare(database,
-                "SELECT day, tokens FROM account_days WHERE account_id = ?1 ORDER BY day")
+                "SELECT day, SUM(total) FROM token_usage WHERE provider='codex' AND lane='api' AND quarter=-1 AND account=?1 GROUP BY day ORDER BY day")
             defer { sqlite3_finalize(statement) }
             Self.bind(accountID.uuidString.lowercased(), to: statement, at: 1)
             var rows: [CodexDailyUsageSnapshot] = []
@@ -693,9 +654,10 @@ public actor CodexUsageStatisticsCache {
         guard Self.validDay(day), let activityDatabaseURL else { return [] }
         return try Self.withDatabase(at: activityDatabaseURL) { database in
             let statement = try Self.prepare(database, """
-                SELECT t.project, SUM(d.tokens), MIN(t.complete)
-                FROM project_days d JOIN activity_threads t USING(thread_id)
-                WHERE d.day = ?1 GROUP BY t.project ORDER BY SUM(d.tokens) DESC
+                SELECT t.project, SUM(d.total), MIN(t.complete)
+                FROM token_usage d JOIN activity_threads t ON t.thread_id=d.session
+                WHERE d.provider='codex' AND d.lane='native' AND d.quarter=-1 AND d.day=?1
+                GROUP BY t.project ORDER BY SUM(d.total) DESC
                 """)
             defer { sqlite3_finalize(statement) }
             Self.bind(day, to: statement, at: 1)
@@ -720,9 +682,10 @@ public actor CodexUsageStatisticsCache {
               let activityDatabaseURL else { return [] }
         return try Self.withDatabase(at: activityDatabaseURL) { database in
             let statement = try Self.prepare(database, """
-                SELECT d.day, SUM(d.tokens), MIN(t.complete)
-                FROM project_days d JOIN activity_threads t USING(thread_id)
-                WHERE d.day BETWEEN ?1 AND ?2 GROUP BY d.day ORDER BY d.day
+                SELECT d.day, SUM(d.total), MIN(t.complete)
+                FROM token_usage d JOIN activity_threads t ON t.thread_id=d.session
+                WHERE d.provider='codex' AND d.lane='native' AND d.account='shared:codex' AND d.quarter=-1
+                AND d.day BETWEEN ?1 AND ?2 GROUP BY d.day ORDER BY d.day
                 """)
             defer { sqlite3_finalize(statement) }
             Self.bind(startDay, to: statement, at: 1)
@@ -746,7 +709,7 @@ public actor CodexUsageStatisticsCache {
               let activityDatabaseURL else { return [] }
         return try Self.withDatabase(at: activityDatabaseURL) { database in
             let statement = try Self.prepare(database,
-                "SELECT account_id, day, tokens FROM account_days WHERE day BETWEEN ?1 AND ?2")
+                "SELECT account,day,SUM(total) FROM token_usage WHERE provider='codex' AND lane='api' AND quarter=-1 AND day BETWEEN ?1 AND ?2 GROUP BY account,day")
             defer { sqlite3_finalize(statement) }
             Self.bind(startDay, to: statement, at: 1)
             Self.bind(endDay, to: statement, at: 2)
@@ -763,258 +726,212 @@ public actor CodexUsageStatisticsCache {
         }
     }
 
-    /// Shared-home transcript tokens per project and model in `startDay...endDay`. Project days
-    /// without model rows (kept before models were recorded) come back once with a nil model.
+    /// Per-project drills, session details and Today slots all aggregate the same durable contributions.
     public func threadDays(from startDay: String, through endDay: String) throws -> [CodexLedgerThreadDay] {
-        guard Self.validDay(startDay), Self.validDay(endDay), startDay <= endDay,
-              let activityDatabaseURL else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { database in
+        guard let activityDatabaseURL, Self.validDay(startDay), Self.validDay(endDay) else { return [] }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(
+                db,
+                """
+                SELECT day,project,model,SUM(total),SUM(input+COALESCE(cache_read,0)+COALESCE(cache_write,0)),
+                       SUM(cache_read),SUM(output),SUM(billed_input),SUM(billed_cached),SUM(billed_output)
+                FROM token_usage WHERE provider='codex' AND lane='native' AND quarter=-1 AND day BETWEEN ? AND ?
+                GROUP BY day,project,model ORDER BY day,project,model
+                """)
+            defer { sqlite3_finalize(q) }
+            Self.bind(startDay, to: q, at: 1)
+            Self.bind(endDay, to: q, at: 2)
             var rows: [CodexLedgerThreadDay] = []
-            let models = try Self.prepare(database, """
-                SELECT t.project, m.day, m.model, SUM(m.tokens), SUM(m.input), SUM(m.cached), SUM(m.output),
-                       \(Self.billed("m").select)
-                FROM model_days m JOIN activity_threads t USING(thread_id) \(Self.billed("m").join)
-                WHERE m.day BETWEEN ?1 AND ?2 GROUP BY t.project, m.day, m.model
-                """)
-            defer { sqlite3_finalize(models) }
-            Self.bind(startDay, to: models, at: 1)
-            Self.bind(endDay, to: models, at: 2)
-            while sqlite3_step(models) == SQLITE_ROW {
-                guard let project = Self.text(models, column: 0), let day = Self.text(models, column: 1)
-                else { continue }
-                let model = Self.text(models, column: 2)
-                rows.append(.init(day: day, project: project, model: model == "unknown" ? nil : model,
-                                  tokens: sqlite3_column_int64(models, 3), input: sqlite3_column_int64(models, 4),
-                                  cached: sqlite3_column_int64(models, 5), output: sqlite3_column_int64(models, 6),
-                                  billedInput: sqlite3_column_double(models, 7),
-                                  billedCached: sqlite3_column_double(models, 8),
-                                  billedOutput: sqlite3_column_double(models, 9)))
-            }
-            // Whatever a project day holds beyond its model rows has no model.
-            let rest = try Self.prepare(database, """
-                SELECT t.project, d.day,
-                       SUM(d.tokens) - COALESCE((SELECT SUM(m.tokens) FROM model_days m
-                           WHERE m.thread_id = d.thread_id AND m.day = d.day), 0) AS rest
-                FROM project_days d JOIN activity_threads t USING(thread_id)
-                WHERE d.day BETWEEN ?1 AND ?2 GROUP BY t.project, d.thread_id, d.day HAVING rest > 0
-                """)
-            defer { sqlite3_finalize(rest) }
-            Self.bind(startDay, to: rest, at: 1)
-            Self.bind(endDay, to: rest, at: 2)
-            while sqlite3_step(rest) == SQLITE_ROW {
-                guard let project = Self.text(rest, column: 0), let day = Self.text(rest, column: 1)
-                else { continue }
-                rows.append(.init(day: day, project: project, model: nil,
-                                  tokens: sqlite3_column_int64(rest, 2), input: 0, cached: 0, output: 0))
-            }
-            guard sqlite3_errcode(database) == SQLITE_OK || sqlite3_errcode(database) == SQLITE_DONE else {
-                throw Self.databaseError(database, "Could not read thread activity")
+            try Self.readRows(db, q) {
+                rows.append(
+                    .init(
+                        day: Self.text(q, column: 0)!, project: Self.text(q, column: 1)!,
+                        model: Self.optionalText(q, 2), tokens: sqlite3_column_int64(q, 3),
+                        input: sqlite3_column_int64(q, 4), cached: sqlite3_column_int64(q, 5),
+                        output: sqlite3_column_int64(q, 6), billedInput: sqlite3_column_double(q, 7),
+                        billedCached: sqlite3_column_double(q, 8), billedOutput: sqlite3_column_double(q, 9)))
             }
             return rows
         }
     }
 
-    /// Transcript tokens per 15-minute slot, project and model, for slots `first...last`.
     public func threadQuarters(from first: Int64, through last: Int64) throws -> [CodexLedgerThreadQuarter] {
-        guard first <= last, let activityDatabaseURL else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { database in
+        guard let activityDatabaseURL, first <= last else { return [] }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(
+                db,
+                """
+                SELECT quarter,project,model,SUM(total),SUM(input+COALESCE(cache_read,0)+COALESCE(cache_write,0)),
+                       SUM(cache_read),SUM(output),SUM(billed_input),SUM(billed_cached),SUM(billed_output)
+                FROM token_usage WHERE provider='codex' AND lane='native' AND quarter>=0 AND quarter BETWEEN ? AND ?
+                GROUP BY quarter,project,model ORDER BY quarter,project,model
+                """)
+            defer { sqlite3_finalize(q) }
+            sqlite3_bind_int64(q, 1, first)
+            sqlite3_bind_int64(q, 2, last)
             var rows: [CodexLedgerThreadQuarter] = []
-            let statement = try Self.prepare(database, """
-                SELECT q.quarter, t.project, q.model, SUM(q.tokens), SUM(q.input), SUM(q.cached), SUM(q.output),
-                       \(Self.billed("q").select)
-                FROM thread_quarters q JOIN activity_threads t USING(thread_id) \(Self.billed("q").join)
-                WHERE q.quarter BETWEEN ?1 AND ?2 GROUP BY q.quarter, t.project, q.model
-                """)
-            defer { sqlite3_finalize(statement) }
-            sqlite3_bind_int64(statement, 1, first)
-            sqlite3_bind_int64(statement, 2, last)
-            while sqlite3_step(statement) == SQLITE_ROW {
-                guard let project = Self.text(statement, column: 1) else { continue }
-                let model = Self.text(statement, column: 2)
-                rows.append(.init(
-                    quarter: sqlite3_column_int64(statement, 0), project: project,
-                    model: model == "unknown" ? nil : model, tokens: sqlite3_column_int64(statement, 3),
-                    input: sqlite3_column_int64(statement, 4), cached: sqlite3_column_int64(statement, 5),
-                    output: sqlite3_column_int64(statement, 6), billedInput: sqlite3_column_double(statement, 7),
-                    billedCached: sqlite3_column_double(statement, 8), billedOutput: sqlite3_column_double(statement, 9)))
-            }
-            guard sqlite3_errcode(database) == SQLITE_OK || sqlite3_errcode(database) == SQLITE_DONE else {
-                throw Self.databaseError(database, "Could not read hourly activity")
+            try Self.readRows(db, q) {
+                rows.append(
+                    .init(
+                        quarter: sqlite3_column_int64(q, 0), project: Self.text(q, column: 1)!,
+                        model: Self.optionalText(q, 2), tokens: sqlite3_column_int64(q, 3),
+                        input: sqlite3_column_int64(q, 4), cached: sqlite3_column_int64(q, 5),
+                        output: sqlite3_column_int64(q, 6), billedInput: sqlite3_column_double(q, 7),
+                        billedCached: sqlite3_column_double(q, 8), billedOutput: sqlite3_column_double(q, 9)))
             }
             return rows
         }
     }
 
-    /// One thread's tokens with one model on `day`: the per-session view of the same rows as `threadDays`.
     public func threadSessions(day: String) throws -> [CodexLedgerSessionRow] {
-        guard Self.validDay(day), let activityDatabaseURL else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { database in
+        guard let activityDatabaseURL, Self.validDay(day) else { return [] }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(
+                db,
+                """
+                SELECT u.session,u.project,t.first_event,u.model,u.total,u.input+COALESCE(u.cache_read,0)+COALESCE(u.cache_write,0),
+                       u.cache_read,u.output,u.billed_input,u.billed_cached,u.billed_output
+                FROM token_usage u JOIN activity_threads t ON t.thread_id=u.session
+                WHERE u.provider='codex' AND u.lane='native' AND u.quarter=-1 AND u.day=?
+                """)
+            defer { sqlite3_finalize(q) }
+            Self.bind(day, to: q, at: 1)
             var rows: [CodexLedgerSessionRow] = []
-            let models = try Self.prepare(database, """
-                SELECT t.thread_id, t.project, t.first_event, m.model, m.tokens, m.input, m.cached, m.output,
-                       \(Self.billed("m", sum: false).select)
-                FROM model_days m JOIN activity_threads t USING(thread_id) \(Self.billed("m").join)
-                WHERE m.day = ?1
-                """)
-            defer { sqlite3_finalize(models) }
-            Self.bind(day, to: models, at: 1)
-            while sqlite3_step(models) == SQLITE_ROW {
-                guard let id = Self.text(models, column: 0), let project = Self.text(models, column: 1) else { continue }
-                let model = Self.text(models, column: 3)
-                rows.append(.init(
-                    threadID: id, project: project, firstEvent: Self.text(models, column: 2) ?? "",
-                    model: model == "unknown" ? nil : model, tokens: sqlite3_column_int64(models, 4),
-                    input: sqlite3_column_int64(models, 5), cached: sqlite3_column_int64(models, 6),
-                    output: sqlite3_column_int64(models, 7), billedInput: sqlite3_column_double(models, 8),
-                    billedCached: sqlite3_column_double(models, 9), billedOutput: sqlite3_column_double(models, 10)))
-            }
-            let rest = try Self.prepare(database, """
-                SELECT t.thread_id, t.project, t.first_event,
-                       d.tokens - COALESCE((SELECT SUM(m.tokens) FROM model_days m
-                           WHERE m.thread_id = d.thread_id AND m.day = d.day), 0) AS rest
-                FROM project_days d JOIN activity_threads t USING(thread_id)
-                WHERE d.day = ?1 AND rest > 0
-                """)
-            defer { sqlite3_finalize(rest) }
-            Self.bind(day, to: rest, at: 1)
-            while sqlite3_step(rest) == SQLITE_ROW {
-                guard let id = Self.text(rest, column: 0), let project = Self.text(rest, column: 1) else { continue }
-                rows.append(.init(
-                    threadID: id, project: project, firstEvent: Self.text(rest, column: 2) ?? "", model: nil,
-                    tokens: sqlite3_column_int64(rest, 3), input: 0, cached: 0, output: 0))
-            }
-            guard sqlite3_errcode(database) == SQLITE_OK || sqlite3_errcode(database) == SQLITE_DONE else {
-                throw Self.databaseError(database, "Could not read thread sessions")
+            try Self.readRows(db, q) {
+                rows.append(
+                    .init(
+                        threadID: Self.text(q, column: 0)!, project: Self.text(q, column: 1)!,
+                        firstEvent: Self.text(q, column: 2)!, model: Self.optionalText(q, 3),
+                        tokens: sqlite3_column_int64(q, 4), input: sqlite3_column_int64(q, 5),
+                        cached: sqlite3_column_int64(q, 6), output: sqlite3_column_int64(q, 7),
+                        billedInput: sqlite3_column_double(q, 8), billedCached: sqlite3_column_double(q, 9),
+                        billedOutput: sqlite3_column_double(q, 10)))
             }
             return rows
         }
     }
 
-    func recordTranscriptActivity(_ activity: CodexTranscriptActivity, fallbackID: String) throws {
-        guard let activityDatabaseURL else { return }
+    @discardableResult
+    func recordTranscriptActivity(
+        _ activity: CodexTranscriptActivity, fallbackID: String, source: String? = nil,
+        cursor: TokenUsageCursor? = nil, replacing previous: TokenUsageCursor? = nil
+    ) throws -> Bool {
+        guard let activityDatabaseURL else { return false }
         let id = "codex:" + (activity.threadID ?? fallbackID)
-        let project = activity.project.flatMap {
-            isAbsolutePath($0) ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil
-        }
-            ?? "Unknown project"
-        guard id.utf8.count <= 4_096, project.utf8.count <= 4_096,
-              activity.firstEvent.utf8.count <= 256, activity.eventCount >= 0,
-              activity.totalTokens >= 0, activity.days.count <= 36_600,
-              activity.days.allSatisfy({ Self.validDay($0.key) && $0.value >= 0 }) else {
-            throw CodexUsageStatisticsCacheError.invalidSnapshot
-        }
-        try Self.withDatabase(at: activityDatabaseURL) { database in
-            try Self.transaction(database) {
-                let existing = try Self.prepare(database,
-                    "SELECT first_event, event_count, total_tokens, project FROM activity_threads WHERE thread_id = ?1")
+        let project =
+            activity.project.flatMap {
+                isAbsolutePath($0) ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil
+            } ?? "Unknown project"
+        guard id.utf8.count <= 4_096, project.utf8.count <= 4_096, activity.firstEvent.utf8.count <= 256,
+            activity.eventCount >= 0, activity.totalTokens >= 0, activity.days.count <= 36_600,
+            activity.days.allSatisfy({ Self.validDay($0.key) && $0.value >= 0 }),
+            (source == nil) == (cursor == nil)
+        else { throw CodexUsageStatisticsCacheError.invalidSnapshot }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            try Self.transaction(db) {
+                if let source, let cursor {
+                    guard try Self.readCursor(db, provider: "codex", source: source) == previous else { return false }
+                    try Self.saveCursor(db, provider: "codex", source: source, cursor: cursor)
+                }
+                let existing = try Self.prepare(
+                    db,
+                    """
+                    SELECT first_event,event_count,total_tokens,project,
+                           (SELECT account FROM token_usage WHERE provider='codex' AND source=?1 AND lane='native' LIMIT 1)
+                    FROM activity_threads WHERE thread_id=?1
+                    """)
                 defer { sqlite3_finalize(existing) }
                 Self.bind(id, to: existing, at: 1)
                 let result = sqlite3_step(existing)
                 guard result == SQLITE_ROW || result == SQLITE_DONE else {
-                    throw Self.databaseError(database, "Could not read retained transcript activity")
+                    throw Self.databaseError(db, "Could not read retained transcript activity")
                 }
-                let hasPrevious = result == SQLITE_ROW
-                if !hasPrevious && activity.eventCount == 0 { return }
-                if hasPrevious && (!activity.complete
-                    || Self.text(existing, column: 0) != activity.firstEvent
-                    || sqlite3_column_int64(existing, 1) > Int64(activity.eventCount)
-                    || sqlite3_column_int64(existing, 2) > activity.totalTokens
-                    || Self.text(existing, column: 3) != project) {
-                    let mark = try Self.prepare(database,
-                        "UPDATE activity_threads SET complete = 0 WHERE thread_id = ?1")
-                    defer { sqlite3_finalize(mark) }
-                    Self.bind(id, to: mark, at: 1)
-                    guard sqlite3_step(mark) == SQLITE_DONE else {
-                        throw Self.databaseError(database, "Could not retain incomplete activity")
+                if result == SQLITE_DONE && activity.eventCount == 0 { return true }
+                var account = try Self.accountKey(activity.accountID, provider: "codex")
+                if result == SQLITE_ROW {
+                    if let old = Self.text(existing, column: 4), account != old { account = "shared:codex" }
+                    if !activity.complete || Self.text(existing, column: 0) != activity.firstEvent
+                        || sqlite3_column_int64(existing, 1) > Int64(activity.eventCount)
+                        || sqlite3_column_int64(existing, 2) > activity.totalTokens
+                        || Self.text(existing, column: 3) != project
+                    {
+                        let mark = try Self.prepare(db, "UPDATE activity_threads SET complete=0 WHERE thread_id=?")
+                        defer { sqlite3_finalize(mark) }
+                        Self.bind(id, to: mark, at: 1)
+                        guard sqlite3_step(mark) == SQLITE_DONE else {
+                            throw Self.databaseError(db, "Could not mark incomplete transcript")
+                        }
+                        return true
                     }
-                    return
                 }
-                let upsert = try Self.prepare(database, """
-                    INSERT INTO activity_threads VALUES(?1, ?2, ?3, ?4, ?5, ?6)
-                    ON CONFLICT(thread_id) DO UPDATE SET
-                        event_count = excluded.event_count, total_tokens = excluded.total_tokens,
-                        complete = excluded.complete
+                let record = try Self.prepare(
+                    db,
+                    """
+                    INSERT INTO activity_threads VALUES(?,?,?,?,?,?) ON CONFLICT(thread_id) DO UPDATE SET
+                    event_count=excluded.event_count,total_tokens=excluded.total_tokens,complete=excluded.complete
                     """)
-                defer { sqlite3_finalize(upsert) }
-                Self.bind(id, to: upsert, at: 1)
-                Self.bind(project, to: upsert, at: 2)
-                Self.bind(activity.firstEvent, to: upsert, at: 3)
-                sqlite3_bind_int64(upsert, 4, Int64(activity.eventCount))
-                sqlite3_bind_int64(upsert, 5, activity.totalTokens)
-                sqlite3_bind_int(upsert, 6, activity.complete ? 1 : 0)
-                guard sqlite3_step(upsert) == SQLITE_DONE else {
-                    throw Self.databaseError(database, "Could not retain transcript activity")
+                defer { sqlite3_finalize(record) }
+                Self.bind(id, to: record, at: 1)
+                Self.bind(project, to: record, at: 2)
+                Self.bind(activity.firstEvent, to: record, at: 3)
+                sqlite3_bind_int64(record, 4, Int64(activity.eventCount))
+                sqlite3_bind_int64(record, 5, activity.totalTokens)
+                sqlite3_bind_int(record, 6, activity.complete ? 1 : 0)
+                guard sqlite3_step(record) == SQLITE_DONE else {
+                    throw Self.databaseError(db, "Could not save transcript metadata")
                 }
-                let delete = try Self.prepare(database, "DELETE FROM project_days WHERE thread_id = ?1")
-                defer { sqlite3_finalize(delete) }
-                Self.bind(id, to: delete, at: 1)
-                guard sqlite3_step(delete) == SQLITE_DONE else {
-                    throw Self.databaseError(database, "Could not replace transcript activity")
+                try Self.deleteSource(db, provider: "codex", source: id)
+                let observedAt = cursor?.modified ?? now()
+                let started = UsageHistory.firstEventDate(activity.firstEvent)
+                var remaining = activity.days
+                var modeledDays = Set<String>()
+                func save(_ usage: CodexModelUsage, day: String, model: String?, quarter: Int64?, event: String? = nil)
+                    throws
+                {
+                    let row = TokenUsageRow(
+                        day: day, model: model, project: project, counts: usage.reported ?? .init(total: usage.tokens),
+                        coverage: activity.complete ? "utc" : "incomplete", eventID: event, quarter: quarter,
+                        sessionID: id, start: started)
+                    try Self.writeRow(
+                        db, provider: "codex", account: account, source: id, lane: "native", row: row,
+                        observedAt: observedAt, billed: usage.billed)
                 }
-                let deleteModels = try Self.prepare(database, "DELETE FROM model_days WHERE thread_id = ?1")
-                defer { sqlite3_finalize(deleteModels) }
-                Self.bind(id, to: deleteModels, at: 1)
-                guard sqlite3_step(deleteModels) == SQLITE_DONE else {
-                    throw Self.databaseError(database, "Could not replace transcript model activity")
-                }
-                try Self.saveBilled(database, table: "model_days_billed", id: id, rows: activity.models)
-                let insertModel = try Self.prepare(database,
-                    "INSERT OR REPLACE INTO model_days VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)")
-                defer { sqlite3_finalize(insertModel) }
                 for (key, usage) in activity.models {
-                    let parts = key.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
-                    guard parts.count == 2, Self.validDay(parts[0]), usage.tokens >= 0 else { continue }
-                    sqlite3_reset(insertModel)
-                    Self.bind(id, to: insertModel, at: 1)
-                    Self.bind(parts[0], to: insertModel, at: 2)
-                    Self.bind(String(parts[1].prefix(256)), to: insertModel, at: 3)
-                    sqlite3_bind_int64(insertModel, 4, usage.tokens)
-                    sqlite3_bind_int64(insertModel, 5, usage.input)
-                    sqlite3_bind_int64(insertModel, 6, usage.cached)
-                    sqlite3_bind_int64(insertModel, 7, usage.output)
-                    guard sqlite3_step(insertModel) == SQLITE_DONE else {
-                        throw Self.databaseError(database, "Could not save daily model activity")
+                    let parts = key.components(separatedBy: "\u{1f}")
+                    guard parts.count == 2, let total = remaining[parts[0]], usage.tokens >= 0, total >= usage.tokens else {
+                        throw CodexUsageStatisticsCacheError.invalidSnapshot
                     }
+                    remaining[parts[0]] = total - usage.tokens
+                    modeledDays.insert(parts[0])
+                    try save(usage, day: parts[0], model: parts[1] == "unknown" ? nil : parts[1], quarter: nil)
                 }
-                let deleteQuarters = try Self.prepare(database, "DELETE FROM thread_quarters WHERE thread_id = ?1")
-                defer { sqlite3_finalize(deleteQuarters) }
-                Self.bind(id, to: deleteQuarters, at: 1)
-                guard sqlite3_step(deleteQuarters) == SQLITE_DONE else {
-                    throw Self.databaseError(database, "Could not replace transcript hourly activity")
+                for (day, total) in remaining where total > 0 || !modeledDays.contains(day) {
+                    try save(.init(tokens: total), day: day, model: nil, quarter: nil, event: "remainder")
                 }
-                try Self.saveBilled(database, table: "thread_quarters_billed", id: id, rows: activity.quarters)
-                let insertQuarter = try Self.prepare(database,
-                    "INSERT OR REPLACE INTO thread_quarters VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)")
-                defer { sqlite3_finalize(insertQuarter) }
                 for (key, usage) in activity.quarters {
-                    let parts = key.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
-                    guard parts.count == 2, let quarter = Int64(parts[0]), quarter >= 0, usage.tokens >= 0 else { continue }
-                    sqlite3_reset(insertQuarter)
-                    Self.bind(id, to: insertQuarter, at: 1)
-                    sqlite3_bind_int64(insertQuarter, 2, quarter)
-                    Self.bind(String(parts[1].prefix(256)), to: insertQuarter, at: 3)
-                    sqlite3_bind_int64(insertQuarter, 4, usage.tokens)
-                    sqlite3_bind_int64(insertQuarter, 5, usage.input)
-                    sqlite3_bind_int64(insertQuarter, 6, usage.cached)
-                    sqlite3_bind_int64(insertQuarter, 7, usage.output)
-                    guard sqlite3_step(insertQuarter) == SQLITE_DONE else {
-                        throw Self.databaseError(database, "Could not save hourly activity")
+                    let parts = key.components(separatedBy: "\u{1f}")
+                    guard parts.count == 2, let quarter = Int64(parts[0]), quarter >= 0 else {
+                        throw CodexUsageStatisticsCacheError.invalidSnapshot
                     }
+                    try save(
+                        usage, day: ClaudeCostScanner.utcDayName(Int(quarter / 96)),
+                        model: parts[1] == "unknown" ? nil : parts[1], quarter: quarter)
                 }
-                let insert = try Self.prepare(database, "INSERT INTO project_days VALUES(?1, ?2, ?3)")
-                defer { sqlite3_finalize(insert) }
-                for (day, tokens) in activity.days {
-                    sqlite3_reset(insert)
-                    Self.bind(id, to: insert, at: 1)
-                    Self.bind(day, to: insert, at: 2)
-                    sqlite3_bind_int64(insert, 3, tokens)
-                    guard sqlite3_step(insert) == SQLITE_DONE else {
-                        throw Self.databaseError(database, "Could not save daily project activity")
-                    }
-                }
+                return true
             }
         }
-        try Self.secureDatabaseFiles(activityDatabaseURL)
+    }
+
+    func transcriptActivityIsComplete(threadID: String?, fallbackID: String) throws -> Bool {
+        guard let activityDatabaseURL else { return false }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(db, "SELECT complete FROM activity_threads WHERE thread_id=?")
+            defer { sqlite3_finalize(q) }
+            Self.bind("codex:" + (threadID ?? fallbackID), to: q, at: 1)
+            var complete = true
+            try Self.readRows(db, q) { complete = sqlite3_column_int(q, 0) != 0 }
+            return complete
+        }
     }
 
     private static func mergeDailyUsage(
@@ -1029,29 +946,16 @@ public actor CodexUsageStatisticsCache {
         }
         try withDatabase(at: url) { database in
             try transaction(database) {
-                let statement = try prepare(database, """
-                    INSERT INTO account_days VALUES(?1, ?2, ?3, ?4)
-                    ON CONFLICT(account_id, day) DO UPDATE SET
-                        tokens = excluded.tokens, fetched_at = excluded.fetched_at
-                    WHERE excluded.fetched_at > account_days.fetched_at
-                    """)
-                defer { sqlite3_finalize(statement) }
-                for (day, tokens) in days {
-                    sqlite3_reset(statement)
-                    bind(accountID, to: statement, at: 1)
-                    bind(day, to: statement, at: 2)
-                    sqlite3_bind_int64(statement, 3, tokens)
-                    sqlite3_bind_double(statement, 4, snapshot.fetchedAt.timeIntervalSince1970)
-                    guard sqlite3_step(statement) == SQLITE_DONE else {
-                        throw databaseError(database, "Could not retain daily account activity")
-                    }
-                }
+                let rows = days.map { TokenUsageRow(day: $0.key, counts: .init(total: $0.value), coverage: "provider-day") }
+                try saveAPI(
+                    database, provider: "codex", account: accountID.lowercased(), rows: rows,
+                    observedAt: snapshot.fetchedAt)
             }
         }
         try secureDatabaseFiles(url)
     }
 
-    private static func validDay(_ value: String) -> Bool {
+    static func validDay(_ value: String) -> Bool {
         guard value.utf8.count == 10 else { return false }
         let parts = value.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
@@ -1064,7 +968,7 @@ public actor CodexUsageStatisticsCache {
         return actual.year == year && actual.month == month && actual.day == day
     }
 
-    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private static let maximumRequestedAccounts = 512
 
     private static func prepareLocation(_ databaseURL: URL) throws {
@@ -1115,7 +1019,7 @@ public actor CodexUsageStatisticsCache {
         }
     }
 
-    private static func withDatabase<T>(at url: URL, _ body: (OpaquePointer) throws -> T) throws -> T {
+    static func withDatabase<T>(at url: URL, _ body: (OpaquePointer) throws -> T) throws -> T {
         var database: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK, let database else {
@@ -1330,60 +1234,20 @@ public actor CodexUsageStatisticsCache {
         }
     }
 
-    private static func transaction(_ database: OpaquePointer, _ body: () throws -> Void) throws {
+    static func transaction<T>(_ database: OpaquePointer, _ body: () throws -> T) throws -> T {
         try execute(database, "BEGIN IMMEDIATE")
         do {
-            try body()
+            let result = try body()
             try execute(database, "COMMIT")
+            return result
         } catch {
             _ = sqlite3_exec(database, "ROLLBACK", nil, nil, nil)
             throw error
         }
     }
 
-    /// Replaces one thread's tier-scaled sums. Rows are keyed like `model_days` / `thread_quarters`
-    /// (`slot` is the day or quarter) and carry the plain token count they were made with.
-    private static func saveBilled(_ database: OpaquePointer, table: String, id: String,
-                                   rows: [String: CodexModelUsage]) throws {
-        let delete = try prepare(database, "DELETE FROM \(table) WHERE thread_id = ?1")
-        defer { sqlite3_finalize(delete) }
-        bind(id, to: delete, at: 1)
-        guard sqlite3_step(delete) == SQLITE_DONE else { throw databaseError(database, "Could not replace tier usage") }
-        let insert = try prepare(database, "INSERT OR REPLACE INTO \(table) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)")
-        defer { sqlite3_finalize(insert) }
-        let quarters = table == "thread_quarters_billed"
-        for (key, usage) in rows {
-            let parts = key.split(separator: "\u{1F}", maxSplits: 1).map(String.init)
-            guard parts.count == 2, usage.tokens >= 0 else { continue }
-            sqlite3_reset(insert)
-            bind(id, to: insert, at: 1)
-            if quarters { sqlite3_bind_int64(insert, 2, Int64(parts[0]) ?? -1) } else { bind(parts[0], to: insert, at: 2) }
-            bind(String(parts[1].prefix(256)), to: insert, at: 3)
-            sqlite3_bind_int64(insert, 4, usage.tokens)
-            let billed = usage.billed
-            sqlite3_bind_double(insert, 5, billed.input)
-            sqlite3_bind_double(insert, 6, billed.cached)
-            sqlite3_bind_double(insert, 7, billed.output)
-            guard sqlite3_step(insert) == SQLITE_DONE else { throw databaseError(database, "Could not save tier usage") }
-        }
-    }
 
-    /// Join and select of tier-scaled sums for `model_days m` or `thread_quarters q`. A row saved
-    /// before tiers were kept, or rewritten by an older build (token count differs), bills as standard.
-    private static func billed(_ alias: String, sum: Bool = true) -> (join: String, select: String) {
-        let (table, slot) = alias == "m" ? ("model_days_billed", "day") : ("thread_quarters_billed", "quarter")
-        let join = """
-            LEFT JOIN \(table) b ON b.thread_id = \(alias).thread_id AND b.slot = \(alias).\(slot)
-                AND b.model = \(alias).model AND b.tokens = \(alias).tokens
-            """
-        let (open, close) = sum ? ("SUM(", ")") : ("", "")
-        let select = ["b.billed_input, MAX(\(alias).input - \(alias).cached, 0)", "b.billed_cached, \(alias).cached",
-                      "b.billed_output, \(alias).output"]
-            .map { "\(open)COALESCE(\($0))\(close)" }.joined(separator: ", ")
-        return (join, select)
-    }
-
-    private static func prepare(_ database: OpaquePointer, _ sql: String) throws -> OpaquePointer {
+    static func prepare(_ database: OpaquePointer, _ sql: String) throws -> OpaquePointer {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw databaseError(database, "Could not prepare usage-cache query")
@@ -1391,24 +1255,24 @@ public actor CodexUsageStatisticsCache {
         return statement
     }
 
-    private static func execute(_ database: OpaquePointer, _ sql: String) throws {
+    static func execute(_ database: OpaquePointer, _ sql: String) throws {
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
             throw databaseError(database, "Could not update usage cache")
         }
     }
 
-    private static func scalarInt(_ database: OpaquePointer, _ sql: String) throws -> Int32 {
+    static func scalarInt(_ database: OpaquePointer, _ sql: String) throws -> Int32 {
         let statement = try prepare(database, sql)
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW else { throw databaseError(database, "Could not read usage-cache schema") }
         return sqlite3_column_int(statement, 0)
     }
 
-    private static func bind(_ value: String, to statement: OpaquePointer, at index: Int32) {
+    static func bind(_ value: String, to statement: OpaquePointer, at index: Int32) {
         sqlite3_bind_text(statement, index, value, -1, transient)
     }
 
-    private static func text(_ statement: OpaquePointer, column: Int32) -> String? {
+    static func text(_ statement: OpaquePointer, column: Int32) -> String? {
         sqlite3_column_text(statement, column).map { String(cString: $0) }
     }
 
@@ -1433,7 +1297,7 @@ public actor CodexUsageStatisticsCache {
         }
     }
 
-    private static func databaseError(_ database: OpaquePointer, _ prefix: String) -> CodexUsageStatisticsCacheError {
+    static func databaseError(_ database: OpaquePointer, _ prefix: String) -> CodexUsageStatisticsCacheError {
         let detail = "\(prefix): \(String(cString: sqlite3_errmsg(database)))"
         let code = sqlite3_extended_errcode(database)
         if code == SQLITE_CORRUPT || code == SQLITE_NOTADB {

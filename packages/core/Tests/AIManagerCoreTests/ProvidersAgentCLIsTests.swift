@@ -420,7 +420,7 @@ final class ProvidersAgentCLIsTests: XCTestCase {
         }
         let good = reply(bucket("2026-10-29T00:00:00Z", "2026-10-30T00:00:00Z"),
                          bucket("2026-10-30T00:00:00Z", "2026-10-30T20:30:00Z", "0.5"))
-        let charts = try XCTUnwrap(OllamaUsage.daily(json(good)))
+        let charts = try XCTUnwrap(OllamaUsage.daily(json(good))).charts
         XCTAssertEqual(charts.map(\.id), ["daily-tokens", "daily-cost"])
         XCTAssertEqual(charts[0].points.map(\.value), [3_300, 3_300])
         XCTAssertEqual(charts[0].points.map(\.label), ["Oct 29", "Oct 30"])
@@ -437,7 +437,7 @@ final class ProvidersAgentCLIsTests: XCTestCase {
                     reply(bucket("2026-10-29T00:00:00Z", "2026-10-31T00:00:00Z")),
                     reply(bucket("2026-10-29T00:00:00Z", "2026-10-30T00:00:00Z", requests: "null")),
                     good.replacingOccurrences(of: #""granularity":"day""#, with: #""granularity":"hour""#)] {
-            XCTAssertNil(OllamaUsage.daily(try json(bad)), bad)
+            XCTAssertEqual(OllamaUsage.daily(try json(bad))?.charts ?? [], [], bad)
         }
     }
 

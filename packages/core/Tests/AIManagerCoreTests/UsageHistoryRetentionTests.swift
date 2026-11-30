@@ -60,7 +60,7 @@ final class UsageHistoryRetentionTests: XCTestCase {
         let scanner = ClaudeCostScanner(roots: [home], cacheURL: root.appending(path: "claude-cache.json"), pricing: { [:] })
         let first = await UsageHistory(sources: .init(ledger: cache, claude: scanner)).snapshot(now: now)
         XCTAssertEqual(first.summary(period: .week, grouping: .account).totals.tokens, 3000)
-        XCTAssertEqual(first.summary(period: .week, grouping: .account).groups.first?.key, accountA.uuidString.lowercased())
+        XCTAssertEqual(first.summary(period: .week, grouping: .account).groups.first?.key, "shared:claude-code")
 
         try await cache.retainUsageAccounts([.init(id: accountB, providerID: .claudeCode)])
         let multiple = await UsageHistory(sources: .init(ledger: cache, claude: scanner)).snapshot(now: now)

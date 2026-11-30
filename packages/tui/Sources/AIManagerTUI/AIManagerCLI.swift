@@ -1287,7 +1287,7 @@ struct AIManagerCLI {
       ai-manager start-login [provider] [--yes] [--json]    Alias for add
       ai-manager usage [provider|account-uuid] [--json] [--force]
                                                             Limits for saved accounts (schema switch.limits.v1)
-      ai-manager history [--json] [--period week|month|year] [--group account|model|project]
+      ai-manager history [--json] [--period today|week|month|year] [--group account|model|project]
                                                             Token and cost history behind the Overview
       ai-manager guard --provider <id> [--account <uuid>] --min-remaining <0-100> [--window <id>] [--json] [--fail-open]
                                                             Exit 0 allow, 1 block, 64 bad arguments, 69 unknown

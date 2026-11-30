@@ -132,6 +132,20 @@ final class ClaudeUsageStore {
         }
     }
 
+    func previousPayload(path: String, smallerThan size: Int) throws -> Data? {
+        try withStatement("SELECT payload FROM claude_aggregates WHERE path=? AND size<?") { statement in
+            guard sqlite3_bind_text(statement, 1, path, -1, Self.transient) == SQLITE_OK,
+                  sqlite3_bind_int64(statement, 2, Int64(size)) == SQLITE_OK else { throw Self.failure }
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return nil
+            case SQLITE_ROW:
+                guard let bytes = sqlite3_column_blob(statement, 0) else { throw Self.failure }
+                return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+            default: throw Self.failure
+            }
+        }
+    }
+
     func write(path: String, size: Int, mtime: Double, data: Data) throws {
         guard data.count <= maximumPayloadBytes else {
             try withStatement("DELETE FROM claude_aggregates WHERE path=?") { statement in

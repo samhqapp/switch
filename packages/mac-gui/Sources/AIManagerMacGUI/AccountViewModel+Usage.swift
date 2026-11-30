@@ -1,5 +1,6 @@
 import Foundation
 import AIManagerCore
+import SwitchAppModel
 
 extension AccountViewModel {
     func history(for account: AccountRecord) -> HistorySummary {
@@ -273,33 +274,18 @@ extension AccountViewModel {
             usageError = "Usage history could not be loaded. \(error.localizedDescription)"
             return
         }
-        var sources = UsageHistorySources(ledger: usageCache)
-        sources.accounts = Dictionary(grouping: historyAccounts, by: { $0.providerID.rawValue })
-            .mapValues { $0.map { $0.id.uuidString.lowercased() } }
-        // A test home never reads the real Claude, Grok, or Droid folders.
-        if paths.isolationRoot == nil, let scanner = claudeScanner {
-            sources.pricing = claudePricing?.loader()
-            sources.claude = scanner
-            sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
-            await scanner.setProfileHomes(Array(sources.claudeHomes.values))
-            sources.grokSessions = paths.grokHome.appending(path: "sessions", directoryHint: .isDirectory)
-            sources.droidSessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
-        }
-        // Providers with a transcript scanner above must not be counted twice from their charts.
-        let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]
-        sources.charts = accounts.filter { !scanned.contains($0.identity.providerID) }.flatMap { account in
-            (providerUsage[account.id]?.usage?.charts ?? []).map {
-                ProviderChartSource(
-                    service: account.identity.providerID.rawValue,
-                    accountID: account.id.uuidString.lowercased(), chart: $0)
-            }
-        }
+        let usage = providerUsage.compactMapValues(\.usage)
+        let sources = await Task.detached(priority: .utility) { [paths, usageCache, claudeScanner, claudePricing] in
+            UsageHistorySourceList.make(paths: paths, accounts: accounts, historyAccounts: historyAccounts,
+                ledger: usageCache, providerUsage: usage, claudeScanner: claudeScanner, pricing: claudePricing?.loader())
+        }.value
+        await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
         let engine: UsageHistory
         if let usageEngine {
             engine = usageEngine
             await engine.updateSources(sources)
         } else {
-            engine = UsageHistory(sources: sources, droidScanner: droidScanner)
+            engine = UsageHistory(sources: sources)
         }
         usageHistory = await Task.detached(priority: .utility) { await engine.snapshot() }.value
         usageEngine = engine

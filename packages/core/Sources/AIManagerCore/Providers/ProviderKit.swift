@@ -152,6 +152,55 @@ public enum ProviderUsageAvailability: String, Codable, Equatable, Sendable {
     case noPlan
 }
 
+/// A response can contain many events for the same model and day. A missing class in any
+/// contribution keeps that class unknown for the whole group.
+struct ProviderTokenDays {
+    static let utcDay = Date.ISO8601FormatStyle().year().month().day()
+
+    private struct Key: Hashable {
+        let day: String
+        let model: String?
+        let project: String?
+    }
+    private var days: [Key: TokenUsageRow] = [:]
+
+    mutating func add(_ day: String, model: String? = nil, project: String? = nil,
+                      counts: TokenUsageCounts, partial: Bool = false, coverage: String = "utc") {
+        guard counts != TokenUsageCounts() else { return }
+        let key = Key(day: day, model: model, project: project)
+        let previous = days[key]
+        let incomplete = partial || counts.total == nil || previous?.coverage.hasPrefix("partial-") == true
+        var combined = previous?.counts.combined(with: counts) ?? counts
+        // Different events may omit different classes. Keep their observed subtotal and label it partial.
+        if let previous, combined.total == nil,
+           let observed = Self.sum(previous.counts.displayedTotal, counts.displayedTotal), observed > combined.displayedTotal {
+            combined.total = observed
+        }
+        days[key] = TokenUsageRow(day: day, model: model, project: project, counts: combined,
+                                  coverage: incomplete ? "partial-" + coverage : coverage)
+    }
+
+    var rows: [TokenUsageRow] {
+        days.values.sorted { ($0.day, $0.model ?? "", $0.project ?? "") < ($1.day, $1.model ?? "", $1.project ?? "") }
+    }
+
+    static func sum(_ values: Int64?...) -> Int64? {
+        var total: Int64 = 0
+        for value in values {
+            guard let value else { return nil }
+            let (sum, overflow) = total.addingReportingOverflow(value)
+            guard !overflow else { return nil }
+            total = sum
+        }
+        return total
+    }
+
+    static func excluding(_ included: Int64?, from input: Int64?) -> Int64? {
+        guard let input, let included, included <= input else { return nil }
+        return input - included
+    }
+}
+
 public struct ProviderUsage: Codable, Equatable, Sendable {
     public var windows: [UsageWindow]
     public var cost: UsageCost?
@@ -162,10 +211,14 @@ public struct ProviderUsage: Codable, Equatable, Sendable {
     public var email: String?
     public var organization: String?
     public var fetchedAt: Date
+    // These live only between parsing a response and writing its token history.
+    var tokenRows: [TokenUsageRow] = []
+    var sharedTokenRows = false
 
     public init(windows: [UsageWindow] = [], cost: UsageCost? = nil, sections: [UsageSection] = [],
                 plan: String? = nil, email: String? = nil, organization: String? = nil,
-                fetchedAt: Date = Date(), charts: [UsageChart] = [], availability: ProviderUsageAvailability? = nil) {
+                fetchedAt: Date = Date(), charts: [UsageChart] = [], availability: ProviderUsageAvailability? = nil,
+                tokenRows: [TokenUsageRow] = [], sharedTokenRows: Bool = false) {
         self.windows = windows
         self.cost = cost
         self.sections = sections.filter { !$0.rows.isEmpty }
@@ -175,6 +228,8 @@ public struct ProviderUsage: Codable, Equatable, Sendable {
         self.email = email
         self.organization = organization
         self.fetchedAt = fetchedAt
+        self.tokenRows = tokenRows
+        self.sharedTokenRows = sharedTokenRows
     }
 
     public var isEmpty: Bool {
@@ -693,6 +748,13 @@ public struct JSON: @unchecked Sendable {
         }
     }
     public var int: Int? { double.flatMap(Fmt.int) }
+    var tokenCount: Int64? {
+        guard let text = string else { return nil }
+        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let whole = parts.first, let count = Int64(whole), count >= 0,
+              parts.count == 1 || (!parts[1].isEmpty && parts[1].allSatisfy({ $0 == "0" })) else { return nil }
+        return count
+    }
     public var bool: Bool? {
         switch raw {
         case let value as Bool: value

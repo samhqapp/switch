@@ -19,6 +19,11 @@ final class DroidUsageTests: XCTestCase {
         if let root { try? fileManager.removeItem(at: root) }
     }
 
+    private func ledger() throws -> CodexUsageStatisticsCache {
+        try .init(databaseURL: root.appending(path: "cache/usage.sqlite"),
+                  activityDatabaseURL: root.appending(path: "activity/daily.sqlite"))
+    }
+
     private func write(_ name: String, folder: String = "-Projects-web", model: String? = "claude-sonnet-4-5",
                        tokens: [Int], inclusive: Int = 0, age: TimeInterval = 86_400, cwd: String? = nil) throws {
         let dir = root.appending(path: folder, directoryHint: .isDirectory)
@@ -67,28 +72,28 @@ final class DroidUsageTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(daily[0].costUSD), priced, accuracy: 1e-9)
 
         let history = UsageHistory(sources: .init(
-            droidSessions: root, accounts: ["droid": [account]], pricing: { [rates] in rates }))
+            ledger: try ledger(), droidSessions: root, accounts: ["droid": [account]], pricing: { [rates] in rates }))
         let snap = await history.snapshot(now: now)
         let byAccount = snap.summary(period: .week, grouping: .account)
-        XCTAssertEqual(byAccount.groups.map(\.key), [account])
+        XCTAssertEqual(byAccount.groups.map(\.key), ["shared:droid"])
         XCTAssertEqual(byAccount.groups.first?.tokens, 1_204, "the 3-day-old file is in the week too")
         XCTAssertEqual(snap.summary(period: .week, grouping: .model).groups.map(\.key).sorted(), ["claude-sonnet-4-5", "mystery"])
         let sessions = await history.daySessions(day: "2026-03-09")
         XCTAssertEqual(sessions.count, 3)
-        XCTAssertTrue(sessions.allSatisfy { $0.service == "droid" && $0.accountID == account })
+        XCTAssertTrue(sessions.allSatisfy { $0.service == "droid" && $0.accountID == "shared:droid" })
         XCTAssertEqual(sessions.first?.id, "droid:parent")
         XCTAssertNil(sessions.first { $0.id == "droid:unknown-model" }?.costUSD)
     }
 
-    func testUnattributedPointsGoToTheOnlyAccountElseASharedGroupNeverDropped() async throws {
+    func testSharedLogKeepsItsAttributionAcrossAccountChanges() async throws {
         try write("one", tokens: [100, 0, 0, 0])
-        for (accounts, key) in [([account], account), ([account, "other"], "shared:droid"), ([], "shared:droid")] {
-            let history = UsageHistory(sources: .init(droidSessions: root, accounts: ["droid": accounts]))
+        for accounts in [[account], [account, "other"], []] {
+            let history = UsageHistory(sources: .init(ledger: try ledger(), droidSessions: root, accounts: ["droid": accounts]))
             let groups = await history.snapshot(now: now).summary(period: .week, grouping: .account).groups
-            XCTAssertEqual(groups.map(\.key), [key], "accounts: \(accounts.count)")
+            XCTAssertEqual(groups.map(\.key), ["shared:droid"], "accounts: \(accounts.count)")
             XCTAssertEqual(groups.first?.tokens, 100)
         }
-        XCTAssertEqual(UsageHistory.owner(service: "claude-code", accountID: nil, accounts: ["claude-code": ["a"]]), "a")
+        XCTAssertEqual(UsageHistory.owner(service: "claude-code", accountID: nil, accounts: ["claude-code": ["a"]]), "shared:claude-code")
         XCTAssertEqual(UsageHistory.owner(service: "claude-code", accountID: nil, accounts: ["claude-code": ["a", "b"]]),
                        "shared:claude-code")
         XCTAssertEqual(UsageHistory.owner(service: "claude-code", accountID: "b", accounts: ["claude-code": ["a"]]), "b")
@@ -101,38 +106,36 @@ final class DroidUsageTests: XCTestCase {
         try write("recent", tokens: [20, 0, 0, 0], cwd: "/One")
         try write("old", tokens: [30, 0, 0, 0], age: 40 * 86_400, cwd: "/Old")
         let scanner = DroidSessionScanner()
-        var sources = UsageHistorySources(droidSessions: root, accounts: ["droid": [account]])
-        let history = UsageHistory(sources: sources, droidScanner: scanner)
+        let db = try ledger()
+        var sources = UsageHistorySources(ledger: db, droidSessions: root, accounts: ["droid": [account]])
+        let history = UsageHistory(sources: sources)
         let card = await scanner.sessions(in: root, from: now.addingTimeInterval(-30 * 86_400))
         XCTAssertEqual(card.map(\.tokens), [20])
         let year = await history.snapshot(now: now)
         XCTAssertEqual(year.points.map(\.tokens).reduce(0, +), 50)
         let day = await history.daySessions(day: "2026-03-09")
         XCTAssertEqual(day.map(\.project), ["/One"])
+        let first = try await db.tokenCursors(provider: "droid")
         _ = await history.snapshot(now: now)
-        let firstReads = await (scanner.settingsReads, scanner.projectReads)
-        XCTAssertEqual(firstReads.0, 2)
-        XCTAssertEqual(firstReads.1, 2)
+        let repeatScan = try await db.tokenCursors(provider: "droid")
+        XCTAssertEqual(repeatScan, first)
 
         // Only the transcript header changed. The settings file still carries the same token total.
         let log = root.appending(path: "-Projects-web/recent.jsonl")
         try Data(#"{"type":"session_start","cwd":"/Moved"}"#.utf8).write(to: log)
         sources.accounts = ["droid": [account, "second"]]
         await history.updateSources(sources)
+        _ = await history.snapshot(now: now)
         let moved = await history.daySessions(day: "2026-03-09")
         XCTAssertEqual(moved.map(\.project), ["/Moved"])
         XCTAssertEqual(moved.map(\.accountID), ["shared:droid"])
-        let headerReads = await (scanner.settingsReads, scanner.projectReads)
-        XCTAssertEqual(headerReads.0, 2)
-        XCTAssertEqual(headerReads.1, 3)
+        let movedCursors = try await db.tokenCursors(provider: "droid")
+        XCTAssertEqual(first.filter { movedCursors[$0.key] != $0.value }.count, 1)
 
         try write("recent", tokens: [2000, 0, 0, 0])
         try write("new", tokens: [7, 0, 0, 0])
         try fileManager.removeItem(at: root.appending(path: "-Projects-web/old.settings.json"))
         let revised = await history.snapshot(now: now)
-        XCTAssertEqual(revised.points.map(\.tokens).reduce(0, +), 2007)
-        let finalReads = await (scanner.settingsReads, scanner.projectReads)
-        XCTAssertEqual(finalReads.0, 4)
-        XCTAssertEqual(finalReads.1, 3)
+        XCTAssertEqual(revised.points.map(\.tokens).reduce(0, +), 2037, "the old file's archived 30 tokens remain")
     }
 }

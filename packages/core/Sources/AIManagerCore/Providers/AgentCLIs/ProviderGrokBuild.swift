@@ -245,12 +245,17 @@ enum GrokBuildUsage {
         var entries: [MajorsSpend.Entry] = []
         for line in data.split(separator: UInt8(ascii: "\n")) where line.range(of: marker) != nil {
             guard let object = (try? JSONSerialization.jsonObject(with: line)).map(JSON.init) else { continue }
-            entries += turnEntries(object)
+            entries += turns(object).map(\.entry)
         }
         return entries
     }
 
-    private static func turnEntries(_ object: JSON) -> [MajorsSpend.Entry] {
+    struct TokenTurn {
+        var entry: MajorsSpend.Entry
+        var counts: TokenUsageCounts
+    }
+
+    static func turns(_ object: JSON) -> [TokenTurn] {
         let params = object["params"]
         let update = params["update"].exists ? params["update"] : object["update"]
         guard update["sessionUpdate"].string == "turn_completed", let models = update.at("usage.modelUsage").raw as? [String: Any]
@@ -263,11 +268,17 @@ enum GrokBuildUsage {
         return models.sorted { $0.key < $1.key }.compactMap { name, raw in
             let model = JSON(raw)
             let ticks = model["costUsdTicks"].double ?? (models.count == 1 ? topTicks : nil)
-            // inputTokens already includes cache reads and writes; reasoning is a subset of output.
-            let tokens = max(0, model["inputTokens"].double ?? 0) + max(0, model["outputTokens"].double ?? 0)
-            return MajorsSpend.Entry(date: date, cost: ticks.flatMap { $0 >= 0 ? $0 / 10_000_000_000 : nil },
-                                     tokens: Fmt.clampedInt(tokens, 0...1_000_000_000_000_000), model: name,
-                                     key: eventID.map { "\($0)\0\(name)" })
+            let inclusive = model["inputTokens"].tokenCount, output = model["outputTokens"].tokenCount
+            let read = model["cachedReadTokens"].tokenCount, write = model["cacheCreationTokens"].tokenCount
+            var input: Int64?
+            if let inclusive, let read, let write, inclusive >= read, inclusive - read >= write { input = inclusive - read - write }
+            let sum = (inclusive ?? 0).addingReportingOverflow(output ?? 0)
+            let observed = !sum.overflow && (inclusive != nil || output != nil) ? sum.partialValue : nil
+            let total = model["totalTokens"].tokenCount ?? observed
+            let entry = MajorsSpend.Entry(date: date, cost: ticks.flatMap { $0 >= 0 ? $0 / 10_000_000_000 : nil },
+                tokens: Int(total ?? 0), model: name, key: eventID.map { "\($0)\0\(name)" })
+            return TokenTurn(entry: entry, counts: TokenUsageCounts(input: input, output: output, cacheRead: read,
+                cacheWrite: write, total: total))
         }
     }
 

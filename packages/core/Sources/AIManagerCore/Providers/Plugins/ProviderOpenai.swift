@@ -19,10 +19,13 @@ extension ProviderCatalog {
             let project = credential["projectID"]
             let days = OpenAIUsage.historyDays(credential["historyDays"])
             let now = Date()
-            func pages(_ path: String, groupBy: String) async throws -> [JSON] {
+            func pages(_ path: String, groupBy: String) async throws -> (buckets: [JSON], partial: Set<Int>) {
                 var buckets: [JSON] = []
+                var partial = Set<Int>()
                 for range in OpenAIUsage.ranges(days: days, now: now) {
                     var page: String?
+                    var hasMore = false
+                    let first = buckets.endIndex
                     for _ in 0..<100 {
                         var query = "start_time=\(range.start)&end_time=\(range.end)&bucket_width=1d"
                             + "&limit=\(range.limit)&group_by=\(groupBy)"
@@ -31,16 +34,19 @@ extension ProviderCatalog {
                         let body = try await HTTP.json("https://api.openai.com\(path)?\(query)", headers: headers)
                         guard body["data"].raw is [Any] else { throw ProviderError.parse("Failed to parse the OpenAI \(path) page.") }
                         buckets += body["data"].array
-                        guard body["has_more"].bool == true, let next = body["next_page"].string, next != page else { break }
+                        hasMore = body["has_more"].bool == true
+                        guard hasMore, let next = body["next_page"].string, next != page else { break }
                         page = next
                     }
+                    if hasMore { partial.formUnion(buckets[first...].compactMap { $0["start_time"].int }) }
                 }
-                return buckets
+                return (buckets, partial)
             }
             do {
                 let costs = try await pages("/v1/organization/costs", groupBy: "line_item")
                 let completions = try await pages("/v1/organization/usage/completions", groupBy: "model")
-                return try OpenAIUsage.map(costs: costs, completions: completions, days: days, now: now, projectID: project)
+                return try OpenAIUsage.map(costs: costs.buckets, completions: completions.buckets, days: days, now: now,
+                                           projectID: project, partialBuckets: completions.partial)
             } catch let error as ProviderError where error.needsSignIn {
                 guard let grants = try? await HTTP.json("https://api.openai.com/v1/dashboard/billing/credit_grants",
                                                         headers: OpenAIUsage.balanceHeaders(headers, organization: credential["organizationID"]))
@@ -81,11 +87,12 @@ enum OpenAIUsage {
 
     /// `costs` and `completions` are the daily buckets from the Admin API, already merged across pages.
     static func map(costs: [JSON], completions: [JSON], days: Int = 30, now: Date = Date(),
-                    projectID: String? = nil) throws -> ProviderUsage {
+                    projectID: String? = nil, partialBuckets: Set<Int> = []) throws -> ProviderUsage {
         struct Day {
             var start = 0, end = 0
             var cost = 0.0, tally = Tally()
             var lines: [String: Double] = [:]
+            var tokens = ProviderTokenDays()
         }
         var daily: [Int: Day] = [:]
         var models: [String: Tally] = [:]
@@ -104,9 +111,15 @@ enum OpenAIUsage {
                 daily[key]!.lines[item["line_item"].string ?? "API", default: 0] += amount
             }
         }
+        var seenModels: [Int: Set<[String?]>] = [:]
         for raw in completions {
             let key = try bucket(raw)
+            let day = PluginFmt.day(Date(timeIntervalSince1970: TimeInterval(key)))
+            let partial = partialBuckets.contains(key) || raw["end_time"].double.map { $0 > now.timeIntervalSince1970 } == true
             for item in raw["results"].array {
+                let model = item["model"].string, project = item["project_id"].string ?? projectID
+                guard seenModels[key, default: []].insert([model, project]).inserted else { continue }
+                daily[key]!.tokens.add(day, model: model, project: project, counts: counts(item), partial: partial)
                 let input = (item["input_tokens"].double ?? 0) + (item["input_audio_tokens"].double ?? 0)
                 let output = (item["output_tokens"].double ?? 0) + (item["output_audio_tokens"].double ?? 0)
                 let requests = item["num_model_requests"].double ?? 0
@@ -160,7 +173,19 @@ enum OpenAIUsage {
             .compactMap { $0 }.filter { $0.total > 0 }
         return ProviderUsage(cost: UsageCost(used: total, period: period), sections: sections,
                              plan: projectID.map { "Admin API: \($0)" } ?? "Admin API",
-                             organization: projectID.map { "Project: \($0)" }, charts: charts)
+                             organization: projectID.map { "Project: \($0)" }, charts: charts, tokenRows: list.flatMap { $0.tokens.rows })
+    }
+
+    private static func counts(_ item: JSON) -> TokenUsageCounts {
+        // The top-level counters already include audio. Cache writes are not uncached input.
+        let input = item["input_tokens"].tokenCount, output = item["output_tokens"].tokenCount
+        let read = item["input_cached_tokens"].tokenCount
+        let write = item["input_cache_write_tokens"].tokenCount
+            ?? ProviderTokenDays.sum(item["input_cache_write_30m_tokens"].tokenCount, item["input_cache_write_12h_tokens"].tokenCount)
+        let exclusive = item["input_uncached_tokens"].tokenCount
+            ?? ProviderTokenDays.excluding(ProviderTokenDays.sum(read, write), from: input)
+        return .init(input: exclusive, output: output, cacheRead: read, cacheWrite: write,
+                     total: item["total_tokens"].tokenCount ?? ProviderTokenDays.sum(input, output), reportedInput: input)
     }
 
     /// Legacy `/v1/dashboard/billing/credit_grants` balance.

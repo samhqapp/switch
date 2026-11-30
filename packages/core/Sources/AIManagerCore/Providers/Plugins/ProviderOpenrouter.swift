@@ -28,43 +28,46 @@ extension ProviderCatalog {
             if let manager, let activity = await OpenRouterUsage.activity(token: manager) {
                 usage.sections.append(activity.section)
                 usage.charts += [activity.chart].compactMap { $0 }
+                usage.tokenRows = activity.rows
+                // A separate management key can cover a different account or many inference keys.
+                usage.sharedTokenRows = manager != credential["apiKey"]
             }
             return usage
         })
 }
 
 enum OpenRouterUsage {
-    private static func utcDay(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
-    }
+    typealias Activity = (section: UsageSection, chart: UsageChart?, rows: [TokenUsageRow])
 
     /// Account activity of the last 30 completed UTC days. Needs a management key; any failure hides the rows.
-    static func activity(token: String, now: Date = Date()) async -> (section: UsageSection, chart: UsageChart?)? {
+    static func activity(token: String, now: Date = Date()) async -> Activity? {
         let headers = HTTP.bearer(token)
-        let latest = utcDay(now.addingTimeInterval(-86_400))
+        let latest = PluginFmt.day(now.addingTimeInterval(-86_400))
         async let history = try? HTTP.json("https://openrouter.ai/api/v1/activity", headers: headers)
         async let newest = try? HTTP.json("https://openrouter.ai/api/v1/activity?date=\(latest)", headers: headers)
         guard let history = await history, let newest = await newest else { return nil }
         return activitySection(rows: history["data"].array + newest["data"].array, now: now)
     }
 
-    static func activitySection(rows: [JSON], now: Date) -> (section: UsageSection, chart: UsageChart?)? {
-        let latest = utcDay(now.addingTimeInterval(-86_400))
-        let cutoff = utcDay(now.addingTimeInterval(-30 * 86_400))
-        var seen = Set<String>()
+    static func activitySection(rows: [JSON], now: Date) -> Activity? {
+        let latest = PluginFmt.day(now.addingTimeInterval(-86_400))
+        let cutoff = PluginFmt.day(now.addingTimeInterval(-30 * 86_400))
+        var seen = Set<[String?]>()
+        var days = ProviderTokenDays()
         var tokens = 0.0, requests = 0.0, spend = 0.0
         var models = Set<String>()
         var byDay: [String: Double] = [:]
         for row in rows {
-            guard let day = row["date"].string.map({ String($0.prefix(10)) }), day <= latest, day >= cutoff else { continue }
+            guard let day = row["date"].string.map({ String($0.prefix(10)) }), day <= latest, day >= cutoff,
+                  CodexUsageStatisticsCache.validDay(day) else { continue }
             let model = (row["model_permaslug"].string ?? row["model"].string)?.trimmingCharacters(in: .whitespaces)
             let identity = [day, model, row["endpoint_id"].string, row["provider_name"].string, row["workspace_id"].string]
-                .map { $0 ?? "" }.joined(separator: "|")
             guard seen.insert(identity).inserted else { continue }
+            let input = row["prompt_tokens"].tokenCount, output = row["completion_tokens"].tokenCount
+            let read = row["cached_tokens"].tokenCount
+            let counts = TokenUsageCounts(input: ProviderTokenDays.excluding(read, from: input), output: output,
+                                          cacheRead: read, total: row["total_tokens"].tokenCount ?? ProviderTokenDays.sum(input, output), reportedInput: input)
+            days.add(day, model: model, project: row["workspace_id"].string, counts: counts)
             tokens += max(0, row["prompt_tokens"].double ?? 0) + max(0, row["completion_tokens"].double ?? 0)
             requests += max(0, row["requests"].double ?? 0)
             let rowSpend = max(0, row["usage"].double ?? 0) + max(0, row["byok_usage_inference"].double ?? 0)
@@ -78,7 +81,7 @@ enum OpenRouterUsage {
         ])
         let chart = UsageChart.daily(id: "activity-spend", title: "Daily spend", unit: "USD", values: byDay,
                                      fill: (30, now.addingTimeInterval(-86_400)))
-        return (section, chart)
+        return (section, chart, days.rows)
     }
 
     private static func dollars(_ value: Double) -> String { Fmt.money(max(0, value)) }

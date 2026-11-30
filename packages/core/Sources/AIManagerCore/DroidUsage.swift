@@ -17,6 +17,7 @@ public struct DroidSession: Equatable, Sendable {
     public var output: Int
     public var cacheRead: Int
     public var cacheWrite: Int
+    var reported: TokenUsageCounts = .init()
 
     public var tokens: Int64 { Int64(input) + Int64(output) + Int64(cacheRead) + Int64(cacheWrite) }
 }
@@ -125,13 +126,35 @@ public enum DroidUsage {
 
     private static func parse(_ data: Data, id: String, modified: Date) -> DroidSession? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let usage = object["tokenUsage"] as? [String: Any] else { return nil }
-        func count(_ key: String) -> Int { max((usage[key] as? NSNumber)?.intValue ?? 0, 0) }
+              let session = parse(object, id: id, modified: modified), session.tokens > 0 else { return nil }
+        return session
+    }
+
+    private static func parse(_ object: [String: Any], id: String, modified: Date) -> DroidSession? {
+        guard let usage = object["tokenUsage"] as? [String: Any] else { return nil }
+        func count(_ key: String) -> Int64? {
+            guard let number = usage[key] as? NSNumber, !JSON.isBoolean(number) else { return nil }
+            return max(number.int64Value, 0)
+        }
+        var counts = TokenUsageCounts(input: count("inputTokens"), output: count("outputTokens"),
+            cacheRead: count("cacheReadTokens"), cacheWrite: count("cacheCreationTokens"))
+        guard [counts.input, counts.output, counts.cacheRead, counts.cacheWrite].contains(where: { $0 != nil }) else { return nil }
+        counts.total = counts.displayedTotal
         let session = DroidSession(
             id: id, project: "", model: (object["model"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-            modified: modified, input: count("inputTokens"), output: count("outputTokens"),
-            cacheRead: count("cacheReadTokens"), cacheWrite: count("cacheCreationTokens"))
-        return session.tokens > 0 ? session : nil
+            modified: modified, input: Int(counts.input ?? 0), output: Int(counts.output ?? 0),
+            cacheRead: Int(counts.cacheRead ?? 0), cacheWrite: Int(counts.cacheWrite ?? 0), reported: counts)
+        return session
+    }
+
+    static func ledgerSession(_ settings: URL, modified: Date) throws -> DroidSession? {
+        guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let id = String(settings.lastPathComponent.dropLast(suffix.count))
+        guard var session = parse(object, id: id, modified: modified) else { return nil }
+        let log = settings.deletingLastPathComponent().appending(path: id + ".jsonl")
+        session.project = (try? project(log: log)) ?? projectFolder(settings)
+        return session
     }
 
     /// The first line of the paired `.jsonl` holds `cwd`; only its first 64 KB are read. Without it,

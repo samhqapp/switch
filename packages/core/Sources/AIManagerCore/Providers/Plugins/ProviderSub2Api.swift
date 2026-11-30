@@ -7,7 +7,7 @@ extension ProviderCatalog {
                  CredentialField("baseURL", "Base URL", secure: false, placeholder: "https://gateway.example.com", env: ["SUB2API_BASE_URL"])],
         usage: { credential in
             let key = try credential.require("apiKey")
-            let url = try Sub2ApiUsage.endpoint(try credential.require("baseURL"), timeZone: TimeZone.current.identifier)
+            let url = try Sub2ApiUsage.endpoint(try credential.require("baseURL"), timeZone: "UTC")
             return try Sub2ApiUsage.map(try await HTTP.json(url, headers: HTTP.bearer(key)))
         })
 }
@@ -25,7 +25,7 @@ enum Sub2ApiUsage {
         return "\(base)?days=30&timezone=\(timeZone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "UTC")"
     }
 
-    static func map(_ json: JSON) throws -> ProviderUsage {
+    static func map(_ json: JSON, now: Date = Date()) throws -> ProviderUsage {
         guard json.raw is [String: Any] else { throw ProviderError.parse("Could not parse sub2api usage: response must be an object.") }
         if json["isValid"].bool == false {
             throw ProviderError.unauthorized("sub2api rejected the API key. Check that the key is active and assigned to a group.")
@@ -68,10 +68,22 @@ enum Sub2ApiUsage {
         }
         let plan = json["planName"].string
         let expires = sub["expires_at"].date ?? json["expires_at"].date
+        var days = ProviderTokenDays()
+        var seen = Set<String>()
+        let today = PluginFmt.day(now)
+        // The timezone sets the query range. SQL groups by the server's calendar day.
+        for row in json["daily_usage"].array {
+            guard let day = row["date"].string, CodexUsageStatisticsCache.validDay(day), seen.insert(day).inserted else { continue }
+            let input = row["input_tokens"].tokenCount, output = row["output_tokens"].tokenCount
+            let read = row["cache_read_tokens"].tokenCount, write = row["cache_write_tokens"].tokenCount
+            days.add(day, counts: .init(input: input, output: output, cacheRead: read, cacheWrite: write,
+                                        total: row["total_tokens"].tokenCount ?? ProviderTokenDays.sum(input, output, read, write)),
+                     partial: day >= today, coverage: "provider-day")
+        }
         return ProviderUsage(
             windows: windows,
             cost: unit.uppercased() == "USD" ? balance.map { UsageCost(balance: $0) } : nil,
             sections: [UsageSection("Usage summary", rows), PluginFmt.renewal(nil, expires: expires)],
-            plan: plan, organization: plan)
+            plan: plan, organization: plan, tokenRows: days.rows)
     }
 }

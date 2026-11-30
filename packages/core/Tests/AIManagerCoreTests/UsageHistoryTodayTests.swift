@@ -161,7 +161,7 @@ final class UsageHistoryTodayTests: XCTestCase {
         return home
     }
 
-    func testTranscriptsFillQuarterRowsAndOldSchemaMigratesAdditively() async throws {
+    func testTranscriptQuarterRowsSurviveLedgerReopen() async throws {
         let now = Date()
         let home = try writeHome(at: [now.addingTimeInterval(-7_200), now.addingTimeInterval(-60)])
         let first = try ledger()
@@ -174,23 +174,12 @@ final class UsageHistoryTodayTests: XCTestCase {
         XCTAssertEqual(Set(quarters.map(\.model)), ["gpt-5.1-codex"])
         XCTAssertEqual(Set(quarters.map(\.project)), ["/Projects/alpha"])
 
-        // Turn the database into the old schema an earlier build wrote: no quarter table.
-        exec("DROP TABLE thread_quarters")
-        let tables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'thread_quarters' ORDER BY name"
-        let dump = ["SELECT * FROM project_days ORDER BY 1, 2", "SELECT * FROM activity_threads ORDER BY 1",
-                    "SELECT * FROM account_days ORDER BY 1, 2", tables]
+        let dump = ["SELECT day,quarter,total FROM token_usage ORDER BY 1,2", "SELECT * FROM activity_threads ORDER BY 1"]
         let before = dump.map(query)
-        XCTAssertEqual(query("PRAGMA user_version"), ["3"])
-
-        let migrated = try ledger()
-        XCTAssertEqual(dump.map(query), before, "old rows stay exactly as they were")
-        XCTAssertEqual(query("PRAGMA user_version"), ["3"], "an older build still opens it")
-        XCTAssertEqual(query("SELECT count(*) FROM thread_quarters"), ["0"])
-        let empty = try await migrated.threadQuarters(from: nowQuarter - 96, through: nowQuarter)
-        XCTAssertTrue(empty.isEmpty)
-
-        // Reopening again (as an older build or this one) changes nothing.
-        _ = try ledger()
+        XCTAssertEqual(query("PRAGMA user_version"), ["4"])
+        let reopened = try ledger()
+        let same = try await reopened.threadQuarters(from: nowQuarter-96, through: nowQuarter)
+        XCTAssertEqual(same, quarters)
         XCTAssertEqual(dump.map(query), before)
     }
 }

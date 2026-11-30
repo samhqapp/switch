@@ -15,8 +15,10 @@ enum PiUsage {
         var id: String?
         var date: Date
         var model: String?
-        var input = 0, output = 0, cacheRead = 0, cacheWrite = 0, total = 0
-        var cost = 0.0
+        var counts = TokenUsageCounts()
+        var total: Double { Double(counts.displayedTotal) }
+        var recordedCost: Double?
+        var cost: Double { recordedCost ?? 0 }
         /// The session header id (else the log name) and the project folder name (else the Pi folder slug).
         var session: String?
         var project: String?
@@ -29,19 +31,23 @@ enum PiUsage {
     }()
     private static let plain = ISO8601DateFormatter()
 
-    /// Assistant lines of one session log. Lines without a usage block are skipped without parsing.
-    static func entries(in data: Data, file: URL? = nil) -> [Entry] {
-        let marker = Data(#""usage":{"#.utf8)
-        let header = Data(#""type":"session""#.utf8)
-        var result: [Entry] = []
-        // Pi keeps each session under a `--<encoded cwd>--` folder; the slug is only a fallback name.
-        let folder = file?.deletingLastPathComponent().lastPathComponent ?? ""
-        var session = file?.deletingPathExtension().lastPathComponent
-        var project = folder.count > 4 && folder.hasPrefix("--") && folder.hasSuffix("--")
-            ? String(folder.dropFirst(2).dropLast(2)) : nil
-        var headerSeen = false
-        for line in data.split(separator: UInt8(ascii: "\n")) where line.range(of: marker) != nil || line.range(of: header) != nil {
-            let object = JSON((try? JSONSerialization.jsonObject(with: Data(line))))
+    struct Parser: Codable {
+        private static let marker = Data(#""usage""#.utf8)
+        private static let header = Data(#""session""#.utf8)
+        private var headerSeen = false
+        private var session: String?
+        private var project: String?
+
+        init(file: URL?) {
+            let folder = file?.deletingLastPathComponent().lastPathComponent ?? ""
+            session = file?.deletingPathExtension().lastPathComponent
+            project = folder.count > 4 && folder.hasPrefix("--") && folder.hasSuffix("--")
+                ? String(folder.dropFirst(2).dropLast(2)) : nil
+        }
+
+        mutating func entry(in line: Data) -> Entry? {
+            guard line.range(of: Self.marker) != nil || line.range(of: Self.header) != nil else { return nil }
+            let object = JSON(try? JSONSerialization.jsonObject(with: line))
             if object["type"].string == "session" {
                 // The first header owns the session; a copied session keeps its own new header.
                 if !headerSeen {
@@ -52,24 +58,29 @@ enum PiUsage {
                         project = name.isEmpty ? cwd : name
                     }
                 }
-                continue
+                return nil
             }
             let message = object["message"]
             guard object["type"].string == "message", message["role"].string == "assistant",
+                  message["usage"].raw is [String: Any],
                   let stamp = object["timestamp"].string, let date = fractional.date(from: stamp) ?? plain.date(from: stamp)
-            else { continue }
+            else { return nil }
             let usage = message["usage"]
             var entry = Entry(id: object["id"].string, date: date, model: message["model"].string ?? object["model"].string,
                               session: session, project: project)
-            entry.input = usage["input"].int ?? 0
-            entry.output = usage["output"].int ?? 0
-            entry.cacheRead = usage["cacheRead"].int ?? 0
-            entry.cacheWrite = usage["cacheWrite"].int ?? 0
-            entry.total = usage["totalTokens"].int ?? entry.input + entry.output + entry.cacheRead + entry.cacheWrite
-            entry.cost = usage.at("cost.total").double ?? 0
-            result.append(entry)
+            let input = usage["input"].tokenCount, output = usage["output"].tokenCount
+            let read = usage["cacheRead"].tokenCount, write = usage["cacheWrite"].tokenCount
+            entry.counts = .init(input: input, output: output, cacheRead: read, cacheWrite: write,
+                                 total: usage["totalTokens"].tokenCount ?? ProviderTokenDays.sum(input, output, read, write))
+            entry.recordedCost = usage.at("cost.total").double.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            return entry
         }
-        return result
+    }
+
+    /// Assistant lines of one session log, including a complete final line from a standalone export.
+    static func entries(in data: Data, file: URL? = nil) -> [Entry] {
+        var parser = Parser(file: file)
+        return data.split(separator: UInt8(ascii: "\n")).compactMap { parser.entry(in: $0) }
     }
 
     /// Today and the last 30 days, in the local time zone. Tokens and Pi's own recorded cost only.
@@ -79,12 +90,12 @@ enum PiUsage {
         let today = calendar.startOfDay(for: now)
         let month = now.addingTimeInterval(-30 * 86400)
         func section(_ title: String, _ items: [Entry]) -> UsageSection {
-            let sum = { (value: KeyPath<Entry, Int>) in items.reduce(0) { $0 + $1[keyPath: value] } }
+            let sum = { (value: KeyPath<TokenUsageCounts, Int64?>) in items.reduce(0.0) { $0 + Double($1.counts[keyPath: value] ?? 0) } }
             var rows = [UsageRow("Messages", Fmt.number(Double(items.count))),
-                        UsageRow("Tokens", Fmt.number(Double(sum(\.total)))),
-                        UsageRow("Input", Fmt.number(Double(sum(\.input)))),
-                        UsageRow("Output", Fmt.number(Double(sum(\.output)))),
-                        UsageRow("Cache", Fmt.number(Double(sum(\.cacheRead) + sum(\.cacheWrite))))]
+                        UsageRow("Tokens", Fmt.number(items.reduce(0) { $0 + $1.total })),
+                        UsageRow("Input", Fmt.number(sum(\.input))),
+                        UsageRow("Output", Fmt.number(sum(\.output))),
+                        UsageRow("Cache", Fmt.number(sum(\.cacheRead) + sum(\.cacheWrite)))]
             let cost = items.reduce(0) { $0 + $1.cost }
             if cost > 0 { rows.append(UsageRow("Recorded cost", Fmt.money(cost))) }
             // Per-model split, heaviest first. Only the model Pi recorded on the message is used.
@@ -98,6 +109,13 @@ enum PiUsage {
             return UsageSection(title, rows)
         }
         let recent = unique.filter { $0.date >= month && $0.date <= now }
+        var days = ProviderTokenDays()
+        let first = ProviderTokenDays.utcDay.format(month), last = ProviderTokenDays.utcDay.format(now)
+        for entry in recent {
+            let day = ProviderTokenDays.utcDay.format(entry.date)
+            days.add(day, model: entry.model, project: entry.project, counts: entry.counts,
+                     partial: day == first || day == last)
+        }
         // Every project is listed, so the project rows add up to the 30-day total. Messages repeated by a
         // copied session were dropped above, so each one counts in one session only.
         func rows(_ groups: [String: [Entry]], by order: ([Entry], [Entry]) -> Bool, limit: Int) -> [UsageRow] {
@@ -115,7 +133,7 @@ enum PiUsage {
         return ProviderUsage(sections: [section("Today", unique.filter { $0.date >= today && $0.date <= now }),
                                         section("Last 30 days", recent),
                                         UsageSection("Projects, last 30 days", projects),
-                                        UsageSection("Recent sessions", sessions)])
+                                        UsageSection("Recent sessions", sessions)], tokenRows: days.rows, sharedTokenRows: true)
     }
 
     static func sessionsDirectory(environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -167,8 +185,13 @@ enum PiUsage {
             for case let url as URL in walker where url.pathExtension == "jsonl" {
                 let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
                 guard values?.isRegularFile == true, (values?.contentModificationDate ?? .distantPast) >= cutoff,
-                      let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
-                entries += self.entries(in: data, file: url)
+                      let reader = try? JSONLReader(url: url) else { continue }
+                var parser = Parser(file: url)
+                while let line = try? reader.next() {
+                    if let entry = autoreleasepool(invoking: { parser.entry(in: line) }), entry.date >= cutoff {
+                        entries.append(entry)
+                    }
+                }
             }
         }
         return map(entries, now: now)
