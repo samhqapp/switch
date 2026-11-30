@@ -179,8 +179,10 @@ extension AccountViewModel {
     }
 
     /// Provider incident status and the Claude log scan ride along with every refresh pass. Both
-    /// throttle themselves, so extra calls are cheap.
+    /// throttle themselves, so extra calls are cheap. Only the main window shows them, so with it
+    /// closed nothing runs; `mainWindowOpened` catches up.
     func refreshSideChecks(forceClaudeActivity: Bool = false) async {
+        guard isMainWindowOpen else { return }
         async let status: Void = refreshProviderStatus()
         async let activity: Void = refreshClaudeActivity(force: forceClaudeActivity)
         async let droid: Void = refreshDroidActivity(force: forceClaudeActivity)
@@ -271,9 +273,8 @@ extension AccountViewModel {
         isMainWindowOpen = true
         guard windowLoad == nil else { return }
         windowLoad = Task { [weak self] in
-            async let claude: Void? = self?.refreshClaudeActivity()
-            async let droid: Void? = self?.refreshDroidActivity()
-            _ = await (claude, droid)
+            async let sideChecks: Void? = self?.refreshSideChecks()
+            _ = await sideChecks
             self?.windowLoad = nil
         }
     }

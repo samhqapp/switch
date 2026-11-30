@@ -208,6 +208,8 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
                 Task { await self.model.refreshAutomaticUsage(onCadence: true, sources: due) }
             }
         }
+        // Lets macOS batch the wake with other timers; the 3 and 5 minute paces do not need the second.
+        timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         usageTimer = timer
     }
