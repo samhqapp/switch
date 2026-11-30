@@ -2,36 +2,6 @@ import AIManagerCore
 import Combine
 import Foundation
 
-/// Settings > Auto switch (specs/product.md, item 7a). Off by default.
-enum AutoSwitchPreferences {
-  static let enabledKey = "autoSwitchEnabled"
-  static let thresholdKey = "autoSwitchThreshold"
-  static let runningCLIsKey = "autoSwitchRunningCLIs"
-  static let resumeMessageKey = "autoSwitchResumeMessage"
-  static var keys: [String] { [enabledKey, thresholdKey, runningCLIsKey, resumeMessageKey] }
-
-  enum RunningCLIs: String, CaseIterable {
-    case restart, leave
-    var label: String { self == .restart ? "Restart when idle" : "Leave running" }
-  }
-
-  static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: enabledKey) }
-
-  /// Percent left; any stored value outside the menu falls back to 1%.
-  static func threshold(_ defaults: UserDefaults = .standard) -> Int {
-    let value = defaults.object(forKey: thresholdKey) as? Int ?? AutoSwitch.thresholds[0]
-    return AutoSwitch.thresholds.contains(value) ? value : AutoSwitch.thresholds[0]
-  }
-
-  static func runningCLIs(_ defaults: UserDefaults = .standard) -> RunningCLIs {
-    defaults.string(forKey: runningCLIsKey).flatMap(RunningCLIs.init(rawValue:)) ?? .restart
-  }
-
-  static func resumeMessage(_ defaults: UserDefaults = .standard) -> String {
-    defaults.string(forKey: resumeMessageKey) ?? AutoSwitch.defaultResumeMessage
-  }
-}
-
 /// Runs after each usage refresh. When a provider's default account is at the threshold it makes
 /// the next account in Accounts order the default, sends one notification, and (Restart when idle)
 /// reopens that provider's idle Codex or Claude Code sessions on the new account.
