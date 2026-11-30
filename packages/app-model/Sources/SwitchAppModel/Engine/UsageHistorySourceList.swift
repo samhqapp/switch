@@ -29,6 +29,10 @@ public enum UsageHistorySourceList {
             sources.copilotAccountID = CopilotTokenIngest.owner(
                 logs: CopilotTokenIngest.logsFolder(home: paths.userHome), accounts: accounts)
         }
+        sources.antigravityAccounts = Dictionary(accounts.compactMap { account in
+            account.identity.providerID == .antigravityCLI
+                ? account.identity.email.map { ($0.lowercased(), account.id.uuidString.lowercased()) } : nil
+        }, uniquingKeysWith: min)
         if paths.isolationRoot == nil {
             let rates = pricing ?? ClaudePricingSource(cacheURL: support.appending(path: "cache/model-pricing.json")).loader()
             sources.pricing = rates
