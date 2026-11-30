@@ -6,10 +6,16 @@ import XCTest
 final class ShellObservationTests: XCTestCase {
     private final class Inputs {
         @Published var status: ManagerStatus?
-        @Published var usage: [UUID: CodexAccountUsageSnapshot] = [:]
-        @Published var daily: [UUID: [CodexDailyUsageSnapshot]] = [:]
         @Published var providers: [UUID: ProviderUsageState] = [:]
         @Published var price: CodexAPIPrice?
+    }
+
+    func testMenuRefreshEligibility() {
+        XCTAssertTrue(ProviderID.codex.supportsMenuUsageRefresh)
+        XCTAssertTrue(ProviderCatalog.all.allSatisfy { $0.id.supportsMenuUsageRefresh })
+        XCTAssertTrue(ProviderID.droid.showsMenuUsageControls)
+        XCTAssertFalse(ProviderID.droid.supportsMenuUsageRefresh)
+        XCTAssertFalse(ProviderID(rawValue: "unlisted").showsMenuUsageControls)
     }
 
     @MainActor
@@ -20,9 +26,9 @@ final class ShellObservationTests: XCTestCase {
         let model = Inputs()
         var renders: [Int64?] = []
         let id = UUID()
-        let observation = MenuBarChanges.publisher(status: model.$status, usage: model.$usage, daily: model.$daily,
-            providers: model.$providers, price: model.$price, defaults: defaults)
-            .sink { renders.append(model.daily[id]?.first?.tokens) }
+        let observation = MenuBarChanges.publisher(status: model.$status, providers: model.$providers,
+            price: model.$price, defaults: defaults)
+            .sink { renders.append(model.providers[id]?.retainedDaily?.first?.tokens) }
         defer { observation.cancel() }
 
         for i in 0..<25 { defaults.set(i, forKey: "unrelated") }
@@ -33,10 +39,10 @@ final class ShellObservationTests: XCTestCase {
         let account = AccountRecord(id: id, identity: .init(authMode: .chatGPT), home: root, source: root,
             importedAt: .distantPast, verification: .init(state: .imported, detail: ""), credentialDigest: "")
         model.status = ManagerStatus(accounts: [account], defaultAccountID: id, sharedRoot: root, pendingRecovery: [])
-        model.usage[id] = .init(account: nil, requiresOpenAIAuthentication: nil, rateLimits: nil, usage: nil,
-            dailyUsage: [], fetchedAt: .distantPast)
         model.providers[id] = .init(isRefreshing: true)
-        model.daily[id] = [.init(startDate: nil, tokens: 17)]
+        model.providers[id]?.codexSnapshot = .init(account: nil, requiresOpenAIAuthentication: nil, rateLimits: nil,
+            usage: nil, dailyUsage: [], fetchedAt: .distantPast)
+        model.providers[id]?.retainedDaily = [.init(startDate: nil, tokens: 17)]
         model.price = .init(model: "synthetic", inputPerMillion: 1, cachedInputPerMillion: nil, outputPerMillion: 2)
         try await Task.sleep(for: .milliseconds(180))
         XCTAssertEqual(renders, [17])
@@ -54,7 +60,8 @@ final class ShellObservationTests: XCTestCase {
         XCTAssertEqual(renders.count, 2)
 
         let clear: [() -> Void] = [
-            { model.usage.removeAll() }, { model.daily.removeAll() }, { model.providers.removeAll() },
+            { model.providers[id]?.codexSnapshot = nil }, { model.providers[id]?.retainedDaily = nil },
+            { model.providers.removeAll() },
             { model.price = nil }, { model.status = nil }
         ]
         for (index, change) in clear.enumerated() {

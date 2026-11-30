@@ -117,7 +117,7 @@ extension AccountViewModel {
                 selectedAccountID = importResult?.account.id
             }
             if let accountID = importResult?.account.id {
-                Task { await self.refreshUsage(accountID: accountID) }
+                Task { await self.refreshAnyUsage(accountID: accountID) }
             }
             return
         }
@@ -214,8 +214,8 @@ extension AccountViewModel {
             }
             if status?.defaultAccountID(for: providerID) == id {
                 await loadCachedUsage()
-                if shouldRefreshDefaultUsage {
-                    Task { await self.refreshDefaultUsage() }
+                if shouldRefreshDefaultUsage, let defaultID = status?.defaultAccountID {
+                    Task { await self.refreshAnyUsage(accountID: defaultID) }
                 }
             }
             return
@@ -248,7 +248,7 @@ extension AccountViewModel {
                 default: errorMessage = result.verification.detail
                 }
                 if let usage = result.usage {
-                    usageSnapshots[id] = usage
+                    providerUsage[id, default: ProviderUsageState()].codexSnapshot = usage
                     await prepareUsageCache()
                     try await usageCache?.upsertSuccess(accountID: id, snapshot: usage)
                     await loadCachedUsage()
@@ -468,13 +468,8 @@ extension AccountViewModel {
                     throw error
                 }
                 try await reloadStatus(using: manager)
-                accountUsage[accountID] = nil
-                usageSnapshots[accountID] = nil
-                retainedDailyUsage[accountID] = nil
-                if providerUsage[accountID] != nil {
-                    providerUsage[accountID] = nil
-                    persistProviderUsage()
-                }
+                providerUsage[accountID] = nil
+                persistProviderUsage()
                 if usageErrorAccountID == accountID {
                     usageError = nil
                     usageErrorAccountID = nil
@@ -499,8 +494,6 @@ extension AccountViewModel {
             current.linkedSettingsDivergences.removeAll { $0.accountID == accountID }
             status = current
             accountHistory[accountID] = nil
-            accountUsage[accountID] = nil
-            usageSnapshots[accountID] = nil
             providerUsage[accountID] = nil
             if selectedAccountID == accountID {
                 selectedAccountID = current.firstDefaultAccountID ?? current.accounts.first?.id

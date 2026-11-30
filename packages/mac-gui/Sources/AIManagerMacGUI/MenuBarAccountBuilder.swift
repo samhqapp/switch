@@ -9,25 +9,22 @@ enum MenuBarAccountBuilder {
   static func account(
     _ account: AccountRecord,
     status: ManagerStatus,
-    providerUsage: [UUID: ProviderUsageState],
-    usageSnapshots: [UUID: CodexAccountUsageSnapshot],
-    dailyUsage: [UUID: [CodexDailyUsageSnapshot]],
+    usageState: ProviderUsageState?,
     apiPrice: CodexAPIPrice?
   ) -> MenuBarAccountSnapshot {
     let providerID = account.identity.providerID
-    let isCodex = providerID == .codex
-    let state = providerUsage[account.id]
-    // Claude profiles join once their usage arrives; other providers always have a spec.
-    let supportsUsage = isCodex || providerID == .droid || ProviderCatalog.spec(providerID) != nil
-      || state?.usage != nil
+    let supportsUsage = providerID.showsMenuUsageControls || usageState?.usage != nil
     let showsUsage = supportsUsage && MenuBarUsagePreferences.showsUsage(for: account.id)
     let usage: MenuBarUsageSnapshot?
-    if !showsUsage {
+    if !showsUsage || account.verification.state == .needsSignIn {
       usage = nil
-    } else if isCodex {
-      usage = codexUsage(account, usageSnapshots: usageSnapshots, dailyUsage: dailyUsage, apiPrice: apiPrice)
-    } else if let providerUsage = state?.usage, state?.needsSignIn != true,
-              account.verification.state != .needsSignIn {
+    } else if let snapshot = usageState?.codexSnapshot {
+      let rows = usageState?.retainedDaily ?? snapshot.dailyUsage
+      let period = MenuBarTokenPeriod.selected()
+      usage = MenuBarUsageSnapshot(codex: snapshot, hidden: HiddenUsageRows.hidden(for: account.id),
+        tokenPeriodLabel: rows.isEmpty ? nil : period.summaryLabel,
+        tokens: rows.isEmpty ? nil : period.tokens(in: rows, usage: snapshot), apiPrice: apiPrice)
+    } else if let providerUsage = usageState?.usage, usageState?.needsSignIn != true {
       usage = MenuBarUsageSnapshot(providerUsage: HiddenUsageRows.applying(to: providerUsage, for: account.id))
     } else {
       usage = nil
@@ -41,7 +38,7 @@ enum MenuBarAccountBuilder {
       usage: usage,
       showsUsage: showsUsage,
       providerID: providerID, identityIsFormatted: true,
-      needsDroidAccess: providerID == .droid && state?.needsKeychainAccess == true,
+      needsDroidAccess: providerID == .droid && usageState?.needsKeychainAccess == true,
       realName: account.identity.realAccountLabel)
     snapshot.barChoices = MenuBarBarPreferences.choices(for: providerID)
     snapshot.reminder = MenuBarReminder.hit(snapshot)
@@ -51,25 +48,7 @@ enum MenuBarAccountBuilder {
   /// The same account, read from the Accounts window's model.
   static func account(_ account: AccountRecord, _ model: AccountViewModel) -> MenuBarAccountSnapshot? {
     guard let status = model.status else { return nil }
-    return self.account(account, status: status, providerUsage: model.providerUsage,
-      usageSnapshots: model.usageSnapshots, dailyUsage: model.retainedDailyUsage, apiPrice: model.apiPrice)
-  }
-
-  private static func codexUsage(
-    _ account: AccountRecord,
-    usageSnapshots: [UUID: CodexAccountUsageSnapshot],
-    dailyUsage: [UUID: [CodexDailyUsageSnapshot]],
-    apiPrice: CodexAPIPrice?
-  ) -> MenuBarUsageSnapshot? {
-    guard account.verification.state != .needsSignIn, let snapshot = usageSnapshots[account.id] else { return nil }
-    let rows = dailyUsage[account.id] ?? snapshot.dailyUsage
-    let period = MenuBarTokenPeriod.selected()
-    return MenuBarUsageSnapshot(
-      codex: snapshot,
-      hidden: HiddenUsageRows.hidden(for: account.id),
-      tokenPeriodLabel: rows.isEmpty ? nil : period.summaryLabel,
-      tokens: rows.isEmpty ? nil : period.tokens(in: rows, usage: snapshot),
-      apiPrice: apiPrice)
+    return self.account(account, status: status, usageState: model.providerUsage[account.id], apiPrice: model.apiPrice)
   }
 
   private static func detail(_ account: AccountRecord) -> String {

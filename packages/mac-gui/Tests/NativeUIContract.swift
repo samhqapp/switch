@@ -2810,7 +2810,7 @@ enum AIManagerNativeContract {
     }
 
     let go = ProviderID(rawValue: "opencodego")
-    let emptyWindows = AccountUsageSummary.knownEmptyWindows(providerID: go)
+    let emptyWindows = AccountUsageSummary.placeholder(for: go).windows
     expect(emptyWindows.map(\.title) == ["5 hours", "Weekly", "Monthly"], "OpenCode Go lost its empty usage windows")
     let now = Date()
     if var account = accounts.first {

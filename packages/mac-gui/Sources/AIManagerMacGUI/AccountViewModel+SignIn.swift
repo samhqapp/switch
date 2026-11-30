@@ -293,7 +293,7 @@ extension AccountViewModel {
             try await manager.setDroidUsageAPIKey(accountID: accountID, apiKey: key)
         }
         await loadDroidUsageKeyState(accountID: accountID)
-        await refreshProviderUsage(accountID: accountID)
+        await refreshAnyUsage(accountID: accountID)
     }
 
     /// Reads whether a usage key file exists for the account; the key itself is never loaded.

@@ -249,8 +249,7 @@ enum AIManagerMenuBarContract {
     let demo = AccountViewModel(scenario: .demo)
     if let record = demo.status?.accounts.first(where: { $0.identity.providerID == .droid }), let status = demo.status {
       func built(_ state: ProviderUsageState) -> MenuBarAccountSnapshot {
-        var built = MenuBarAccountBuilder.account(record, status: status, providerUsage: [record.id: state],
-          usageSnapshots: [:], dailyUsage: [:], apiPrice: nil)
+        var built = MenuBarAccountBuilder.account(record, status: status, usageState: state, apiPrice: nil)
         built.barChoices = .init()
         return built
       }

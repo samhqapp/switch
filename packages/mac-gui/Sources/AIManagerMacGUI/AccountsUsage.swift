@@ -449,23 +449,80 @@ private struct ActivityCell: View {
   }
 }
 
-struct AccountUsagePanel: View {
-  let account: AccountRecord
-  @ObservedObject var model: AccountViewModel
-
-  private var snapshot: CodexAccountUsageSnapshot? {
-    model.needsSignIn(account) ? nil : model.usage(for: account.id)
-  }
-  private var cached: CachedCodexAccountUsage? { model.cachedUsage(for: account.id) }
-  private var isRefreshing: Bool { model.usageRefreshAccountID == account.id }
-  private var usageFailure: String? {
-    model.usageError(for: account.id) ?? cached?.failureMessage
+/// Rows in the Accounts usage section, including providers that report several named quota buckets.
+@MainActor
+struct UsagePanelContent {
+  struct WindowRow: Identifiable, Equatable {
+    let window: UsageWindow
+    let dragKey: String
+    var id: String { window.id }
   }
 
-  private var limitBuckets: [(key: String, value: CodexRateLimitBucketSnapshot)] {
+  struct WindowGroup: Identifiable {
+    /// An ungrouped provider or monthly-credit row has no bucket key or heading.
+    var id: String?
+    var title: String?
+    var model: String?
+    var plan: String?
+    var credits: String?
+    var creditsKey: String?
+    var spendControl: String?
+    let rows: [WindowRow]
+  }
+
+  var groups: [WindowGroup] = []
+  var hiddenRowIDs: [String] = []
+  var cost: UsageCost?
+  var charts: [UsageChart] = []
+  var sections: [UsageSection] = []
+  var facts: [UsagePresentation.Fact] = []
+  var showsUnavailableLimits = false
+  var fetchedAt: Date?
+  var hasUsage: Bool { fetchedAt != nil }
+
+  init(state: ProviderUsageState?, needsSignIn: Bool) {
+    guard !needsSignIn, let state else { return }
+    if let snapshot = state.codexSnapshot {
+      let main = snapshot.rateLimits.flatMap(MenuBarUsageSnapshot.mainBucket)
+      for (key, bucket) in Self.limitBuckets(snapshot) {
+        let modelKey = bucket == main ? nil : key
+        let rows = bucket.windowRows(idPrefix: "\(key)/").map { row in
+          WindowRow(window: row.usage, dragKey: MenuBarUsageSnapshot.codexKey(row.window, in: bucket, id: modelKey))
+        }
+        groups.append(WindowGroup(id: key, title: Self.title(of: bucket, key: key),
+          model: bucket.model, plan: CodexPlanNames.display(UsagePresentation.nonempty(bucket.plan)),
+          credits: UsagePresentation.credits(bucket.credits),
+          creditsKey: MenuBarUsageSnapshot.codexCreditsKey(bucket, id: modelKey),
+          spendControl: UsagePresentation.spendControl(bucket.spendControlReached), rows: rows))
+        hiddenRowIDs += ["\(key)/primary", "\(key)/secondary"]
+      }
+      if let window = snapshot.extras?.monthlyCredits?.window {
+        groups.append(WindowGroup(rows: [WindowRow(window: window, dragKey: window.title)]))
+        hiddenRowIDs.append(window.id)
+      }
+      facts = UsagePresentation.accountFacts(snapshot) + UsagePresentation.summaryFacts(snapshot.usage)
+      if !groups.isEmpty {
+        fetchedAt = snapshot.fetchedAt
+        showsUnavailableLimits = groups.allSatisfy { $0.rows.isEmpty }
+      }
+    } else if let usage = state.usage, usage.availability != .noPlan {
+      cost = usage.cost.flatMap { ProviderCostRow.hasContent($0) ? $0 : nil }
+      charts = usage.charts
+      sections = usage.sections
+      guard usage.windows.contains(where: { $0.usedPercent != nil }) || cost != nil
+              || !sections.isEmpty || !charts.isEmpty else { return }
+      if !usage.windows.isEmpty {
+        groups = [WindowGroup(rows: usage.windows.map { WindowRow(window: $0, dragKey: $0.title) })]
+      }
+      hiddenRowIDs = usage.windows.map(\.id)
+      fetchedAt = usage.fetchedAt
+    }
+  }
+
+  private static func limitBuckets(_ snapshot: CodexAccountUsageSnapshot) -> [(String, CodexRateLimitBucketSnapshot)] {
     var result: [(String, CodexRateLimitBucketSnapshot)] = []
     var seen = Set<String>()
-    if let limits = snapshot?.rateLimits {
+    if let limits = snapshot.rateLimits {
       if let bucket = limits.defaultBucket {
         let key = bucket.id ?? "default"
         if UsagePresentation.hasContent(bucket) {
@@ -481,7 +538,7 @@ struct AccountUsagePanel: View {
     }
     // Model buckets such as Spark from the ChatGPT backend, when the app-server did not list them.
     let titles = Set(result.map { Self.title(of: $0.1, key: $0.0) })
-    for bucket in snapshot?.extras?.additionalBuckets ?? [] {
+    for bucket in snapshot.extras?.additionalBuckets ?? [] {
       let key = MenuBarUsageSnapshot.codexExtraID(bucket)
       guard seen.insert(key).inserted, !titles.contains(Self.title(of: bucket, key: key)) else { continue }
       result.append((key, bucket))
@@ -491,171 +548,6 @@ struct AccountUsagePanel: View {
 
   static func title(of bucket: CodexRateLimitBucketSnapshot, key: String) -> String {
     CodexBucketNaming.title(id: bucket.id, name: bucket.name, model: bucket.model, fallback: key)
-  }
-
-  private var monthlyCredits: CodexMonthlyCredits? { snapshot?.extras?.monthlyCredits }
-  private var hasLimits: Bool {
-    monthlyCredits != nil || !limitBuckets.isEmpty
-  }
-
-  var body: some View {
-    AIMSection("Usage", accessory: {
-      if !hasLimits {
-        EmptyUsageHeader(reason: AccountUsageSummary.reason(for: account, model: model).full,
-          isRefreshing: isRefreshing, disabled: model.isBusy,
-          refresh: { Task { await model.refreshUsage(accountID: account.id) } },
-          copy: { model.copyWarnings([AccountUsageSummary.reason(for: account, model: model).full]) })
-      } else {
-        usageStatus
-      }
-    }) {
-      if snapshot != nil, hasLimits {
-        ForEach(limitBuckets, id: \.key) { item in
-          UsageBucket(
-            bucket: item.value,
-            fallbackName: item.key,
-            accountID: account.id,
-            isMain: item.value == snapshot?.rateLimits.flatMap(MenuBarUsageSnapshot.mainBucket),
-            refresh: { Task { await model.refreshUsage(accountID: account.id) } }
-          )
-        }
-
-        if let monthlyCredits {
-          MonthlyCreditsRow(accountID: account.id, credits: monthlyCredits) {
-            Task { await model.refreshUsage(accountID: account.id) }
-          }
-          .usageBarDrag(monthlyCredits.window.title, provider: .codex)
-        }
-
-        HiddenUsageRowsNote(
-          accountID: account.id,
-          rowIDs: limitBuckets.flatMap { item in
-            ["primary", "secondary"].map { "\(item.key)/\($0)" }
-          } + (monthlyCredits == nil ? [] : [MonthlyCreditsRow.rowID]))
-
-        if monthlyCredits == nil, !limitBuckets.contains(where: { UsagePresentation.hasRateLimits($0.value) }) {
-          UsageUnavailableRow(text: "Rate limits unavailable")
-        }
-      } else {
-        VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
-          HStack {
-            Text("Codex").aimText(.section)
-            Spacer()
-          }
-          ForEach(AccountUsageSummary.emptyWindows(for: account, model: model)) { window in
-            ProviderWindowMeter(window: window, providerID: account.identity.providerID, now: Date())
-          }
-        }
-      }
-    }
-    if let snapshot {
-      let accountFacts = UsagePresentation.accountFacts(snapshot)
-      let summaryFacts = UsagePresentation.summaryFacts(snapshot.usage)
-      if !accountFacts.isEmpty || !summaryFacts.isEmpty {
-        AIMSection("Usage facts") {
-          ForEach(accountFacts) { fact in
-            UsageFact(label: fact.label, value: fact.value, help: fact.help)
-          }
-          ForEach(summaryFacts) { fact in
-            UsageFact(label: fact.label, value: fact.value)
-          }
-        }
-      }
-    }
-    if !model.dailyUsage(for: account.id).isEmpty {
-      AIMSection("Daily activity") {
-        UsageActivityCalendar(rows: model.dailyUsage(for: account.id), model: model)
-      }
-    }
-  }
-
-  @ViewBuilder private var usageStatus: some View {
-    HStack(spacing: AIMTheme.rowSpacing) {
-      if let failure = usageFailure {
-        Text(failure).aimText(.secondary, tint: AIMTheme.amber).lineLimit(1)
-          .help(failure)
-        WarningCopyButton(label: "Copy usage error") {
-          model.copyWarnings([failure])
-        }
-      } else if let fetchedAt = snapshot?.fetchedAt {
-        Text(cached?.isStale == true ? "Cached" : "Updated")
-          .aimText(.secondary)
-        Text(fetchedAt.formatted(date: .omitted, time: .shortened))
-          .aimText(.secondary).monospacedDigit()
-      }
-      refreshButton
-    }
-  }
-
-  private var refreshButton: some View {
-    AIMIconButton(
-      icon: .refresh,
-      label: isRefreshing ? "Refreshing usage" : "Refresh usage",
-      disabled: model.usageRefreshAccountID != nil || model.isBusy
-    ) {
-      Task { await model.refreshUsage(accountID: account.id) }
-    }
-  }
-
-}
-
-private struct UsageBucket: View {
-  let bucket: CodexRateLimitBucketSnapshot
-  let fallbackName: String
-  let accountID: UUID
-  let isMain: Bool
-  let refresh: () -> Void
-  @AppStorage private var hiddenRaw: String
-
-  init(
-    bucket: CodexRateLimitBucketSnapshot, fallbackName: String, accountID: UUID, isMain: Bool,
-    refresh: @escaping () -> Void
-  ) {
-    self.isMain = isMain
-    self.bucket = bucket
-    self.fallbackName = fallbackName
-    self.accountID = accountID
-    self.refresh = refresh
-    _hiddenRaw = AppStorage(wrappedValue: "", HiddenUsageRows.key(for: accountID))
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
-      HStack(alignment: .firstTextBaseline, spacing: AIMTheme.sectionSpacing) {
-        Text(AccountUsagePanel.title(of: bucket, key: fallbackName))
-          .aimText(.section).lineLimit(1)
-          .help(AccountUsagePanel.title(of: bucket, key: fallbackName))
-        if let model = bucket.model, !model.isEmpty {
-          Text(model).aimText(.secondary, monospaced: true).lineLimit(1)
-            .help(model)
-        }
-        Spacer()
-        if let plan = CodexPlanNames.display(UsagePresentation.nonempty(bucket.plan)) {
-          Text(plan).aimText(.secondary)
-        }
-      }
-      let rows = bucket.windowRows(idPrefix: "\(fallbackName)/")
-      if !rows.isEmpty {
-        let hidden = HiddenUsageRows.parse(hiddenRaw)
-        ForEach(rows.filter { !hidden.contains($0.id) }) { row in
-          UsageMeter(window: row.usage)
-            .usageRowMenu(accountID: accountID, rowID: row.id, refresh: refresh)
-            .usageBarDrag(
-              MenuBarUsageSnapshot.codexKey(row.window, in: bucket, id: isMain ? nil : fallbackName), provider: .codex)
-        }
-      }
-      let credits = UsagePresentation.credits(bucket.credits)
-      let spendControl = UsagePresentation.spendControl(bucket.spendControlReached)
-      if credits != nil || spendControl != nil {
-        VStack(spacing: AIMTheme.rowSpacing) {
-          if let credits {
-            UsageFact(label: "Credits", value: credits)
-              .usageBarDrag(MenuBarUsageSnapshot.codexCreditsKey(bucket, id: isMain ? nil : fallbackName), provider: .codex)
-          }
-          if let spendControl { UsageFact(label: "Spend control", value: spendControl) }
-        }
-      }
-    }
   }
 }
 
@@ -698,40 +590,6 @@ struct DottedUsageTrack: View {
     .frame(height: 4)
     .clipShape(Capsule())
     .accessibilityHidden(true)
-  }
-}
-
-/// A Codex window drawn with the same pace tick, colors, and tooltip as generic providers.
-private struct UsageMeter: View {
-  let window: UsageWindow
-
-  var body: some View {
-    TimelineView(.periodic(from: .now, by: 60)) { context in
-      ProviderWindowMeter(window: window, providerID: .codex, now: context.date)
-    }
-  }
-}
-
-/// The team or enterprise monthly credit pool from the account's `individual_limit`.
-struct MonthlyCreditsRow: View {
-  static let rowID = "monthly-credits"
-  let accountID: UUID
-  let credits: CodexMonthlyCredits
-  let refresh: () -> Void
-  @AppStorage private var hiddenRaw: String
-
-  init(accountID: UUID, credits: CodexMonthlyCredits, refresh: @escaping () -> Void) {
-    self.accountID = accountID
-    self.credits = credits
-    self.refresh = refresh
-    _hiddenRaw = AppStorage(wrappedValue: "", HiddenUsageRows.key(for: accountID))
-  }
-
-  var body: some View {
-    if !HiddenUsageRows.parse(hiddenRaw).contains(Self.rowID) {
-      UsageMeter(window: credits.window)
-        .usageRowMenu(accountID: accountID, rowID: Self.rowID, refresh: refresh)
-    }
   }
 }
 
