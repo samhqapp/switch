@@ -147,6 +147,13 @@ final class AccountViewModel: ObservableObject {
     var usageEngine: UsageHistory?
     /// The running background ingest; a history load waits for it so two passes never read one log at once.
     var tokenIngest: Task<Void, Never>?
+    /// Charts, the history engine and the log scans exist only while the main window is open.
+    /// Headless callers (tests, the CLI checks) count as open; the app delegate says otherwise.
+    var isMainWindowOpen = true
+    var windowRelease: Task<Void, Never>?
+    var windowLoad: Task<Void, Never>?
+    /// Bumped on release, so a load that was running drops its result instead of publishing it.
+    var windowGeneration = 0
     #if AI_MANAGER_PREVIEW
     private(set) var scenario: Scenario?
     #endif

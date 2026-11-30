@@ -215,7 +215,7 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         if isDemo { return }
         #endif
-        guard paths.isolationRoot == nil, manager != nil, !isClaudeActivityLoading,
+        guard isMainWindowOpen, paths.isolationRoot == nil, manager != nil, !isClaudeActivityLoading,
               let scanner = claudeScanner,
               status?.accounts.contains(where: { $0.identity.providerID == .claudeCode }) == true,
               ClaudeActivity.isDue(computedAt: claudeActivity?.computedAt, force: force)
@@ -223,9 +223,11 @@ extension AccountViewModel {
         isClaudeActivityLoading = true
         defer { isClaudeActivityLoading = false }
         await scanner.setProfileHomes(Array(UsageHistory.claudeProfileHomes(accounts: status?.accounts ?? []).values))
+        let generation = windowGeneration
         let summary = try? await Task.detached(priority: .utility) {
             try await ClaudeActivity.compute(scanner: scanner)
         }.value
+        guard generation == windowGeneration else { return }
         if let summary { claudeActivity = summary }  // a failed scan keeps the last good numbers
     }
 
@@ -234,7 +236,8 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         if isDemo { return }
         #endif
-        guard paths.isolationRoot == nil, manager != nil, !isDroidActivityLoading, let pricing = claudePricing,
+        guard isMainWindowOpen, paths.isolationRoot == nil, manager != nil, !isDroidActivityLoading,
+              let pricing = claudePricing,
               status?.accounts.contains(where: { $0.identity.providerID == .droid }) == true,
               ClaudeActivity.isDue(computedAt: droidActivity?.computedAt, force: force)
         else { return }
@@ -242,9 +245,57 @@ extension AccountViewModel {
         defer { isDroidActivityLoading = false }
         let sessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         let scanner = droidScanner
-        droidActivity = await Task.detached(priority: .utility) {
+        let generation = windowGeneration
+        let summary = await Task.detached(priority: .utility) {
             await ClaudeActivity.computeDroid(scanner: scanner, sessions: sessions, pricing: pricing)
         }.value
+        if generation == windowGeneration { droidActivity = summary }
+    }
+
+    // MARK: Main window lifetime
+
+    /// The window opened: keep the window state and fill the activity cards off the main actor.
+    /// The Overview page loads its own history when it appears.
+    func mainWindowOpened() {
+        windowRelease?.cancel()
+        windowRelease = nil
+        isMainWindowOpen = true
+        guard windowLoad == nil else { return }
+        windowLoad = Task { [weak self] in
+            async let claude: Void? = self?.refreshClaudeActivity()
+            async let droid: Void? = self?.refreshDroidActivity()
+            _ = await (claude, droid)
+            self?.windowLoad = nil
+        }
+    }
+
+    /// The window closed or hid to the menu bar: free its state after `delay`, unless it opens again.
+    func mainWindowClosed(after delay: Duration = .seconds(30)) {
+        isMainWindowOpen = false
+        windowRelease?.cancel()
+        windowRelease = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.releaseWindowState()
+        }
+    }
+
+    /// Drops charts, the history engine and the activity scans. The token_usage ledger stays on
+    /// disk, and the menu bar keeps reading `providerUsage`.
+    func releaseWindowState() {
+        #if AI_MANAGER_PREVIEW
+        if isDemo { return }
+        #endif
+        windowRelease = nil
+        windowLoad?.cancel()
+        windowLoad = nil
+        windowGeneration += 1
+        usageHistory = nil
+        usageEngine = nil
+        usageHistoryLoadedAt = nil
+        needsUsageHistoryReload = false
+        claudeActivity = nil
+        droidActivity = nil
     }
 
     /// Reads the Overview history off the main actor. A snapshot younger than `maxAge` stays, so a
@@ -267,6 +318,7 @@ extension AccountViewModel {
                 Task { await self.loadUsageHistory(maxAge: 0) }
             }
         }
+        let generation = windowGeneration
         await tokenIngest?.value
         await prepareUsageCache()
         let accounts = status?.accounts ?? []
@@ -290,7 +342,10 @@ extension AccountViewModel {
         } else {
             engine = UsageHistory(sources: sources)
         }
-        usageHistory = await Task.detached(priority: .utility) { await engine.snapshot() }.value
+        let snapshot = await Task.detached(priority: .utility) { await engine.snapshot() }.value
+        // Closed meanwhile: drop the result. Otherwise publish everything in one main-actor turn.
+        guard generation == windowGeneration else { return }
+        usageHistory = snapshot
         usageEngine = engine
         usageHistoryVersion += 1
         usageHistoryLoadedAt = Date()

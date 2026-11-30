@@ -129,6 +129,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         )
         self.menuController = menuController
         menuController.install()
+        model.isMainWindowOpen = false
         switch AIManagerLaunchContext.mainWindow(isActive: NSApp.isActive) {
         case .now: presentWindow()
         case .onFirstActivation: presentsWindowOnActivation = true
@@ -151,6 +152,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     /// menu bar, releases them. A login launch builds no window until one is asked for.
     private func presentWindow() {
         presentsWindowOnActivation = false
+        model.mainWindowOpened()
         NSApp.setActivationPolicy(.regular)
         if let windowController {
             windowController.present()
@@ -166,6 +168,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, let controller, self.windowController === controller,
                       controller.window?.isVisible != true else { return }
                 self.windowController = nil
+                self.model.mainWindowClosed()
             }
         }
         windowController = controller

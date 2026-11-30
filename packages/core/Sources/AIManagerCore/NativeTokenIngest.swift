@@ -13,7 +13,14 @@ extension UsageHistory {
             do { try await ingest(ledger) } catch { failed.append(ProviderID.codex.rawValue) }
         }
         if let scan = sources.claude {
-            do { try await scan.ingest(into: ledger, homes: sources.claudeHomes, now: now) } catch { failed.append(ProviderID.claudeCode.rawValue) }
+            // A live session can append during a long cold scan. The scan cache is saved by then,
+            // so the next try reads only the changed files.
+            do {
+                for attempt in 1...3 {
+                    do { try await scan.ingest(into: ledger, homes: sources.claudeHomes, now: now); break }
+                    catch AIManagerError.sourceChanged where attempt < 3 { continue }
+                }
+            } catch { failed.append(ProviderID.claudeCode.rawValue) }
         }
         if let root = sources.droidSessions {
             do { try await NativeTokenIngest.droid(root, into: ledger, pricing: sources.pricing, now: now) } catch { failed.append(ProviderID.droid.rawValue) }
