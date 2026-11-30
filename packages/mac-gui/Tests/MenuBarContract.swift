@@ -337,6 +337,45 @@ enum AIManagerMenuBarContract {
       && P.openToolTitle(account("m", provider: .claudeCode)) == "Open \(ProviderID.claudeCode.displayName)",
       "Open-tool titles are wrong")
 
+    // The popover draws its rows: a fresh host (as the status item makes on every show) is not blank.
+    // A tray-hidden account keeps its row and its usage in the popover.
+    let six = MenuBarPopoverPreviewData.sixAccountSnapshot
+    let trayHidden = six.accounts[1]
+    let rowStore = MenuBarPopoverStore(
+      snapshot: MenuBarSnapshot(accounts: six.accounts, hiddenAccounts: [trayHidden.id]),
+      actions: MenuBarPopoverActions(openMainWindow: {}, switchAccount: { _ in }), visibleScreenHeight: 2_000)
+    expect(rowStore.rows.count == six.accounts.count
+      && rowStore.rows.contains { $0.id == trayHidden.id && $0.usage != nil },
+      "A tray-hidden account lost its popover row or usage")
+    let rowSize = NSSize(width: MenuBarPopover.width, height: rowStore.contentHeight)
+    let rowHost = NSHostingView(rootView: MenuBarPopover(store: rowStore))
+    let rowWindow = NSWindow(contentRect: NSRect(origin: .zero, size: rowSize), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    rowWindow.isReleasedWhenClosed = false
+    rowWindow.appearance = NSAppearance(named: .darkAqua)
+    rowWindow.contentView = rowHost
+    rowHost.frame = NSRect(origin: .zero, size: rowSize)
+    rowHost.layoutSubtreeIfNeeded()
+    if let bitmap = rowHost.bitmapImageRepForCachingDisplay(in: rowHost.bounds) {
+      rowHost.cacheDisplay(in: rowHost.bounds, to: bitmap)
+      let background = bitmap.colorAt(x: 2, y: 2)?.usingColorSpace(.sRGB)
+      var inkRows = 0
+      for y in 0..<bitmap.pixelsHigh where (0..<bitmap.pixelsWide).contains(where: { x in
+        guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), let background else { return false }
+        return abs(pixel.redComponent - background.redComponent) + abs(pixel.greenComponent - background.greenComponent)
+          + abs(pixel.blueComponent - background.blueComponent) > 0.3
+      }) { inkRows += 1 }
+      // Six accounts draw names, bars and headers on well over a quarter of the pixel rows.
+      expect(inkRows * 4 > bitmap.pixelsHigh, "The popover drew no account rows (\(inkRows) of \(bitmap.pixelsHigh) lines)")
+      if let path = ProcessInfo.processInfo.environment["AI_MANAGER_POPOVER_SHOTS"] {
+        try? bitmap.representation(using: .png, properties: [:])?
+          .write(to: URL(fileURLWithPath: path).appendingPathComponent("popover-rows.png"))
+      }
+    } else {
+      failures.append("Popover row render is unavailable")
+    }
+    rowWindow.close()
+
     return failures
   }
 
