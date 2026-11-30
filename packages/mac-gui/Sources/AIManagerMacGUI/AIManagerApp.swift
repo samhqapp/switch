@@ -58,6 +58,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         quotaNotifier = notifier
         autoSwitch = AutoSwitchController(model: model) { notifier.inputs() }
         model.messagePoster = ActionMessage.post
+        model.problemPoster = ActionMessage.postProblem
         model.presentDroidConfirm = AIMAppSheetPresenter.confirmDroid
         model.usageSurfacesVisible = { [weak self] in
             let window = self?.windowController?.window
@@ -106,6 +107,14 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &modelObservers)
         MenuBarChanges.publisher(status: model.$status, providers: model.$providerUsage, price: model.$apiPrice)
             .sink { [weak self] in self?.updateMenuBar() }
+            .store(in: &modelObservers)
+        Publishers.CombineLatest3(
+            model.$providerUsage.map { $0.values.contains(where: \.isRefreshing) },
+            model.$usageRefreshAccountID.map { $0 != nil },
+            model.$isRefreshingDroidConversations)
+            .map { $0 || $1 || $2 }
+            .removeDuplicates()
+            .sink { [weak self] in self?.statusItemController?.setBusy($0) }
             .store(in: &modelObservers)
         scheduleUsage(UsageRefreshSchedule(start: Date()))
         let menuController = AIManagerMenuController(

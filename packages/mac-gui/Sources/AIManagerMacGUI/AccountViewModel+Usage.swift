@@ -168,14 +168,22 @@ extension AccountViewModel {
             guard report != lastDroidBindingReport else { return }
             lastDroidBindingReport = report
             let count = report.updatedCount + report.unchangedCount
-            if report.pending {
-                notice = "Droid conversation updates are pending and will retry automatically. \(report.warnings.joined(separator: " "))"
-            } else if count > 0 {
-                notice = "\(count) Droid \(count == 1 ? "conversation" : "conversations") ready to resume. \(report.warnings.joined(separator: " "))"
+            // A pending update with no failure is only waiting (Droid is open); it retries on its own.
+            if report.pending, report.failedCount > 0 {
+                postProblem(.droidChats)
+            } else if !report.pending, count > 0 {
+                notice = "\(count) Droid \(count == 1 ? "chat" : "chats") moved to your account."
             }
         } catch {
-            errorMessage = "Couldn’t update Droid conversations. \(error.localizedDescription)"
+            errorMessage = "Droid chats could not move to the new account. \(error.localizedDescription)"
         }
+    }
+
+    /// Stays on the Droid account row while chats wait for the owner.
+    func droidChatsNote(for account: AccountRecord) -> String? {
+        guard account.identity.providerID == .droid, status?.defaultAccountID(for: .droid) == account.id,
+              let report = lastDroidBindingReport, report.pending, report.failedCount > 0 else { return nil }
+        return ProblemMessage.droidChats.body
     }
 
     /// Provider incident status and the Claude log scan ride along with every refresh pass. Both

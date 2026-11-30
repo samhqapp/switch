@@ -61,8 +61,9 @@ final class AutoSwitchController {
         noneLeftNotified.remove(key)
       case .noneLeft:
         if noneLeftNotified.insert(key).inserted {
-          ActionMessage.post(
-            "Every \(provider.guiName) account has \(threshold)% or less left. Switch left the default as it is.")
+          ActionMessage.postProblem(.init(kind: "autoswitch.noneLeft.\(key)",
+            title: "\(provider.guiName) is almost out",
+            body: "All your \(provider.guiName) accounts have \(threshold)% or less left. Switch kept the current one."))
         }
       case .switchTo(let id):
         noneLeftNotified.remove(key)
