@@ -159,7 +159,8 @@ final class AccountViewModel: ObservableObject {
     var providerUsageCacheLoaded = false
     let statusPoller = ProviderStatusPoller()
     let claudeScanner: ClaudeCostScanner?
-    let droidScanner = DroidSessionScanner()
+    /// Replaced when the window state is freed, so its file cache goes with it.
+    var droidScanner = DroidSessionScanner()
     let claudePricing: ClaudePricingSource?
     var usageErrorAccountID: UUID?
     var usageHistoryLoadedAt: Date?

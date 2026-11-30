@@ -27,6 +27,7 @@ public actor DroidSessionScanner {
     private var cache = DroidUsage.FileCache()
     var settingsReads: Int { cache.settingsReads }
     var projectReads: Int { cache.projectReads }
+    var cachedFiles: Int { cache.count }
 
     public init() {}
 
@@ -77,6 +78,7 @@ public enum DroidUsage {
         }
 
         private var files: [String: Entry] = [:]
+        var count: Int { files.count }
         private(set) var settingsReads = 0
         private(set) var projectReads = 0
 
@@ -84,12 +86,13 @@ public enum DroidUsage {
             guard let walker = FileManager.default.enumerator(
                 at: root, includingPropertiesForKeys: Array(Stamp.keys)) else { return [] }
             var found: [DroidSession] = []
+            // Only files inside the requested range stay cached; older ones are evicted.
             var seen = Set<String>()
             for case let url as URL in walker where url.lastPathComponent.hasSuffix(suffix) {
                 guard let stamp = Stamp(url), stamp.size <= maxFileBytes else { continue }
                 let path = url.path
-                seen.insert(path)
                 guard stamp.modified >= from, stamp.modified < to else { continue }
+                seen.insert(path)
                 let id = String(url.lastPathComponent.dropLast(suffix.count))
                 let log = url.deletingLastPathComponent().appending(path: id + ".jsonl")
                 var logStamp = Stamp(log)

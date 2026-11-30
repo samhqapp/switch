@@ -102,6 +102,19 @@ final class DroidUsageTests: XCTestCase {
         XCTAssertEqual(UsageHistory.sharedService("shared:grok-build"), "grok-build")
     }
 
+    func testScannerCacheKeepsOnlyFilesInTheRequestedRange() async throws {
+        try write("recent", tokens: [20, 0, 0, 0], cwd: "/One")
+        try write("old", tokens: [30, 0, 0, 0], age: 40 * 86_400, cwd: "/Old")
+        let scanner = DroidSessionScanner()
+        _ = await scanner.sessions(in: root, from: now.addingTimeInterval(-60 * 86_400))
+        let wide = await scanner.cachedFiles
+        XCTAssertEqual(wide, 2)
+        let card = await scanner.sessions(in: root, from: now.addingTimeInterval(-30 * 86_400))
+        XCTAssertEqual(card.map(\.tokens), [20])
+        let narrow = await scanner.cachedFiles
+        XCTAssertEqual(narrow, 1)
+    }
+
     func testCardOverviewAndDaySheetOnlyReadChangedDroidFiles() async throws {
         try write("recent", tokens: [20, 0, 0, 0], cwd: "/One")
         try write("old", tokens: [30, 0, 0, 0], age: 40 * 86_400, cwd: "/Old")

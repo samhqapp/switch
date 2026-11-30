@@ -306,6 +306,7 @@ extension AccountViewModel {
         needsUsageHistoryReload = false
         claudeActivity = nil
         droidActivity = nil
+        droidScanner = DroidSessionScanner()
     }
 
     /// Reads the Overview history off the main actor. A snapshot younger than `maxAge` stays, so a
