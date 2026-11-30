@@ -23,6 +23,12 @@ public enum UsageHistorySourceList {
         sources.piSessions = PiTokenIngest.sessionDirectories(paths: paths, environment: environment)
         let antigravity = AntigravityTokenIngest.conversationsFolder(home: paths.userHome)
         if paths.allowsRead(antigravity) { sources.antigravityConversations = antigravity }
+        let copilot = CopilotTokenIngest.database(home: paths.userHome)
+        if paths.allowsRead(copilot) {
+            sources.copilotDatabase = copilot
+            sources.copilotAccountID = CopilotTokenIngest.owner(
+                logs: CopilotTokenIngest.logsFolder(home: paths.userHome), accounts: accounts)
+        }
         if paths.isolationRoot == nil {
             let rates = pricing ?? ClaudePricingSource(cacheURL: support.appending(path: "cache/model-pricing.json")).loader()
             sources.pricing = rates
