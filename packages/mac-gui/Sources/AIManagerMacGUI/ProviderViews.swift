@@ -271,7 +271,11 @@ private struct ActivityRows: View {
             + (row.costUSD.map { "\(Fmt.money($0)) \(ClaudeActivityPanel.estimateLabel.lowercased())" } ?? "no price"))
           .help(row.detail)
         }
-        if let chart = summary.chart {
+        if let tokens = summary.tokenChart, let month = summary.rows.last {
+          UsageChartView(chart: tokens, split: { summary.day($0)?.counts },
+                         cost: summary.chart?.unit == "USD" ? summary.chart : nil)
+          TokenSplitBar(title: "\(month.label) by type", counts: month.counts)
+        } else if let chart = summary.chart {
           UsageChartView(chart: chart)
         }
         VStack(alignment: .leading, spacing: 3) {
@@ -375,7 +379,10 @@ struct ProviderUsagePanel: View {
     }
     let daily = model.dailyUsage(for: account.id)
     if !daily.isEmpty {
-      AIMSection("Daily activity") { UsageActivityCalendar(rows: daily, model: model) }
+      AIMSection("Daily activity", accessory: { TokenPeriodPicker() }) {
+        UsageActivityCalendar(rows: daily, model: model,
+          split: ClaudeActivityPanel.ledger(model.tokenActivity, provider: providerID, accountID: account.id))
+      }
     }
   }
 

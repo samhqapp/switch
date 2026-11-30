@@ -12,6 +12,8 @@ struct ClaudeActivityRow: Equatable, Sendable {
   var costUSD: Double?
   /// Exact token buckets for the tooltip and accessibility value.
   var detail: String
+  /// The period's split; a type is nil when any day in it lacks that counter.
+  var counts = TokenUsageCounts()
 }
 
 struct ClaudeActivitySummary: Equatable, Sendable {
@@ -21,6 +23,35 @@ struct ClaudeActivitySummary: Equatable, Sendable {
   var computedAt: Date
   /// 30 local days, zero-filled: estimated dollars when any day is priced, else tokens.
   var chart: UsageChart? = nil
+  /// Every day the source returned, by "yyyy-MM-dd": 30 days for scans, a year for the ledger.
+  var history: [String: ActivityDay] = [:]
+
+  /// The 30-day chart as tokens per day, for bars stacked by type. Nil when no day has a split.
+  var tokenChart: UsageChart? {
+    guard let chart, chart.points.contains(where: { TokenKind.isSplit(day($0)?.counts) }) else { return nil }
+    return UsageChart(id: chart.id + "-tokens", title: "Daily tokens by type", unit: "tokens", points: chart.points.map {
+      UsagePoint(label: $0.label, date: $0.date, value: Double(day($0)?.tokens ?? 0))
+    })
+  }
+
+  /// The history entry under a chart point (chart dates are the day names read as UTC).
+  func day(_ point: UsagePoint) -> ActivityDay? {
+    point.date.flatMap { history[Self.dayName($0)] }
+  }
+
+  /// The summed split of the history days from `start` through `end`, nil when none of them has usage.
+  func counts(from start: Date, through end: Date) -> TokenUsageCounts? {
+    guard start <= end else { return nil }
+    let days = stride(from: start, through: end, by: 86_400).compactMap { history[Self.dayName($0)] }.filter { $0.tokens > 0 }
+    guard let head = days.first else { return nil }
+    return days.dropFirst().reduce(head.counts) { $0.combined(with: $1.counts) }
+  }
+
+  /// "yyyy-MM-dd" of a UTC day.
+  static func dayName(_ date: Date) -> String {
+    let day = ClaudeActivity.utc.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+  }
 }
 
 /// One day of one provider. A nil counter is one the source does not report for that day.
@@ -86,7 +117,7 @@ enum ClaudeActivity {
         costUSD: priced.isEmpty ? nil : priced.reduce(0, +),
         detail: "Input \(count(c.input)), output \(count(c.output)), "
           + "cache read \(count(c.cacheRead)), cache write \(count(c.cacheWrite)) tokens."
-          + (unknown ? " N/A: some days have only a daily total, with no split." : ""))
+          + (unknown ? " N/A: some days have only a daily total, with no split." : ""), counts: c)
     }
     let unpriced = Set(daily.flatMap(\.unpricedModels)).sorted()
     let priced = daily.contains { $0.costUSD != nil }
@@ -107,7 +138,8 @@ enum ClaudeActivity {
         row("Last 30 days", daily.filter { byDay[$0.date] != nil }),
       ],
       unpricedModels: unpriced, computedAt: now,
-      chart: chart.flatMap { $0.total > 0 ? $0 : nil })
+      chart: chart.flatMap { $0.total > 0 ? $0 : nil },
+      history: Dictionary(daily.map { ($0.date, $0) }, uniquingKeysWith: { first, _ in first }))
   }
 
   /// One summary per `UsageHistory.sharedAccount(provider)` or lowercased account id, from ledger points.
@@ -115,10 +147,12 @@ enum ClaudeActivity {
   static func summarize(ledger points: [UsageHistoryPoint], now: Date) -> [String: ClaudeActivitySummary] {
     let used = points.filter { !scannedProviders.contains($0.service) && $0.accountID != nil }
     return Dictionary(grouping: used) { $0.accountID! }.compactMapValues { days in
-      guard days.contains(where: { $0.tokens > 0 || ($0.costUSD ?? 0) > 0 }) else { return nil }
-      return summarize(days: days.map {
+      let summary = summarize(days: days.map {
         ActivityDay(date: $0.day, tokens: $0.tokens, counts: $0.counts ?? .init(total: $0.tokens), costUSD: $0.costUSD)
       }, now: now, calendar: utc, chartID: "ledger-daily")
+      // The ledger reads a year for the Daily activity split; the card shows only with use in the last 30 days.
+      guard let month = summary.rows.last, month.tokens > 0 || (month.costUSD ?? 0) > 0 else { return nil }
+      return summary
     }
   }
 
@@ -142,6 +176,7 @@ enum ClaudeActivity {
   static func computeLedger(
     ledger: CodexUsageStatisticsCache, pricing: (@Sendable () async -> [String: ModelRate])?, now: Date = Date()
   ) async throws -> [String: ClaudeActivitySummary] {
-    summarize(ledger: try await UsageHistory.activityDays(ledger: ledger, days: days, now: now, pricing: pricing), now: now)
+    // 366 days: the Daily activity card's Yearly split reads the same history.
+    summarize(ledger: try await UsageHistory.activityDays(ledger: ledger, days: 366, now: now, pricing: pricing), now: now)
   }
 }
