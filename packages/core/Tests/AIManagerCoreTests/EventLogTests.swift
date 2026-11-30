@@ -196,6 +196,17 @@ final class EventLogTests: XCTestCase {
         XCTAssertEqual(try lines().count, 6)
     }
 
+    func testDedupeStreamsPastTheRepeatWindowAreDropped() throws {
+        let (log, clock) = make()
+        for _ in 0..<300 {
+            log.record(.warn, area: "usage", event: "usage_failed", provider: "p", account: UUID(), dedupe: true)
+        }
+        XCTAssertEqual(log.dedupeStreamCount, 300)
+        clock.advance(6 * 3_600 + 1)
+        log.record(.warn, area: "usage", event: "usage_failed", provider: "p", account: UUID(), dedupe: true)
+        XCTAssertEqual(log.dedupeStreamCount, 1)
+    }
+
     func testUsageFailureAuthTransitionAndRecovery() throws {
         let (log, _) = make()
         let account = UUID()

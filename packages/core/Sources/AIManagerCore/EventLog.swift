@@ -13,6 +13,7 @@ public final class EventLog: @unchecked Sendable {
         public static let maxAge: TimeInterval = 14 * 86_400
         /// A repeated event is written again after this long, with a `repeats` count.
         public static let repeatInterval: TimeInterval = 6 * 3_600
+        static let maxStreams = 256
         public static let maxMessage = 200
         public static let osSubsystem = "com.mandalsuraj.ai-manager"
     }
@@ -78,6 +79,7 @@ public final class EventLog: @unchecked Sendable {
 
     /// Waits for queued state changes; writes themselves are synchronous.
     public func flush() { queue.sync {} }
+    var dedupeStreamCount: Int { queue.sync { streams.count } }
 
     // MARK: Recording
 
@@ -166,6 +168,10 @@ public final class EventLog: @unchecked Sendable {
                 repeats = last.suppressed
             }
             streams[stream] = (key, date, 0)
+            // Streams past the repeat window suppress nothing; drop them so old keys do not pile up.
+            if streams.count > Limits.maxStreams {
+                streams = streams.filter { date.timeIntervalSince($0.value.written) < Limits.repeatInterval }
+            }
         }
         let line = Line(
             t: formatter.string(from: date), level: level.rawValue, area: Self.sanitize(area, limit: 32),

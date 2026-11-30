@@ -304,6 +304,8 @@ enum MenuBarPresentation {
   private static var labelWidths: [String: CGFloat] = [:]
   private static func measuredLabelWidth(_ label: String) -> CGFloat {
     if let width = labelWidths[label] { return width }
+    // Labels carry live values (reset times, amounts), so old ones never come back: start over.
+    if labelWidths.count > 512 { labelWidths.removeAll(keepingCapacity: true) }
     let font = NSFont.preferredFont(forTextStyle: .subheadline)
     let width = ceil((label as NSString).size(withAttributes: [.font: font]).width)
     labelWidths[label] = width
