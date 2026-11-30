@@ -134,20 +134,26 @@ enum DemoData {
 
     /// Synthetic Claude Code activity across all profiles.
     static var claudeActivity: ClaudeActivitySummary {
-        ClaudeActivitySummary(
-            rows: [
-                ClaudeActivityRow(
-                    label: "Today", tokens: 18_400_000, costUSD: 12.37,
-                    detail: "Input 410,000, output 190,000, cache read 16,900,000, cache write 900,000 tokens."),
-                ClaudeActivityRow(
-                    label: "Yesterday", tokens: 31_900_000, costUSD: 21.08,
-                    detail: "Input 720,000, output 330,000, cache read 29,000,000, cache write 1,850,000 tokens."),
-                ClaudeActivityRow(
-                    label: "Last 30 days", tokens: 612_000_000, costUSD: 403.9,
-                    detail: "Input 14,000,000, output 6,100,000, cache read 560,000,000, cache write 31,900,000 tokens."),
-            ],
-            unpricedModels: ["claude-preview-synthetic"], computedAt: Date(),
-            chart: demoChart(id: "claude-daily", title: "Daily cost (API-equivalent estimate)", unit: "USD", scale: 24))
+        demoActivity(id: "claude-daily", tokens: 20_400_000, cost: 13.5, unpriced: ["claude-preview-synthetic"])
+    }
+
+    /// 30 synthetic local days with a weekday rhythm and a cache-heavy split, summarized like a real scan.
+    static func demoActivity(id: String, tokens: Double, cost: Double, unpriced: [String]) -> ClaudeActivitySummary {
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        let days = (0..<30).map { offset -> ActivityDay in
+            let date = Date().addingTimeInterval(-Double(offset) * 86_400)
+            let wave = 0.55 + 0.45 * abs(sin(Double(offset) * 0.9))
+            let w = wave * (Calendar.current.isDateInWeekend(date) ? 0.3 : 1)
+            let counts = TokenUsageCounts(input: Int64(tokens * w * 0.023), output: Int64(tokens * w * 0.01),
+                                          cacheRead: Int64(tokens * w * 0.915), cacheWrite: Int64(tokens * w * 0.052))
+            return ActivityDay(date: day.string(from: date), tokens: counts.input! + counts.output! + counts.cacheRead! + counts.cacheWrite!,
+                               counts: counts, costUSD: (cost * w * 100).rounded() / 100)
+        }
+        var summary = ClaudeActivity.summarize(days: days, now: Date(), chartID: id)
+        summary.unpricedModels = unpriced
+        return summary
     }
 
     /// Synthetic Droid missions, newest first: one owned by the demo Droid account, two with an unknown owner.
@@ -169,20 +175,7 @@ enum DemoData {
 
     /// Synthetic Droid activity.
     static var droidActivity: ClaudeActivitySummary {
-        ClaudeActivitySummary(
-            rows: [
-                ClaudeActivityRow(
-                    label: "Today", tokens: 6_200_000, costUSD: 4.1,
-                    detail: "Input 150,000, output 80,000, cache read 5,600,000, cache write 370,000 tokens."),
-                ClaudeActivityRow(
-                    label: "Yesterday", tokens: 11_800_000, costUSD: 7.65,
-                    detail: "Input 260,000, output 140,000, cache read 10,700,000, cache write 700,000 tokens."),
-                ClaudeActivityRow(
-                    label: "Last 30 days", tokens: 214_000_000, costUSD: 139.2,
-                    detail: "Input 5,000,000, output 2,300,000, cache read 195,000,000, cache write 11,700,000 tokens."),
-            ],
-            unpricedModels: ["kimi-k3"], computedAt: Date(),
-            chart: demoChart(id: "droid-daily", title: "Daily cost (API-equivalent estimate)", unit: "USD", scale: 9))
+        demoActivity(id: "droid-daily", tokens: 7_200_000, cost: 4.7, unpriced: ["kimi-k3"])
     }
 
     static func providerUsage(for providerID: ProviderID, offset: Int) -> ProviderUsage {

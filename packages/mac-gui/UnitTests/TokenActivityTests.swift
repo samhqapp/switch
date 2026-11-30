@@ -39,9 +39,52 @@ final class TokenActivityTests: XCTestCase {
     XCTAssertEqual(chart.total, 0.75, accuracy: 1e-9)
   }
 
+  func testLedgerKeepsAYearForThePeriodSplitAndStacksDailyBars() throws {
+    let shared = UsageHistory.sharedAccount("codex")
+    let summary = try XCTUnwrap(ClaudeActivity.summarize(ledger: [
+      point(shared, "2026-10-10", 1_110, split(100, 10, 1_000, 0), cost: 0.5),
+      point(shared, "2026-10-04", 20, split(10, 10, 0, 0)),
+      point(shared, "2026-01-05", 7, split(7, 0, 0, 0)),
+      point("old", "2026-01-05", 7, split(7, 0, 0, 0)),  // no use in 30 days: no card
+    ], now: now)[shared])
+    let utc = ClaudeActivity.utc
+    func start(_ days: Int) -> Date { utc.date(byAdding: .day, value: -days, to: utc.startOfDay(for: now))! }
+    XCTAssertEqual(summary.counts(from: start(6), through: now), split(110, 20, 1_000, 0), "Weekly split")
+    XCTAssertEqual(summary.counts(from: start(364), through: now), split(117, 20, 1_000, 0), "Yearly split lost old days")
+    XCTAssertNil(summary.counts(from: start(3), through: start(1)), "Days with no use gave a split")
+    let bars = try XCTUnwrap(summary.tokenChart)
+    XCTAssertEqual(bars.unit, "tokens")
+    XCTAssertEqual(bars.total, 1_130)
+    XCTAssertEqual(summary.day(try XCTUnwrap(bars.points.last))?.counts, split(100, 10, 1_000, 0))
+    XCTAssertEqual(TokenKind.segments(split(100, 10, 1_000, 0), total: 1_110).map(\.value), [100, 10, 1_000])
+    XCTAssertEqual(TokenKind.segments(.init(total: 50), total: 50).count, 1, "A total-only day lost its gray bar")
+  }
+
+  func testDailyActivitySplitUsesOnlyThisAccountAndHidesWithoutASplit() throws {
+    let mine = UUID(), totalOnly = UUID(), idle = UUID()
+    let activity = ClaudeActivity.summarize(ledger: [
+      point(UsageHistory.sharedAccount("codex"), "2026-10-10", 9_000, split(9_000, 0, 0, 0)),
+      point(mine.uuidString.lowercased(), "2026-10-10", 30, split(10, 10, 10, 0)),
+      point(totalOnly.uuidString.lowercased(), "2026-10-10", 40, .init(total: 40)),
+      point(idle.uuidString.lowercased(), "2026-03-02", 9, split(5, 4, 0, 0), service: "openai"),
+    ], now: now)
+    // Idle for 30 days: no activity card, but the Yearly split still shows the year.
+    XCTAssertNil(ClaudeActivityPanel.ledger(activity, provider: ProviderID(rawValue: "openai"), accountID: idle))
+    let year = try XCTUnwrap(UsageActivityCalendar.accountSplit(activity, accountID: idle))
+    let yearStart = ClaudeActivity.utc.date(byAdding: .day, value: -364, to: now)!
+    XCTAssertEqual(year.counts(from: yearStart, through: now), split(5, 4, 0, 0), "Yearly split lost an idle account")
+    XCTAssertNil(year.counts(from: ClaudeActivity.utc.date(byAdding: .day, value: -6, to: now)!, through: now))
+    let own = try XCTUnwrap(UsageActivityCalendar.accountSplit(activity, accountID: mine))
+    XCTAssertEqual(own.counts(from: now, through: now), split(10, 10, 10, 0), "The bar counted another account's rows")
+    XCTAssertNil(UsageActivityCalendar.accountSplit(activity, accountID: totalOnly), "A total-only account showed a bar")
+    XCTAssertNil(UsageActivityCalendar.accountSplit(activity, accountID: UUID()), "An account with no rows fell back to all accounts")
+  }
+
   func testCardPicksTheSharedGroupBeforeTheAccount() {
     let id = UUID()
-    let one = ClaudeActivity.summarize(days: [], now: now, chartID: "a")
+    let one = ClaudeActivity.summarize(days: [
+      ActivityDay(date: "2026-10-10", tokens: 1, counts: split(1, 0, 0, 0), costUSD: nil),
+    ], now: now, calendar: ClaudeActivity.utc, chartID: "a")
     var two = one
     two.computedAt = now.addingTimeInterval(1)
     let both = [UsageHistory.sharedAccount("codex"): one, id.uuidString.lowercased(): two]

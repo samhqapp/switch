@@ -197,41 +197,43 @@ struct UsageActivityCalendar: View {
   static let periodKey = "usageTokenPeriod"
   let rows: [CodexDailyUsageSnapshot]
   @ObservedObject var model: AccountViewModel
+  /// This account's own token history for the split bar (`accountSplit`), so it counts what the heatmap counts.
+  var split: ClaudeActivitySummary? = nil
+
+  /// The account's own token_usage summary when some day in it has a split. Nil hides the bar: the
+  /// all-accounts split already shows in the activity card below.
+  static func accountSplit(_ activity: [String: ClaudeActivitySummary], accountID: UUID) -> ClaudeActivitySummary? {
+    activity[accountID.uuidString.lowercased()].flatMap { $0.history.values.contains { TokenKind.isSplit($0.counts) } ? $0 : nil }
+  }
   @AppStorage(UsageActivityCalendar.periodKey) private var storedPeriod = CodexTokenPeriod.yearly.rawValue
   @State private var selectedDate: Date?
   @State private var projects: [CodexProjectDailyActivity] = []
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var period: CodexTokenPeriod {
-    get { CodexTokenPeriod(rawValue: storedPeriod) ?? .yearly }
-    nonmutating set { storedPeriod = newValue.rawValue }
-  }
+  private var period: CodexTokenPeriod { CodexTokenPeriod(rawValue: storedPeriod) ?? .yearly }
 
-  private var periodSelection: Binding<CodexTokenPeriod> {
-    Binding(get: { period }, set: { period = $0 })
+  private var splitTitle: String {
+    let name = switch period {
+    case .today, .yesterday: period.label
+    case .weekly: "Last 7 days"
+    case .monthly: "Last 30 days"
+    case .yearly: "Last 365 days"
+    }
+    return "\(name) by type"
   }
 
   var body: some View {
-    let endDate = period.dateRange(endingAt: Date())?.upperBound ?? Date()
+    let range = period.dateRange(endingAt: Date())
+    let endDate = range?.upperBound ?? Date()
     let days = UsagePresentation.activityDays(rows, endingAt: endDate, dayCount: period.dayCount)
     let maximumTokens = days.lazy.map(\.tokens).max() ?? 0
     let selectedDay = days.first { $0.date == selectedDate }
     let weeks = UsagePresentation.activityWeeks(for: days)
     VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
-      HStack(spacing: AIMTheme.rowSpacing) {
-        if let selectedDay {
-          Text(selectedDay.date.formatted(date: .abbreviated, time: .omitted))
-            .aimText(.secondary)
-          Text("\(UsagePresentation.exactTokens(selectedDay.tokens)) tokens")
-            .aimText(.body).monospacedDigit()
-        }
-        Spacer()
-        TokenPeriodPicker(selection: periodSelection)
-      }
       TokenStatistic(
         period: period,
         tokens: period.tokens(in: rows, endingAt: Date()),
-        price: model.apiPrice)
+        price: model.apiPrice, selected: selectedDay)
       if period.dayCount <= 7 {
         HStack(spacing: 6) {
           ForEach(days) { day in
@@ -257,6 +259,10 @@ struct UsageActivityCalendar: View {
             }
           }
         }
+      }
+      if let range, let counts = split?.counts(from: range.lowerBound, through: range.upperBound),
+         TokenKind.isSplit(counts) {
+        TokenSplitBar(title: splitTitle, counts: counts)
       }
       if !projects.isEmpty {
         VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
@@ -593,13 +599,15 @@ struct DottedUsageTrack: View {
   }
 }
 
-private struct TokenPeriodPicker: View {
-  @Binding var selection: CodexTokenPeriod
+/// The Daily activity period, in the card's title row. It shares the remembered period with the calendar.
+struct TokenPeriodPicker: View {
+  @AppStorage(UsageActivityCalendar.periodKey) private var stored = CodexTokenPeriod.yearly.rawValue
 
   var body: some View {
     // Five periods are too many for a segmented control, so they sit in a pop-up menu.
     AIMPopUp(
-      options: CodexTokenPeriod.allCases, selection: $selection,
+      options: CodexTokenPeriod.allCases,
+      selection: Binding(get: { CodexTokenPeriod(rawValue: stored) ?? .yearly }, set: { stored = $0.rawValue }),
       accessibilityLabel: "Token period", label: \.label)
   }
 }
@@ -608,6 +616,8 @@ private struct TokenStatistic: View {
   let period: CodexTokenPeriod
   let tokens: Int64
   let price: CodexAPIPrice?
+  /// The day picked in the calendar, shown on the right.
+  var selected: UsagePresentation.ActivityDay?
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: AIMTheme.rowSpacing) {
@@ -622,12 +632,18 @@ private struct TokenStatistic: View {
           .lineLimit(1)
           .help("≈\(UsagePresentation.formatCurrency(price.inputEquivalent(for: tokens))) API input rate")
       }
-      Spacer(minLength: 0)
+      Spacer(minLength: AIMTheme.rowSpacing)
+      if let selected {
+        Text(selected.date.formatted(date: .abbreviated, time: .omitted)).aimText(.secondary)
+        Text("\(UsagePresentation.exactTokens(selected.tokens)) tokens").aimText(.body).monospacedDigit()
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(period.label)
-    .accessibilityValue(detail)
+    .accessibilityValue(detail + (selected.map {
+      ". Selected \($0.date.formatted(date: .complete, time: .omitted)): \(UsagePresentation.exactTokens($0.tokens)) tokens"
+    } ?? ""))
     .help(detail)
   }
 

@@ -22,9 +22,12 @@ enum UsageChartPresentation {
   }
 
   /// Right side of the header: the exact value of the focused day, else the total.
-  static func headline(_ chart: UsageChart, selected: UsagePoint?) -> String {
-    if let selected { return "\(selected.label) · \(value(chart, selected.value))" }
-    return "Total \(value(chart, chart.total))"
+  /// With `cost` (the same days in dollars), token bars also name the day's or the total estimate.
+  static func headline(_ chart: UsageChart, selected: UsagePoint?, cost: UsageChart? = nil) -> String {
+    let head = selected.map { "\($0.label) · \(value(chart, $0.value))" } ?? "Total \(value(chart, chart.total))"
+    guard let cost else { return head }
+    let dollars = selected.map { day in cost.points.first { $0.label == day.label }?.value ?? 0 } ?? cost.total
+    return "\(head) tokens · ≈ \(cost.format(dollars))"
   }
 
   /// Minimal x axis: first, middle, and last day.
@@ -46,6 +49,10 @@ enum UsageChartPresentation {
 struct UsageChartView: View {
   let chart: UsageChart
   var height: CGFloat = 72
+  /// Set for token bars stacked by type: each point's split (nil for a total-only day).
+  var split: ((UsagePoint) -> TokenUsageCounts?)? = nil
+  /// The same days in dollars, named in the headline next to the tokens.
+  var cost: UsageChart? = nil
   @State private var hoveredLabel: String?
   @State private var keyIndex: Int?
   @FocusState private var focused: Bool
@@ -57,6 +64,16 @@ struct UsageChartView: View {
   }
 
   static let axisHeight: CGFloat = 14
+
+  /// The hovered day's tokens by type, for the tooltip and VoiceOver.
+  private func splitHelp(_ point: UsagePoint?) -> String {
+    guard let split else { return "" }
+    guard let point else { return "\(chart.title). Point at a day to see its split." }
+    guard let counts = split(point), TokenKind.isSplit(counts) else {
+      return "\(point.label): \(UsagePresentation.exactTokens(Int64(point.value))) tokens, no split reported."
+    }
+    return "\(point.label): \(TokenKind.detail(counts))."
+  }
 
   /// The first, middle, and last day under the bars. Charts gives an axis label only its own bar's
   /// width (about 10 pt in 30 bars), which cut "Sep 16" to "Sep…". These labels keep their natural
@@ -84,16 +101,25 @@ struct UsageChartView: View {
         Text(chart.title).aimText(.body).lineLimit(1)
           .help(chart.title)
         Spacer(minLength: AIMTheme.rowSpacing)
-        Text(UsageChartPresentation.headline(chart, selected: chosen))
+        Text(UsageChartPresentation.headline(chart, selected: chosen, cost: cost))
           .aimText(.secondary, tint: chosen == nil ? nil : .primary).monospacedDigit()
           .lineLimit(1)
-          .help(UsageChartPresentation.headline(chart, selected: chosen))
+          .help(UsageChartPresentation.headline(chart, selected: chosen, cost: cost))
       }
       Chart(chart.points, id: \.label) { point in
-        BarMark(x: .value("Day", point.label), y: .value(chart.unit, point.value))
-          .cornerRadius(1.5)
-          .foregroundStyle(AIMTheme.blue.opacity(chosen == nil || chosen?.label == point.label ? 1 : 0.4))
+        let opacity = chosen == nil || chosen?.label == point.label ? 1.0 : 0.4
+        if let split {
+          ForEach(TokenKind.segments(split(point), total: point.value), id: \.id) { part in
+            BarMark(x: .value("Day", point.label), y: .value(chart.unit, part.value))
+              .foregroundStyle(part.color.opacity(opacity))
+          }
+        } else {
+          BarMark(x: .value("Day", point.label), y: .value(chart.unit, point.value))
+            .cornerRadius(1.5)
+            .foregroundStyle(AIMTheme.blue.opacity(opacity))
+        }
       }
+      .help(splitHelp(chosen))
       // A hover does not start while the page scrolls.
       .chartXSelection(value: Binding(
         get: { hoveredLabel },
