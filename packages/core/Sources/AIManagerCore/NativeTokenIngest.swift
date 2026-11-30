@@ -34,7 +34,7 @@ extension UsageHistory {
             do { try await PiTokenIngest.ingest(sources.piSessions, into: ledger, now: now) } catch { failed.append("pi") }
         }
         if let folder = sources.antigravityConversations {
-            do { try await AntigravityTokenIngest.ingest(folder, into: ledger, now: now) }
+            do { try await AntigravityTokenIngest.ingest(folder, accounts: sources.antigravityAccounts, into: ledger, now: now) }
             catch { failed.append(AntigravityTokenIngest.provider) }
         }
         if let database = sources.copilotDatabase {

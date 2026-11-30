@@ -55,5 +55,12 @@ final class UsageHistorySourceListTests: XCTestCase {
         XCTAssertNotNil(live.claude)
         XCTAssertNotNil(live.pricing)
         XCTAssertEqual(live.grokSessions, root.appending(path: "user/.grok/sessions", directoryHint: .isDirectory))
+
+        var agy = account(.antigravityCLI)
+        agy.identity.email = "Owner@Example.com"
+        let named = UsageHistorySourceList.make(paths: paths(isolated: true), accounts: [agy, codex], historyAccounts: [],
+                                                ledger: nil, providerUsage: [:], environment: [:])
+        XCTAssertEqual(named.antigravityAccounts, ["owner@example.com": agy.id.uuidString.lowercased()],
+                       "Antigravity logs name an email; only Antigravity accounts are matched")
     }
 }

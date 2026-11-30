@@ -398,6 +398,8 @@ public struct UsageHistorySources: Sendable {
     /// Copilot CLI `session-store.db` (`CopilotTokenIngest.database`) and the saved account it belongs to, if known.
     public var copilotDatabase: URL?
     public var copilotAccountID: String?
+    /// Lowercase email -> lowercase id of each saved Antigravity CLI account.
+    public var antigravityAccounts: [String: String] = [:]
     /// Provider id -> lowercase ids of its saved accounts, for `UsageHistory.owner`.
     public var accounts: [String: [String]]
     public var charts: [ProviderChartSource]
