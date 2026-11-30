@@ -403,6 +403,7 @@ final class AccountViewModel: ObservableObject {
             #endif
             return
         }
+        if !hasLoaded { await manager.pruneUsageReads() }
         await perform(
             failure: "Couldn’t load accounts.",
             recovery: "Refresh after resolving any item shown in Backup."

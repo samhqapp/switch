@@ -11,6 +11,7 @@ extension AccountManager {
         var sourceCredentialDigest: String
         var usesLiveCredential: Bool
         var root: URL
+        var directoryLock: FileHandle
         var source: CodexAppServerSource
         var executable: URL
     }
@@ -24,7 +25,10 @@ extension AccountManager {
         let lease = try lock.withLock {
             try prepareUsageRead(accountID: accountID)
         }
-        defer { removeUsageRead(lease) }
+        defer {
+            removeUsageRead(at: lease.root)
+            try? lease.directoryLock.close()
+        }
 
         // ChatGPT's daily reports change slowly: read them at most once an hour per account.
         let last = codexHistory[accountID]
@@ -610,6 +614,33 @@ extension AccountManager {
         paths.applicationSupport.appending(path: "usage-reads", directoryHint: .isDirectory)
     }
 
+    public func pruneUsageReads(now: Date = Date()) {
+        let root = usageReadsURL
+        let rootType = try? fileManager.attributesOfItem(atPath: root.path)[.type] as? FileAttributeType
+        guard rootType == .typeDirectory,
+              let entries = try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        else { return }
+        let cutoff = now.addingTimeInterval(-7 * 24 * 60 * 60)
+        for entry in entries {
+            guard let attributes = try? fileManager.attributesOfItem(atPath: entry.path),
+                  let modified = attributes[.modificationDate] as? Date, modified <= cutoff,
+                  let directoryLock = lockUsageReadDirectory(entry) else { continue }
+            defer { try? directoryLock.close() }
+            removeUsageRead(at: entry)
+        }
+    }
+
+    // Lock the directory itself so taking a lease does not change its modification date.
+    private func lockUsageReadDirectory(_ url: URL) -> FileHandle? {
+        let descriptor = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            return nil
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
     private func prepareUsageRead(accountID: UUID) throws -> UsageReadLease {
         try ensureNoRecovery()
         let registry = try loadRegistry()
@@ -651,6 +682,9 @@ extension AccountManager {
         do {
             try CoreSupport.privateDirectory(usageReadsURL, fileManager: fileManager)
             try CoreSupport.privateDirectory(root, fileManager: fileManager)
+            guard let directoryLock = lockUsageReadDirectory(root) else {
+                throw AIManagerError.operationFailed("Could not lock the temporary usage read folder.")
+            }
             try CoreSupport.privateDirectory(home, fileManager: fileManager)
             let auth = home.appending(path: "auth.json")
             try CoreSupport.atomicWrite(authData, to: auth, fileManager: fileManager)
@@ -663,11 +697,12 @@ extension AccountManager {
                 sourceCredentialDigest: sourceCredentialDigest,
                 usesLiveCredential: usesLiveCredential,
                 root: root,
+                directoryLock: directoryLock,
                 source: .init(codexHome: home, authFile: auth),
                 executable: executable
             )
         } catch {
-            try? fileManager.removeItem(at: root)
+            removeUsageRead(at: root)
             throw error
         }
     }
@@ -726,9 +761,14 @@ extension AccountManager {
         }
     }
 
-    private func removeUsageRead(_ lease: UsageReadLease) {
-        guard CoreSupport.isContained(lease.root, by: usageReadsURL) else { return }
-        try? fileManager.removeItem(at: lease.root)
+    private func removeUsageRead(at root: URL) {
+        guard CoreSupport.isContained(root, by: usageReadsURL) else { return }
+        do {
+            try fileManager.removeItem(at: root)
+        } catch CocoaError.fileNoSuchFile {
+        } catch {
+            eventLog.record(.warn, area: "usage", event: "temporary_home_cleanup_failed", provider: "codex", dedupe: true)
+        }
     }
 
     func credentialFingerprintIfPresent(_ credential: URL) throws -> String? {

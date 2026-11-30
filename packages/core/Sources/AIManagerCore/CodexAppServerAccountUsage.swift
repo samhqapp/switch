@@ -525,17 +525,15 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
         process.standardError = FileHandle.nullDevice
         processBox.set(process)
         if processBox.isCancelled { throw CodexAppServerError.cancelled }
-        defer {
-            try? input.fileHandleForWriting.close()
-            processBox.stop()
-        }
         do { try process.run() } catch {
             throw CodexAppServerError.launchFailed("Could not start Codex app-server: \(error.localizedDescription)")
         }
-        if processBox.isCancelled {
+        defer {
+            try? input.fileHandleForWriting.close()
             processBox.stop()
-            throw CodexAppServerError.cancelled
+            process.waitUntilExit()
         }
+        if processBox.isCancelled { throw CodexAppServerError.cancelled }
 
         let deadline = Date().addingTimeInterval(limits.timeout)
         let readerDescriptor = output.fileHandleForReading.fileDescriptor
