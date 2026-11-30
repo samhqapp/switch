@@ -32,6 +32,9 @@ extension AIMTheme {
   /// from the top, so the last 36 pt row (text 10 pt from its bottom) takes 2 pt back to end 8 pt
   /// from the bottom edge, as the lint's top and bottom gaps must match.
   static let textRowsEndInset: CGFloat = -2
+  /// Form rows under a 28 pt header control (Daily activity's period menu): the control sits 8 pt
+  /// from the top, so the rows give back 6 of their 14 pt end inset.
+  static let headerControlRowsEndInset: CGFloat = -6
   static let sidebarWidth: CGFloat = 220
   static let topBarHeight: CGFloat = 52
   /// Push button heights: in cards, and in table rows.
@@ -425,12 +428,14 @@ struct AIMSection<Accessory: View, Content: View>: View {
   var accessory: Accessory
   var content: Content
   private let source: (file: StaticString, line: UInt)
+  private let bottomInset: CGFloat
 
   init(
-    _ title: String? = nil, file: StaticString = #fileID, line: UInt = #line,
+    _ title: String? = nil, bottomInset: CGFloat = 0, file: StaticString = #fileID, line: UInt = #line,
     @ViewBuilder accessory: () -> Accessory, @ViewBuilder content: () -> Content
   ) {
     self.title = title
+    self.bottomInset = bottomInset
     self.source = (file, line)
     self.accessory = accessory()
     self.content = content()
@@ -438,7 +443,7 @@ struct AIMSection<Accessory: View, Content: View>: View {
 
   var body: some View {
     AIMCard(
-      title: title, divider: title != nil, bottomInset: 0,
+      title: title, divider: title != nil, bottomInset: bottomInset,
       file: source.file, line: source.line, accessory: { accessory }
     ) {
       AIMRows(titled: title != nil) { content }
