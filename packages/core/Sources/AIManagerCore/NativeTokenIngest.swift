@@ -22,11 +22,23 @@ extension UsageHistory {
                 }
             } catch { failed.append(ProviderID.claudeCode.rawValue) }
         }
+        if let stats = sources.claudeStats {
+            do { try await NativeTokenIngest.claudeStats(stats, into: ledger, now: now) } catch { failed.append(ProviderID.claudeCode.rawValue) }
+        }
         if let root = sources.droidSessions {
-            do { try await NativeTokenIngest.droid(root, into: ledger, pricing: sources.pricing, now: now) } catch { failed.append(ProviderID.droid.rawValue) }
+            let live = sources.droidMissions.flatMap { DroidMissionOwners.load($0).activeSince }
+                .map { (account: $0.account.uuidString.lowercased(), since: $0.since) }
+            do { try await NativeTokenIngest.droid(root, into: ledger, pricing: sources.pricing, live: live, now: now) }
+            catch { failed.append(ProviderID.droid.rawValue) }
         }
         if let root = sources.grokSessions {
-            do { try await NativeTokenIngest.grok(root, into: ledger, now: now) } catch { failed.append(ProviderID.grokBuild.rawValue) }
+            do {
+                var owner: (account: String, since: Date)?
+                if let log = sources.grokLog {
+                    owner = try await NativeTokenIngest.grokOwner(log: log, users: sources.grokUsers, into: ledger, now: now)
+                }
+                try await NativeTokenIngest.grok(root, into: ledger, owner: owner, now: now)
+            } catch { failed.append(ProviderID.grokBuild.rawValue) }
         }
         do { try await ledger.pruneTokenSlots(before: Int64(floor(now.timeIntervalSince1970 / 86_400) - 1) * 96) }
         catch { failed.append("ledger") }
@@ -40,6 +52,10 @@ extension UsageHistory {
         if let database = sources.copilotDatabase {
             do { try await CopilotTokenIngest.ingest(database, accountID: sources.copilotAccountID, into: ledger, now: now) }
             catch { failed.append(CopilotTokenIngest.provider) }
+        }
+        if let folder = sources.openCodeData {
+            do { try await OpenCodeTokenIngest.ingest(folder, into: ledger, now: now) }
+            catch { failed.append(OpenCodeTokenIngest.provider) }
         }
         if !failed.isEmpty { throw NativeTokenIngestError(providers: failed) }
     }
@@ -244,22 +260,47 @@ enum NativeTokenIngest {
         Date(timeIntervalSince1970: (floor(now.timeIntervalSince1970 / 86_400) - Double(UsageHistory.windowDays - 1)) * 86_400)
     }
 
-    static func droid(_ root: URL, into ledger: CodexUsageStatisticsCache, pricing: ClaudeCostScanner.Pricing?, now: Date) async throws {
+    /// Which Factory organization a session started in and when its log was created, kept in the
+    /// cursor so unchanged sessions are not reopened.
+    private struct DroidOrigin: Codable, Equatable { var stamp: String; var org: String?; var born: Date? }
+
+    /// `live` is the saved account Switch made Droid's default, and since when (`droid-missions.json`).
+    /// When every session created since then names one organization, all of that organization's
+    /// sessions go to the account. Other organizations stay shared.
+    static func droid(_ root: URL, into ledger: CodexUsageStatisticsCache, pricing: ClaudeCostScanner.Pricing?,
+                      live: (account: String, since: Date)? = nil, now: Date) async throws {
         let provider = ProviderID.droid.rawValue
         let known = try await ledger.tokenCursors(provider: provider)
         let (found, walkFailure) = try files(root, since: since(now), maximum: DroidUsage.maxFileBytes) { $0.hasSuffix(".settings.json") }
         var failure = walkFailure
         let sessions = Dictionary(grouping: found) { String($0.url.lastPathComponent.dropLast(".settings.json".count)) }
-        var rates: ModelRateTable?
+        var origins: [String: (file: File, origin: DroidOrigin)] = [:]
         for (id, copies) in sessions {
-            do {
             guard let file = copies.max(by: { ($0.modified, $0.url.path) < ($1.modified, $1.url.path) }) else { continue }
-            let source = "native:session:" + id
             let log = file.url.deletingLastPathComponent().appending(path: id + ".jsonl")
-            let meta = try? log.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let meta = try? log.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .creationDateKey])
             let projectStamp = "\(file.url.path)\u{0}\(meta?.fileSize ?? -1)\u{0}\(meta?.contentModificationDate?.timeIntervalSince1970 ?? -1)"
+            let stamp = CoreSupport.digest(Data(projectStamp.utf8))
+            if let state = known["native:session:" + id]?.state, let old = try? JSONDecoder().decode(DroidOrigin.self, from: state),
+               old.stamp == stamp {
+                origins[id] = (file, old)
+            } else {
+                origins[id] = (file, DroidOrigin(stamp: stamp, org: DroidUsage.organization(log: log), born: meta?.creationDate))
+            }
+        }
+        var owners: [String: String] = [:]
+        if let live {
+            let orgs = Set(origins.values.filter { ($0.origin.born ?? .distantPast) >= live.since }.compactMap(\.origin.org))
+            if orgs.count == 1, let org = orgs.first { owners[org] = live.account }
+        }
+        var rates: ModelRateTable?
+        for (id, entry) in origins {
+            do {
+            let file = entry.file, source = "native:session:" + id
+            let account = entry.origin.org.flatMap { owners[$0] }
             let cursor = TokenUsageCursor(size: Int64(file.size), modified: file.modified, offset: Int64(file.size),
-                version: version, boundary: CoreSupport.digest(Data(projectStamp.utf8)))
+                version: version, boundary: account.map { entry.origin.stamp + ":" + $0 } ?? entry.origin.stamp,
+                state: try data(entry.origin))
             guard known[source] != cursor else { continue }
             var rows: [TokenUsageRow] = []
             if let session = try DroidUsage.ledgerSession(file.url, modified: file.modified) {
@@ -270,7 +311,7 @@ enum NativeTokenIngest {
                     sessionID: session.id, start: file.modified)]
             }
             try file.check()
-            let update = TokenUsageSourceUpdate(accountID: nil, source: source, rows: rows, cursor: cursor, previous: known[source])
+            let update = TokenUsageSourceUpdate(accountID: account, source: source, rows: rows, cursor: cursor, previous: known[source])
             guard try await ledger.replaceTokenUsage(provider: provider, updates: [update], observedAt: now)
             else { throw AIManagerError.sourceChanged }
             } catch { failure = error }
@@ -278,9 +319,96 @@ enum NativeTokenIngest {
         if let failure { throw failure }
     }
 
-    private struct GrokState: Codable { var digest: NativeLogDigest; var project: String }
+    static let statsPrefix = "native:stats-cache:"
 
-    static func grok(_ root: URL, into ledger: CodexUsageStatisticsCache, now: Date) async throws {
+    /// Claude Code's `stats-cache.json` keeps per-model daily totals (`dailyModelTokens`) after its logs
+    /// are deleted. A day no Claude log row covers gets those totals, total only and shared. Once a log
+    /// covers the day, the backfill for it is removed.
+    static func claudeStats(_ url: URL, into ledger: CodexUsageStatisticsCache, now: Date) async throws {
+        let provider = ProviderID.claudeCode.rawValue
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
+              let modified = values.contentModificationDate else { return }
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        let start = ClaudeCostScanner.utcDayName(Int(floor(since(now).timeIntervalSince1970 / 86_400)))
+        var days: [String: [String: Int64]] = [:]
+        for entry in object?["dailyModelTokens"] as? [[String: Any]] ?? [] {
+            guard let day = entry["date"] as? String, day.count == 10, day >= start,
+                  let models = entry["tokensByModel"] as? [String: Any] else { continue }
+            for (model, value) in models {
+                if let number = value as? NSNumber, !JSON.isBoolean(number), number.int64Value > 0 {
+                    days[day, default: [:]][model, default: 0] += number.int64Value
+                }
+            }
+        }
+        let known = try await ledger.tokenCursors(provider: provider, includingState: false)
+        let covered = try await ledger.tokenSourceDays(provider: provider)
+            .filter { !$0.key.hasPrefix(statsPrefix) }.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        var updates: [TokenUsageSourceUpdate] = []
+        for (day, models) in days {
+            let source = statsPrefix + day, previous = known[source]
+            let rows = covered.contains(day) ? [] : models.sorted { $0.key < $1.key }.map { model, tokens in
+                TokenUsageRow(day: day, model: model, counts: .init(total: tokens), coverage: coverage(.init(total: tokens), "stats-cache"))
+            }
+            let digest = CoreSupport.digest(try data(rows.map { [$0.model ?? "", String($0.counts.total ?? 0)] }))
+            let cursor = TokenUsageCursor(size: rows.reduce(0) { $0 + ($1.counts.total ?? 0) }, modified: modified, offset: 0,
+                                          version: version, boundary: digest)
+            if previous == nil && rows.isEmpty { continue }
+            guard previous?.boundary != cursor.boundary else { continue }
+            updates.append(.init(accountID: nil, source: source, rows: rows, cursor: cursor, previous: previous))
+        }
+        guard try await ledger.replaceTokenUsage(provider: provider, updates: updates, observedAt: now)
+        else { throw AIManagerError.sourceChanged }
+    }
+
+    private struct GrokState: Codable {
+        var digest: NativeLogDigest
+        var project: String
+        /// The file's earliest turn, and the account its rows were saved under.
+        var first: Date?
+        var account: String?
+    }
+
+    /// The Grok user ids that `~/.grok/logs/unified.jsonl` showed signed in, and the first time it did.
+    /// Kept in a ledger cursor, so a rotated log keeps the evidence.
+    private struct GrokLogin: Codable { var digest: NativeLogDigest; var first: Date?; var users: [String] }
+
+    /// The saved account a Grok Build turn belongs to: the log showed exactly one user id and it is that
+    /// account's. Turns before the first sign-in line stay shared, since nothing shows who ran them.
+    static func grokOwner(log: URL, users: [String: String], into ledger: CodexUsageStatisticsCache, now: Date) async throws
+        -> (account: String, since: Date)? {
+        let provider = ProviderID.grokBuild.rawValue, source = "native:grok-login"
+        let old = try await ledger.tokenCursor(provider: provider, source: source)
+        var login = old?.state.flatMap { try? JSONDecoder().decode(GrokLogin.self, from: $0) }
+        // A fresh URL: resource values are cached per URL instance.
+        if let values = try? URL(fileURLWithPath: log.path).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+           let size = values.fileSize, let modified = values.contentModificationDate,
+           old?.size != Int64(size) || old?.modified != modified {
+            var resume: NativeLogReader.Resume?
+            if let old, let login, old.size <= size, try NativeLogReader.boundary(log, offset: Int(old.offset)) == old.boundary {
+                resume = (Int(old.size), Int(old.offset), login.digest)
+            }
+            var first = login?.first, found = Set(login?.users ?? [])
+            let marker = Data("user_info check".utf8)
+            let result = try NativeLogReader.read(log, size: size, resume: resume, limit: size) { line, _ in
+                guard line.range(of: marker) != nil, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                      object["msg"] as? String == "auth init user_info check",
+                      let user = (object["ctx"] as? [String: Any])?["user_id"] as? String, !user.isEmpty,
+                      let time = (object["ts"] as? String).flatMap({ UsageHistory.firstEventDate($0 + ":0") }) else { return }
+                found.insert(user)
+                first = min(first ?? time, time)
+            }
+            login = GrokLogin(digest: result.digest, first: first, users: found.sorted())
+            let cursor = TokenUsageCursor(size: Int64(size), modified: modified, offset: Int64(result.offset), version: version,
+                boundary: try NativeLogReader.boundary(log, offset: result.offset), state: try data(login))
+            _ = try await ledger.replaceTokenUsage(provider: provider, updates: [.init(accountID: nil, source: source, rows: [],
+                cursor: cursor, previous: old)], observedAt: now)
+        }
+        guard let login, let first = login.first, login.users.count == 1, let account = users[login.users[0]] else { return nil }
+        return (account, first)
+    }
+
+    static func grok(_ root: URL, into ledger: CodexUsageStatisticsCache, owner: (account: String, since: Date)? = nil,
+                     now: Date) async throws {
         let provider = ProviderID.grokBuild.rawValue
         let known = try await ledger.tokenCursors(provider: provider)
         let (found, walkFailure) = try files(root, since: since(now), maximum: 199_999_999) { $0 == "updates.jsonl" }
@@ -288,6 +416,10 @@ enum NativeTokenIngest {
         let rootPath = root.resolvingSymlinksInPath().path
         let marker = Data("turn_completed".utf8)
         let firstQuarter = Int64(floor(now.timeIntervalSince1970 / 86_400) - 1) * 96
+        func account(_ first: Date?) -> String? {
+            guard let owner, let first, first >= owner.since else { return nil }
+            return owner.account
+        }
         for file in found {
             do {
             let path = file.url.path, source = filePrefix + path
@@ -295,14 +427,19 @@ enum NativeTokenIngest {
             let project = raw.removingPercentEncoding ?? raw
             let old = known[source]
             let state = old?.state.flatMap { try? JSONDecoder().decode(GrokState.self, from: $0) }
-            if let old, old.version == version, state?.project == project, old.size == Int64(file.size), old.modified == file.modified { continue }
+            // A state saved before owners were known has no `first`; read it once more to learn it.
+            let sameOwner = state.map { (owner == nil || $0.first != nil) && account($0.first) == $0.account } ?? false
+            if let old, old.version == version, state?.project == project, sameOwner, old.size == Int64(file.size),
+               old.modified == file.modified { continue }
             var resume: NativeLogReader.Resume?
-            if let old, let state, old.version == version, state.project == project, old.size < file.size,
+            if let old, let state, old.version == version, state.project == project, sameOwner, old.size < file.size,
                old.offset >= 0, old.offset <= old.size, try NativeLogReader.boundary(file.url, offset: Int(old.offset)) == old.boundary {
                 resume = (Int(old.size), Int(old.offset), state.digest)
             }
             var rows: [TokenUsageRow] = [], seen = Set<String>()
-            let result = try NativeLogReader.read(file.url, size: file.size, resume: resume, limit: file.size) { line, offset in
+            func read() throws -> (offset: Int, digest: NativeLogDigest) {
+            rows = []; seen = []
+            return try NativeLogReader.read(file.url, size: file.size, resume: resume, limit: file.size) { line, offset in
                 guard line.range(of: marker) != nil else { return }
                 let object = try JSONSerialization.jsonObject(with: line)
                 for turn in GrokBuildUsage.turns(JSON(object)) {
@@ -321,11 +458,22 @@ enum NativeTokenIngest {
                     }
                 }
             }
+            }
+            var result = try read()
+            // A file with no turns yet keeps `distantFuture`, so it is not reread on every scan.
+            var first = ([resume == nil ? nil : state?.first] + rows.map(\.start)).compactMap { $0 }.min() ?? .distantFuture
+            if resume != nil, account(first) != state?.account {
+                // An appended turn older than the first sign-in moves the whole file back to shared.
+                resume = nil
+                result = try read()
+                first = rows.compactMap(\.start).min() ?? .distantFuture
+            }
             let cursor = TokenUsageCursor(size: Int64(file.size), modified: file.modified, offset: Int64(result.offset),
                 version: version, boundary: try NativeLogReader.boundary(file.url, offset: result.offset),
-                state: try data(GrokState(digest: result.digest, project: project)))
+                state: try data(GrokState(digest: result.digest, project: project, first: first, account: account(first))))
             try file.check()
-            let update = TokenUsageSourceUpdate(accountID: nil, source: source, rows: rows, cursor: cursor, previous: old, append: resume != nil)
+            let update = TokenUsageSourceUpdate(accountID: account(first), source: source, rows: rows, cursor: cursor,
+                                                previous: old, append: resume != nil)
             guard try await ledger.replaceTokenUsage(provider: provider, updates: [update], observedAt: now)
             else { throw AIManagerError.sourceChanged }
             } catch { failure = error }

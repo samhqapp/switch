@@ -163,15 +163,23 @@ public enum DroidUsage {
     /// The first line of the paired `.jsonl` holds `cwd`; only its first 64 KB are read. Without it,
     /// the folder name (the path with `/` written as `-`) stands in.
     private static func project(log: URL) throws -> String {
+        if let cwd = try header(log: log)?["cwd"] as? String, !cwd.isEmpty { return cwd }
+        return projectFolder(log)
+    }
+
+    /// The Factory organization the session was started in, from the same first line.
+    static func organization(log: URL) -> String? {
+        (try? header(log: log))?["organizationId"] as? String
+    }
+
+    private static func header(log: URL) throws -> [String: Any]? {
         let handle = try FileHandle(forReadingFrom: log)
         defer { try? handle.close() }
-        if let head = try handle.read(upToCount: 65_536),
-           let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first,
-           let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-           object["type"] as? String == "session_start", let cwd = object["cwd"] as? String, !cwd.isEmpty {
-            return cwd
-        }
-        return projectFolder(log)
+        guard let head = try handle.read(upToCount: 65_536),
+              let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first,
+              let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+              object["type"] as? String == "session_start" else { return nil }
+        return object
     }
 
     private static func projectFolder(_ file: URL) -> String {

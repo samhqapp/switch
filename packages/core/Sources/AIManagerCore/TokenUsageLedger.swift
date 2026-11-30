@@ -216,6 +216,21 @@ extension CodexUsageStatisticsCache {
         }
     }
 
+    /// Source -> the UTC days it holds day rows for. Backfills use it to skip what a log already counted.
+    public func tokenSourceDays(provider: String) throws -> [String: Set<String>] {
+        guard let activityDatabaseURL else { return [:] }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(db, "SELECT DISTINCT source,day FROM token_usage WHERE provider=? AND quarter=-1")
+            defer { sqlite3_finalize(q) }
+            Self.bind(provider, to: q, at: 1)
+            var result: [String: Set<String>] = [:]
+            try Self.readRows(db, q) {
+                if let source = Self.text(q, column: 0), let day = Self.text(q, column: 1) { result[source, default: []].insert(day) }
+            }
+            return result
+        }
+    }
+
     static func saveCursor(_ db: OpaquePointer, provider: String, source: String, cursor: TokenUsageCursor) throws {
         guard !source.isEmpty, !source.utf8.contains(0), source.utf8.count <= 16_384, cursor.size >= 0,
             (0...cursor.size).contains(cursor.offset), cursor.version > 0, cursor.version <= Int32.max,

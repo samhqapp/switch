@@ -18,8 +18,15 @@ public enum UsageHistorySourceList {
         // Droid folders are synthetic, so they are read.
         let grok = paths.grokHome.appending(path: "sessions", directoryHint: .isDirectory)
         if paths.allowsRead(grok) { sources.grokSessions = grok }
+        let grokLog = paths.grokHome.appending(path: "logs/unified.jsonl")
+        if paths.allowsRead(grokLog) { sources.grokLog = grokLog }
+        let grokUsers = accounts.filter { $0.identity.providerID == .grokBuild }
+            .compactMap { account in account.identity.userID.map { ($0, account.id.uuidString.lowercased()) } }
+        // A user id saved under two accounts names neither.
+        sources.grokUsers = Dictionary(grokUsers, uniquingKeysWith: { _, _ in "" }).filter { !$0.value.isEmpty }
         let droid = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         if paths.allowsRead(droid) { sources.droidSessions = droid }
+        sources.droidMissions = support.appending(path: "droid-missions.json")
         sources.piSessions = PiTokenIngest.sessionDirectories(paths: paths, environment: environment)
         let antigravity = AntigravityTokenIngest.conversationsFolder(home: paths.userHome)
         if paths.allowsRead(antigravity) { sources.antigravityConversations = antigravity }
@@ -33,6 +40,8 @@ public enum UsageHistorySourceList {
             account.identity.providerID == .antigravityCLI
                 ? account.identity.email.map { ($0.lowercased(), account.id.uuidString.lowercased()) } : nil
         }, uniquingKeysWith: min)
+        let openCode = OpenCodeTokenIngest.dataFolder(home: paths.userHome, environment: environment)
+        if paths.allowsRead(openCode) { sources.openCodeData = openCode }
         if paths.isolationRoot == nil {
             let rates = pricing ?? ClaudePricingSource(cacheURL: support.appending(path: "cache/model-pricing.json")).loader()
             sources.pricing = rates
@@ -40,6 +49,7 @@ public enum UsageHistorySourceList {
                 rootProvider: { ClaudeCostScanner.defaultRoots(environment: environment, home: paths.userHome) },
                 cacheURL: ClaudeCostScanner.cacheURL(in: support), pricing: rates)
             sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
+            sources.claudeStats = paths.userHome.appending(path: ".claude/stats-cache.json")
         }
         let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]
         sources.charts = accounts.filter { !scanned.contains($0.identity.providerID) }.flatMap { account in

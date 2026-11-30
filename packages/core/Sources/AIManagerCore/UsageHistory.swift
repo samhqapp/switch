@@ -388,10 +388,17 @@ public struct UsageHistorySources: Sendable {
     /// Claude profile id -> its config folder. A log is attributed to a profile only when its real
     /// path lies inside that folder, which is not the case for profiles that link to shared history.
     public var claudeHomes: [String: URL]
+    /// Claude Code `stats-cache.json`: daily totals for days whose logs are gone.
+    public var claudeStats: URL?
     /// Grok Build `sessions` folder.
     public var grokSessions: URL?
+    /// Grok Build `logs/unified.jsonl`, whose sign-in lines name the user, and user id -> saved account id.
+    public var grokLog: URL?
+    public var grokUsers: [String: String] = [:]
     /// Droid `sessions` folder (`DroidUsage.sessionsFolder`).
     public var droidSessions: URL?
+    /// Switch's `droid-missions.json`: which saved Droid account is live, and since when.
+    public var droidMissions: URL?
     public var piSessions: [URL]
     /// Antigravity CLI `conversations` folder (`AntigravityTokenIngest.conversationsFolder`).
     public var antigravityConversations: URL?
@@ -400,6 +407,8 @@ public struct UsageHistorySources: Sendable {
     public var copilotAccountID: String?
     /// Lowercase email -> lowercase id of each saved Antigravity CLI account.
     public var antigravityAccounts: [String: String] = [:]
+    /// OpenCode data folder holding `opencode*.db` (`OpenCodeTokenIngest.dataFolder`).
+    public var openCodeData: URL?
     /// Provider id -> lowercase ids of its saved accounts, for `UsageHistory.owner`.
     public var accounts: [String: [String]]
     public var charts: [ProviderChartSource]
