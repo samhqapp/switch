@@ -1,6 +1,20 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.12 shows more token history, finds your signed-in tools by itself, and works
+quietly in the background.
+
+- Signed-in tools show up by themselves. No import step.
+- Activity cards show a token split bar, stacked daily bars, and a Yearly view you pick
+  in the card title.
+- More token history: Copilot CLI, Antigravity per account, OpenCode, Droid per account,
+  and older Codex history.
+- Background work shows only a small spinner in the menu bar. No more pop-ups.
+- Switch no longer starts Droid while you are signed out of it.
+- Notices are plain and show once per restart.
+- The Active accounts count is right again.
+- The first history scan is lighter on your Mac.
+
 Switch 3.11 updates itself, uses much less memory, and shows token history for every
 provider.
 
