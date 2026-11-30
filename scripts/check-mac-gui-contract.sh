@@ -113,6 +113,10 @@ if ! rg -q 'AIMSidebar\(' "$window_source" || ! rg -q 'NSVisualEffectView' "$par
   exit 1
 fi
 
+# No check may show a window or activate the app: only HiddenHarness orders windows in.
+bash "$repo_root/scripts/check-mac-gui-hidden.sh" --self-test
+bash "$repo_root/scripts/check-mac-gui-hidden.sh"
+
 "$repo_root/scripts/build-mac-gui-acceptance.sh"
 acceptance_domain="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_path/Contents/Info.plist")"
 

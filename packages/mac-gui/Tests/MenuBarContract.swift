@@ -1123,8 +1123,8 @@ enum PopoverMotionCheck {
     let hostingController = NSHostingController(rootView: MenuBarPopover(store: store))
     hostingController.sizingOptions = []
     let host = hostingController.view
-    // A clear, click-through window on the main display: a display link only ticks for a window
-    // on a screen. It never becomes key, so it takes no focus.
+    // A clear, click-through window made on the main display, so its display link follows that
+    // display's refresh; HiddenHarness then parks it off screen. It never becomes key.
     let window = NSWindow(contentRect: NSRect(origin: NSScreen.main?.frame.origin ?? .zero, size: size),
       styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -1135,7 +1135,7 @@ enum PopoverMotionCheck {
     if AppearanceOverride.mode == "dark" { window.appearance = NSAppearance(named: .darkAqua) }
     else if AppearanceOverride.mode == "light" { window.appearance = NSAppearance(named: .aqua) }
     print("POPOVER_PROBE appearance=\(window.effectiveAppearance.name.rawValue)")
-    window.orderBack(nil)
+    HiddenHarness.orderIn(window)
     store.clockView = host
     store.animatesLayout = true
     let refresh = Double(NSScreen.main?.maximumFramesPerSecond ?? 60)
@@ -1282,7 +1282,7 @@ enum ServiceInteractionCheck {
     window.acceptsMouseMovedEvents = true
     window.contentViewController = controller
     window.setContentSize(size)
-    window.orderBack(nil)
+    HiddenHarness.orderIn(window)
     defer { window.close() }
 
     func safety() throws {
@@ -1494,6 +1494,7 @@ enum ServiceInteractionCheck {
 private enum MenuBarContractRunner {
   @MainActor static func main() async {
     NSApplication.shared.setActivationPolicy(.prohibited)
+    HiddenHarness.install()
     let failures = await AIManagerMenuBarContract.failures()
     for failure in failures { print("MENU_BAR_CONTRACT_FAIL: \(failure)") }
     if failures.isEmpty { print("MENU_BAR_CONTRACT_PASS") }

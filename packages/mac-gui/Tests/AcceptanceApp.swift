@@ -457,7 +457,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             canChangeAccounts: { [weak self] in self?.model.isBusy == false },
             refreshNow: { AIManagerNativeContract.menuRefreshCalls += 1 },
             activateApplication: {
-                if !AcceptanceConfiguration.contractOnly && !WindowContractRun.active { NSApp.activate(ignoringOtherApps: true) }
+                if !AcceptanceConfiguration.contractOnly && !WindowContractRun.active { HiddenHarness.activate() }
             }
         )
         self.menuController = menuController
@@ -475,7 +475,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.windowController?.present()
-                NSApp.activate(ignoringOtherApps: true)
+                HiddenHarness.activate()
             }
         }
         let statusItemController = AIManagerStatusItemController(
@@ -483,7 +483,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             actions: MenuBarPopoverActions(
                 openMainWindow: {
                     controller.present()
-                    NSApp.activate(ignoringOtherApps: true)
+                    HiddenHarness.activate()
                 },
                 switchAccount: { [weak self] accountID in
                     guard let self else { return }
@@ -1067,7 +1067,8 @@ enum AIManagerMacGUIAcceptanceApp {
             instanceLock = lock
         }
         let application = NSApplication.shared
-        if AcceptanceConfiguration.contractOnly { setbuf(stdout, nil) }
+        // A contract run is a check: nothing it opens may show. Only the interactive Preview shows its window.
+        if AcceptanceConfiguration.contractOnly { setbuf(stdout, nil); HiddenHarness.install() }
         let delegate = AcceptanceAppDelegate()
         application.setActivationPolicy(AcceptanceConfiguration.contractOnly ? .accessory : .regular)
         application.delegate = delegate
@@ -1538,7 +1539,7 @@ enum SearchPreviewDriver {
             if parts.count == 2 {
                 // A hidden window is ordered in, see-through, only while the menu is open, then put back.
                 let (hidden, alpha) = (!window.isVisible, window.alphaValue)
-                if hidden { window.alphaValue = 0; window.orderFrontRegardless() }
+                if hidden { window.alphaValue = 0; HiddenHarness.orderIn(window) }
                 let point = NSPoint(x: parts[0], y: view.bounds.height - parts[1])
                 if let event = NSEvent.mouseEvent(
                     with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -1594,7 +1595,7 @@ enum SearchPreviewDriver {
         let inPage = AIMHostingView.visible(in: window.contentView!).map { hit.isDescendant(of: $0) } ?? false
         print("SEARCH_CLICK_HIT \(type(of: hit)) inPageHost=\(inPage)")
         // An ordered-out window ignores the pointer. Order it in fully transparent, without activating the app.
-        if !window.isVisible { window.alphaValue = 0; window.orderFrontRegardless() }
+        if !window.isVisible { window.alphaValue = 0; HiddenHarness.orderIn(window) }
         for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
             if let event = NSEvent.mouseEvent(
                 with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
