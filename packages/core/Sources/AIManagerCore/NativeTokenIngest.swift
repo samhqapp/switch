@@ -37,6 +37,10 @@ extension UsageHistory {
             do { try await AntigravityTokenIngest.ingest(folder, into: ledger, now: now) }
             catch { failed.append(AntigravityTokenIngest.provider) }
         }
+        if let database = sources.copilotDatabase {
+            do { try await CopilotTokenIngest.ingest(database, accountID: sources.copilotAccountID, into: ledger, now: now) }
+            catch { failed.append(CopilotTokenIngest.provider) }
+        }
         if !failed.isEmpty { throw NativeTokenIngestError(providers: failed) }
     }
 }
