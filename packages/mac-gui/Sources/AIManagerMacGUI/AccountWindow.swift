@@ -109,9 +109,6 @@ final class AIManagerWindowController<Content: View>: NSWindowController, NSWind
 
   init(title: String, rootView: Content, placementDefaults: UserDefaults = .standard) {
     self.placementDefaults = placementDefaults
-    AccountViewModel.presentDroidConfirm = { message, action in
-      AIMAppSheetPresenter.confirm(message: message, action: action, providerID: .droid)
-    }
     let defaultSize = AIManagerWindow.defaultSize
     let window = AIManagerWindow(
       contentRect: NSRect(origin: .zero, size: defaultSize),
@@ -359,17 +356,15 @@ struct AccountWindow: View {
         applyAppearance(to: window)
       }
     )
-    .onAppear { AIManagerBrand.installApplicationIcon(dark: themeOverride.map { $0 == .dark }) }
     .onChange(of: dark) { _, _ in
       if let window = target.window { applyAppearance(to: window) }
     }
-    .onChange(of: appearanceMode) { _, _ in
+    #if AI_MANAGER_PREVIEW
+    .onChange(of: appearanceMode, initial: true) { _, _ in
       AIManagerBrand.installApplicationIcon(dark: themeOverride.map { $0 == .dark })
     }
-    .onReceive(NotificationCenter.default.publisher(for: AIManagerNavigation.request)) { notification in
-      guard let requestedPage = notification.object as? AIManagerPage else { return }
-      show(requestedPage)
-    }
+    #endif
+    .onReceive(AIManagerNavigation.request.pages, perform: show)
     .onReceive(NotificationCenter.default.publisher(for: AIManagerNavigation.focusSearch)) { _ in
       searchFocused = true
     }
@@ -379,15 +374,12 @@ struct AccountWindow: View {
     }
     .onChange(of: maintenanceSection, initial: true) { _, tab in AIMPlace.visibleMaintenance = tab }
     .onChange(of: page, initial: true) { _, shown in AIMPlace.visiblePage = shown }
-    .task(id: model.hasLoaded, priority: .utility) {
-      if model.hasLoaded { await model.watchActivity() }
-    }
   }
 
   private func show(_ next: AIManagerPage) {
     page = next
     UserDefaults.standard.set(next.rawValue, forKey: AIMPlace.lastPageKey)
-    NotificationCenter.default.post(name: AIManagerNavigation.didShowPage, object: next)
+    AIManagerNavigation.didShowPage.post(next)
   }
 
   private var pageView: some View {
@@ -576,8 +568,7 @@ struct AIMAddAccountButton: View {
     .disabled(disabled)
     .help(Self.title)
     .accessibilityLabel(Self.title)
-    .onReceive(NotificationCenter.default.publisher(for: AIManagerNavigation.didShowPage)) { note in
-      guard let shown = note.object as? AIManagerPage else { return }
+    .onReceive(AIManagerNavigation.didShowPage.pages) { shown in
       DispatchQueue.main.async {
         withAnimation(reduceMotion ? nil : Self.motion) { wide = shown == .accounts }
       }
@@ -620,7 +611,7 @@ struct AIMVisitedPageHost: NSViewRepresentable {
   }
 
   func makeNSView(context: Context) -> Container {
-    let container = Container()
+    let container = AIMConstraintNoticeStop.supported ? LocalConstraintContainer() : Container()
     container.identifier = NSUserInterfaceItemIdentifier("visited-page-host")
     return container
   }
@@ -644,10 +635,20 @@ struct AIMVisitedPageHost: NSViewRepresentable {
         .ignoresSafeArea()
         .disabled(!active).allowsHitTesting(active).accessibilityHidden(!active))
     }
-    container.needsLayout = true
   }
 
-  final class Container: NSView {
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: Container, context: Context) -> CGSize? {
+    proposal.replacingUnspecifiedDimensions()
+  }
+
+  private final class LocalConstraintContainer: Container {
+    private lazy var noticeStop = AIMConstraintNoticeStop(self)
+
+    @objc(_informContainerThatSubviewsNeedUpdateConstraints)
+    func informContainerThatSubviewsNeedUpdateConstraints() { noticeStop.run(for: Container.self) }
+  }
+
+  class Container: NSView {
     private var hosts: [AIManagerPage: AIMHostingView] = [:]
     private var inputs: [AIManagerPage: Inputs] = [:]
     private(set) var current: AIManagerPage?
@@ -655,13 +656,6 @@ struct AIMVisitedPageHost: NSViewRepresentable {
     private var prewarmed: Set<AIManagerPage> = []
     private var latestInputs: Inputs?
     private var warming = false
-
-    /// Fills its space whatever the page inside needs (the hosts use autoresizing, frame = bounds): the
-    /// notice from a page host stops here instead of making the window root measure every page.
-    @objc(_informContainerThatSubviewsNeedUpdateConstraints)
-    func informContainerThatSubviewsNeedUpdateConstraints() { noticeStop.run() }
-
-    private lazy var noticeStop = AIMConstraintNoticeStop(self)
 
     /// The search drop-down is SwiftUI content over this view; a click on it must reach the window's own hosting view.
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -672,6 +666,7 @@ struct AIMVisitedPageHost: NSViewRepresentable {
     func show(_ page: AIManagerPage, inputs next: Inputs, root: @escaping (AIManagerPage, Bool) -> AnyView) {
       makePage = root
       latestInputs = next
+      if !warming { needsLayout = true }
       let host: AIMHostingView
       if let existing = hosts[page] {
         host = existing
@@ -695,14 +690,13 @@ struct AIMVisitedPageHost: NSViewRepresentable {
         previous.removeFromSuperview()
       }
       current = page
-      host.setAccessibilityHidden(false)
-      host.frame = bounds
+      if host.frame != bounds { host.frame = bounds }
       addSubview(host)
     }
 
     override func layout() {
       super.layout()
-      if let current { hosts[current]?.frame = bounds }
+      if let current, let host = hosts[current], host.frame != bounds { host.frame = bounds }
       if !warming, bounds.width > 0, bounds.height > 0 {
         warming = true
         scheduleWarmPage()
@@ -737,6 +731,7 @@ struct AIMVisitedPageHost: NSViewRepresentable {
         host.cacheDisplay(in: host.bounds, to: bitmap)
       }
       host.removeFromSuperview()
+      host.setAccessibilityHidden(false)
       host.frame = bounds
       scheduleWarmPage()
     }

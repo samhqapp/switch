@@ -1705,12 +1705,8 @@ enum AIManagerNativeContract {
     var failures: [String] = []
     var shownPages: [AIManagerPage] = []
     let startPage = UserDefaults.standard.string(forKey: AIMPlace.lastPageKey).flatMap(AIManagerPage.init(rawValue:))
-    let observer = NotificationCenter.default.addObserver(
-      forName: AIManagerNavigation.didShowPage, object: nil, queue: .main
-    ) { notification in
-      if let page = notification.object as? AIManagerPage { shownPages.append(page) }
-    }
-    defer { NotificationCenter.default.removeObserver(observer) }
+    let observer = AIManagerNavigation.didShowPage.pages.sink { shownPages.append($0) }
+    defer { observer.cancel() }
 
     window.orderOut(nil)
     let settings = mainMenu.item(withTitle: mainMenu.items[0].title)?.submenu?.item(withTitle: "Settings…")
@@ -1736,7 +1732,7 @@ enum AIManagerNativeContract {
       if shownPages.last != page { failures.append("View > \(page.rawValue) did not navigate") }
     }
     // An open Preview reruns this check on account changes; leave it on the page the owner was on.
-    if let startPage { NotificationCenter.default.post(name: AIManagerNavigation.request, object: startPage) }
+    if let startPage { AIManagerNavigation.request.post(startPage) }
     return failures
   }
 
@@ -2128,7 +2124,7 @@ enum AIManagerNativeContract {
     let page = AIMPlace.visiblePage
     let failures = pageFreezeSequenceRun(steps: steps, seed: seed)
     if let page {
-      NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+      AIManagerNavigation.request.post(page)
       RunLoop.main.run(until: Date().addingTimeInterval(0.2))
     }
     return failures
@@ -2191,7 +2187,7 @@ enum AIManagerNativeContract {
     // a disabled Add button draws dimmed. First learn both looks (and where the button is) on every page.
     spin(0.2)
     for page in AIManagerPage.allCases {
-      NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+      AIManagerNavigation.request.post(page)
       model.isBusy = false
       spin(0.1)
       spin(0.05)
@@ -2226,7 +2222,7 @@ enum AIManagerNativeContract {
       case 0, 1:
         wantedPage = AIManagerPage.allCases[random.below(AIManagerPage.allCases.count)]
         log.append("page:\(wantedPage.rawValue)")
-        NotificationCenter.default.post(name: AIManagerNavigation.request, object: wantedPage)
+        AIManagerNavigation.request.post(wantedPage)
       case 2:
         let id = accounts.isEmpty ? nil : accounts[random.below(accounts.count)].id
         log.append("account")

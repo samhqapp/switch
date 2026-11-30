@@ -65,7 +65,7 @@ enum AppSearch {
 
   /// Shows a page through the window's own navigation, so the search text stays.
   static func open(_ page: AIManagerPage) {
-    NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+    AIManagerNavigation.request.post(page)
   }
 
   @MainActor static func open(_ account: AccountRecord, in model: AccountViewModel) {

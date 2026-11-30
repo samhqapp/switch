@@ -610,7 +610,8 @@ struct AIMAppKitPage<Content: View>: NSViewRepresentable {
     let model = context.coordinator
     model.name = name
     model.gutter = AIMTheme.pageMargin
-    let view = AIMPageScrollView(model: model)
+    let view = AIMConstraintNoticeStop.supported
+      ? AIMLocalConstraintScrollView(model: model) : AIMPageScrollView(model: model)
     update(view, context)
     return view
   }
@@ -654,6 +655,13 @@ struct AIMAppKitPage<Content: View>: NSViewRepresentable {
 /// the notice from reaching it. Revisit when a macOS update breaks it (the scroll-cost check then shows
 /// `stopped/step` at 0 and a measure again), or when a public API for a self-sized platform view exists.
 @MainActor final class AIMConstraintNoticeStop {
+  // Probe AppKit itself. Our subclasses implement this selector even if AppKit removes it.
+  static let supported: Bool = {
+    #if AI_MANAGER_PREVIEW
+    if CommandLine.arguments.contains("--public-layout-only") { return false }
+    #endif
+    return NSView.instancesRespond(to: NSSelectorFromString("_informContainerThatSubviewsNeedUpdateConstraints"))
+  }()
   #if AI_MANAGER_PREVIEW
   /// Notices stopped, by view class, for the scroll cost check.
   nonisolated(unsafe) static var stopped: [String: Int] = [:]
@@ -663,9 +671,9 @@ struct AIMAppKitPage<Content: View>: NSViewRepresentable {
 
   init(_ view: NSView) { self.view = view }
 
-  func run() {
+  func run(for baseClass: NSView.Type) {
     #if AI_MANAGER_PREVIEW
-    if let view { Self.stopped[String(describing: type(of: view)), default: 0] += 1 }
+    Self.stopped[String(describing: baseClass), default: 0] += 1
     #endif
     guard !pending else { return }
     pending = true
@@ -684,7 +692,7 @@ private struct AIMPageHeightKey: PreferenceKey {
 }
 
 /// The page cache's whole environment, for the scroll hosts inside a cached page.
-final class AIMEnvironmentBox: @unchecked Sendable {
+@MainActor final class AIMEnvironmentBox {
   let values: EnvironmentValues
   init(_ values: EnvironmentValues) { self.values = values }
 }
@@ -715,7 +723,7 @@ private struct AIMPageSourceView: View {
 /// flipped document that is the page host, at the clip width and the content's height. The height
 /// comes out of the page's own layout pass as a preference: the host does no size tracking of its
 /// own, and a hover update that moves no card costs no measure.
-final class AIMPageScrollView: NSScrollView {
+class AIMPageScrollView: NSScrollView {
   struct RootKey: Equatable {
     let environment: AIMHostedEnvironment.Snapshot
     let base: ObjectIdentifier?
@@ -775,13 +783,6 @@ final class AIMPageScrollView: NSScrollView {
 
   nonisolated(unsafe) static var heightChanges = 0
 
-  /// Its size never depends on its content (see `AIMConstraintNoticeStop`): the scroll frame notice from
-  /// the page host stops here instead of reaching SwiftUI's platform view host.
-  @objc(_informContainerThatSubviewsNeedUpdateConstraints)
-  func informContainerThatSubviewsNeedUpdateConstraints() { noticeStop.run() }
-
-  private lazy var noticeStop = AIMConstraintNoticeStop(self)
-
   private func heightChanged(_ height: CGFloat) {
     guard abs(height - contentHeight) > 0.01 else { return }
     contentHeight = height
@@ -809,6 +810,13 @@ final class AIMPageScrollView: NSScrollView {
       model.attach(self)
     }
   }
+}
+
+private final class AIMLocalConstraintScrollView: AIMPageScrollView {
+  private lazy var noticeStop = AIMConstraintNoticeStop(self)
+
+  @objc(_informContainerThatSubviewsNeedUpdateConstraints)
+  func informContainerThatSubviewsNeedUpdateConstraints() { noticeStop.run(for: AIMPageScrollView.self) }
 }
 
 private struct AIMPageNameKey: EnvironmentKey { static let defaultValue = "" }

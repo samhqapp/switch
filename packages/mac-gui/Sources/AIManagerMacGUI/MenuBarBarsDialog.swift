@@ -122,7 +122,7 @@ struct MenuBarBarsSheet: View {
     .frame(width: 440)
     .fixedSize(horizontal: false, vertical: true)
     .background(AIMTheme.page)
-    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+    .onDefaultsChange(for: [MenuBarBarPreferences.key(provider)]) {
       let stored = MenuBarBarPreferences.choices(for: provider)
       if stored != choices { choices = stored }
     }

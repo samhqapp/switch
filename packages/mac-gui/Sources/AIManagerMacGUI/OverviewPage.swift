@@ -266,7 +266,7 @@ struct OverviewPage: View {
   init(
     model: AccountViewModel,
     navigate: @escaping (AIManagerPage) -> Void = { page in
-      NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+      AIManagerNavigation.request.post(page)
     }
   ) {
     self.model = model

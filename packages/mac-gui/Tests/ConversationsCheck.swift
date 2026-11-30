@@ -580,7 +580,7 @@ private final class WheelTestDocument: NSView {
     let (window, hosting) = host(AccountWindow(model: model, initialPageIndex: 0),
       size: NSSize(width: 1200, height: 900), dark: false)
     func select(_ page: AIManagerPage) async {
-      NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+      AIManagerNavigation.request.post(page)
       _ = await waitUntil { AIMPlace.visiblePage == page }
       hosting.layoutSubtreeIfNeeded()
       await pause(300)
@@ -639,7 +639,7 @@ private final class WheelTestDocument: NSView {
       controller?.window?.contentView?.layoutSubtreeIfNeeded()
       // The app posts a page request right after building a new window; it must arrive.
       let target: AIManagerPage = hides ? .settings : .maintenance
-      NotificationCenter.default.post(name: AIManagerNavigation.request, object: target)
+      AIManagerNavigation.request.post(target)
       if !(await waitUntil(timeout: 3) {
         controller?.window?.contentView?.layoutSubtreeIfNeeded()
         return AIMPlace.visiblePage == target
@@ -673,7 +673,7 @@ private final class WheelTestDocument: NSView {
     if let name = PreviewArguments.value("profile-page"), let target = AIManagerPage(rawValue: name) {
       for _ in 0..<40 {
         for page in [target, AIManagerPage.overview] {
-          NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+          AIManagerNavigation.request.post(page)
           let start = CFAbsoluteTimeGetCurrent()
           while AIMPlace.visiblePage != page, CFAbsoluteTimeGetCurrent() - start < 3 {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.001))
@@ -700,7 +700,7 @@ private final class WheelTestDocument: NSView {
         // for the click with a short busy thread, and the unwarmed (cold) median is printed beside it.
         if warmed { await warmCPU() }
         let start = CFAbsoluteTimeGetCurrent()
-        NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+        AIManagerNavigation.request.post(page)
         while AIMPlace.visiblePage != page, CFAbsoluteTimeGetCurrent() - start < 3 {
           RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.001))
         }
@@ -777,7 +777,7 @@ private final class WheelTestDocument: NSView {
     let route: [AIManagerPage] = [.settings, .conversations, .accounts, .maintenance, .overview, .conversations, .settings]
     for target in route + route {
       let before = shownPage()
-      NotificationCenter.default.post(name: AIManagerNavigation.request, object: target)
+      AIManagerNavigation.request.post(target)
       let start = CFAbsoluteTimeGetCurrent()
       var frames = 0
       var settled = false
@@ -898,7 +898,7 @@ private final class WheelTestDocument: NSView {
       let (window, hosting) = host(AccountWindow(model: model, initialPageIndex: 0),
         size: NSSize(width: 1200, height: 900), dark: dark)
       func select(_ page: AIManagerPage) async {
-        NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+        AIManagerNavigation.request.post(page)
         _ = await waitUntil { AIMPlace.visiblePage == page }
         hosting.layoutSubtreeIfNeeded()
         await pause(500)

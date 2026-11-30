@@ -1607,7 +1607,7 @@ struct AccountsTableCard: View {
           .accessibilityLabel("Accounts")
       }
     }
-    .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+    .onDefaultsChange(for: MenuBarChanges.serviceKeys) {
       let order = MenuBarServicePreferences.order()
       let hidden = MenuBarServicePreferences.hiddenServices()
       let hiddenRows = MenuBarServicePreferences.hiddenAccounts()

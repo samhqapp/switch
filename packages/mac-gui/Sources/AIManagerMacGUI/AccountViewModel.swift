@@ -201,9 +201,8 @@ final class AccountViewModel: ObservableObject {
         didSet { rebuildAccountPresentations() }
     }
     @Published private(set) var accountWindows: [UUID: [UsageWindow]] = [:]
-    private var presentationPreferences: AnyCancellable?
+    private var presentationPreferences = Set<AnyCancellable>()
     private var presentationHiddenRows: [UUID: String] = [:]
-    private var presentationPrivacyMode = EmailPrivacy.isPrivacyMode()
     /// Last good incident of each provider that has a saved account. Empty when status checks are off.
     @Published private(set) var providerStatus: [ProviderID: ProviderStatusEntry] = [:]
     /// Local Claude Code usage across all profiles, from the log scan.
@@ -340,23 +339,25 @@ final class AccountViewModel: ObservableObject {
     }
 
     private func watchPresentationPreferences() {
-        presentationPreferences = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                let privacy = EmailPrivacy.isPrivacyMode()
-                if privacy != self.presentationPrivacyMode {
-                    self.presentationPrivacyMode = privacy
-                    self.objectWillChange.send()
-                }
-                let hidden = self.hiddenPresentationRows()
-                if hidden != self.presentationHiddenRows { self.rebuildAccountPresentations() }
-            }
+        DefaultsChanges.publisher(for: [EmailPrivacy.privacyModeKey, EmailPrivacy.key, EmailPrivacy.domainsKey])
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &presentationPreferences)
+        $status
+            .map { Set(($0?.accounts ?? []).map { Self.hiddenRowsKey($0.id) }) }
+            .removeDuplicates()
+            .map { DefaultsChanges.publisher(for: $0) }
+            .switchToLatest()
+            .sink { [weak self] in self?.rebuildAccountPresentations() }
+            .store(in: &presentationPreferences)
+    }
+
+    private static func hiddenRowsKey(_ id: UUID) -> String {
+        "hiddenUsageRows.\(id.uuidString)"
     }
 
     private func hiddenPresentationRows() -> [UUID: String] {
         Dictionary(uniqueKeysWithValues: (status?.accounts ?? []).map {
-            ($0.id, UserDefaults.standard.string(forKey: "hiddenUsageRows.\($0.id.uuidString)") ?? "")
+            ($0.id, UserDefaults.standard.string(forKey: Self.hiddenRowsKey($0.id)) ?? "")
         })
     }
 
@@ -907,13 +908,13 @@ final class AccountViewModel: ObservableObject {
     }
 
     /// Shows a Droid confirm as the app's sheet on the main window; nil when no main window is open.
-    /// The window code sets it, so this file builds without the views.
-    static var presentDroidConfirm: (@MainActor (String, String) async -> Bool?)?
+    /// The app supplies the presenter at launch, so this model also builds without the views.
+    var presentDroidConfirm: (@MainActor (String, String) async -> Bool?)?
 
     private func confirmDroidAction(_ message: String, action: String) async -> Bool {
         if let droidConfirmation { return droidConfirmation(message, action) }
         guard paths.isolationRoot == nil else { return false }
-        if let present = Self.presentDroidConfirm, let answer = await present(message, action) { return answer }
+        if let presentDroidConfirm, let answer = await presentDroidConfirm(message, action) { return answer }
         let alert = NSAlert()
         alert.messageText = message
         alert.addButton(withTitle: "Cancel")

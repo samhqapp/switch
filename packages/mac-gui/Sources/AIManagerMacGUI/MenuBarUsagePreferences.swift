@@ -1,5 +1,50 @@
 import Foundation
 import AIManagerCore
+import Combine
+import SwitchAppModel
+
+@MainActor
+enum MenuBarChanges {
+  static let serviceKeys: Set<String> = [MenuBarServicePreferences.orderKey, MenuBarServicePreferences.hiddenKey,
+    MenuBarServicePreferences.hiddenAccountsKey]
+
+  static func accountKeys(_ accounts: [AccountRecord]) -> Set<String> {
+    var keys: Set<String> = [EmailPrivacy.key, EmailPrivacy.domainsKey, EmailPrivacy.privacyModeKey,
+      MenuBarUsagePreferences.defaultKey, MenuBarTokenPeriod.preferenceKey, UsageReminder.scopeKey,
+      UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey]
+    for account in accounts {
+      keys.insert(MenuBarBarPreferences.key(account.identity.providerID))
+      keys.insert(MenuBarUsagePreferences.overrideKey(for: account.id))
+      keys.insert(HiddenUsageRows.key(for: account.id))
+    }
+    return keys
+  }
+
+  static func publisher(
+    status: Published<ManagerStatus?>.Publisher,
+    usage: Published<[UUID: CodexAccountUsageSnapshot]>.Publisher,
+    daily: Published<[UUID: [CodexDailyUsageSnapshot]]>.Publisher,
+    providers: Published<[UUID: ProviderUsageState]>.Publisher,
+    price: Published<CodexAPIPrice?>.Publisher,
+    defaults: UserDefaults = .standard
+  ) -> AnyPublisher<Void, Never> {
+    let preferenceChanges = status
+      .map { accountKeys($0?.accounts ?? []).union(serviceKeys).union([
+        MenuBarServicePreferences.onePerServiceKey, UsagePercentagePreferences.showsUsedKey
+      ]) }
+      .removeDuplicates()
+      .map { DefaultsChanges.publisher(for: $0, in: defaults) }
+      .switchToLatest()
+    func changes<Value: Equatable>(_ values: Published<Value>.Publisher) -> AnyPublisher<Void, Never> {
+      values.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
+    }
+    return Publishers.MergeMany([changes(status), changes(usage),
+      changes(daily), changes(providers), changes(price),
+      preferenceChanges.eraseToAnyPublisher()])
+      .debounce(for: .milliseconds(75), scheduler: DispatchQueue.main)
+      .eraseToAnyPublisher()
+  }
+}
 
 enum MenuBarServicePreferences {
   static let orderKey = "menuBarServiceOrder"

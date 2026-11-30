@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# --shell-only checks row agreement, page switching and window lifetime completely offscreen.
 
 set -euo pipefail
 
@@ -23,7 +24,9 @@ cleanup() {
 # EXIT also runs after a failed check (set -e or an explicit exit 1).
 trap cleanup EXIT
 # Removed test defaults suites still leave an empty plist (cfprefsd writes it later); clear old ones.
-find "$HOME/Library/Preferences" -maxdepth 1 -name 'switch-*-????????-????-????-????-????????????.plist' -mmin +10 -delete 2>/dev/null || true
+if [[ "${1:-}" != --shell-only ]]; then
+  find "$HOME/Library/Preferences" -maxdepth 1 -name 'switch-*-????????-????-????-????-????????????.plist' -mmin +10 -delete 2>/dev/null || true
+fi
 
 # The type ramp is five roles (AIMTextRole). No hardcoded sizes or removed font helpers.
 # A hit here fails the contract before the app is built.
@@ -112,6 +115,21 @@ fi
 
 "$repo_root/scripts/build-mac-gui-acceptance.sh"
 acceptance_domain="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_path/Contents/Info.plist")"
+
+if [[ "${1:-}" == --shell-only ]]; then
+  mkdir -p "$test_root/home" "$test_root/codex" "$test_root/manager" "$test_root/tmp" "$test_root/artifacts"
+  (
+    export HOME="$test_root/home" CFFIXED_USER_HOME="$test_root/home" CODEX_HOME="$test_root/codex"
+    export AI_MANAGER_ROOT="$test_root/manager" AI_MANAGER_ORCA_ACCOUNTS_ROOT="$test_root/manager/orca-accounts"
+    export AI_MANAGER_CODEX_EXECUTABLE=/usr/bin/false AI_MANAGER_ACCEPTANCE_ARTIFACTS="$test_root/artifacts"
+    export TMPDIR="$test_root/tmp"
+    "$executable" --contract-only --menu-bar-rows-only
+    "$executable" --contract-only --conversations-check --page-switch-only
+    "$executable" --contract-only --conversations-check --memory-only
+  )
+  printf '%s\n' 'MAC_GUI_CONTRACT_PASS app shell'
+  exit 0
+fi
 
 run_root="$test_root/service-interaction"
 mkdir -p "$run_root/home" "$run_root/codex-home" "$run_root/manager" "$run_root/tmp" "$run_root/artifacts"
