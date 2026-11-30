@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$repo_root/scripts/gate-stamp.sh"
+gate_begin lint
+# A fresh clone has no lintapple yet; mirror.mjs runs it with npx --no-install.
+[[ -d "$repo_root/packages/mac-gui/ui-lint/node_modules" ]] || npm ci --prefix "$repo_root/packages/mac-gui/ui-lint"
 # Every run builds in its own folder, so parallel runs never share objects or run state.
 lint_root=${AI_MANAGER_BUILD_PATH:-/Volumes/External1TB/data/_custom/orca/workspaces/switch/switch-build}
 mkdir -p "$lint_root"
@@ -116,4 +120,5 @@ for appearance in light dark; do
     if (( result > status )); then status=$result; fi
   done
 done
+(( status )) || gate_pass
 exit "$status"
