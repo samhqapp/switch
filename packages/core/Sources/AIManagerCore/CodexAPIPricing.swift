@@ -124,6 +124,8 @@ public actor CodexAPIPricingResolver {
     private let cacheURL: URL
     private let now: @Sendable () -> Date
     private let fetch: Fetch
+    /// Prices already read from the cache file; a new modification date or size clears them.
+    private var memo: (signature: PricingCatalogCache.Signature, prices: [String: CodexAPIPrice?])?
 
     public init(
         cacheURL: URL,
@@ -143,12 +145,9 @@ public actor CodexAPIPricingResolver {
     }
 
     public func price(for model: String) async throws -> CodexAPIPrice? {
-        let cached = try? Data(contentsOf: cacheURL, options: [.mappedIfSafe])
-        let modified = try? cacheURL.resourceValues(forKeys: [.contentModificationDateKey])
-            .contentModificationDate
-        if let cached, let modified,
-           now().timeIntervalSince(modified) < Self.cacheTTL,
-           let price = Self.price(in: cached, model: model) {
+        let signature = PricingCatalogCache.signature(cacheURL)
+        if let signature, now().timeIntervalSince(signature.modified) < Self.cacheTTL,
+           let price = cachedPrice(model, signature: signature) {
             return price
         }
         do {
@@ -157,10 +156,21 @@ public actor CodexAPIPricingResolver {
             try? store(data)
             return price
         } catch {
-            if let cached, let price = Self.price(in: cached, model: model) { return price }
+            if let signature, let price = cachedPrice(model, signature: signature) { return price }
             if let price = CodexRequestPricing.listPrice(model) { return price }
             throw error
         }
+    }
+
+    /// Parses the 5 MB cache file at most once per model and file version.
+    private func cachedPrice(_ model: String, signature: PricingCatalogCache.Signature) -> CodexAPIPrice? {
+        if memo?.signature != signature { memo = (signature, [:]) }
+        if let hit = memo?.prices[model] { return hit }
+        let price = (try? Data(contentsOf: cacheURL, options: [.mappedIfSafe])).flatMap {
+            Self.price(in: $0, model: model)
+        }
+        memo?.prices[model] = .some(price)
+        return price
     }
 
     public nonisolated static func configuredModel(in data: Data) -> String? {

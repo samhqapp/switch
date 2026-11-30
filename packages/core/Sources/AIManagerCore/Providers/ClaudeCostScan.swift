@@ -82,6 +82,41 @@ public struct ModelRate: Codable, Equatable, Sendable {
     }
 }
 
+/// The parsed LiteLLM catalogue of each cache file, shared by every pricing source in the process.
+/// The 5 MB file is parsed again only when its modification date or size changes.
+enum PricingCatalogCache {
+    struct Signature: Equatable, Sendable {
+        let modified: Date
+        let size: Int
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var entries: [String: (signature: Signature, rates: [String: ModelRate])] = [:]
+
+    /// Read from the file system each time: `URL.resourceValues` can return cached values.
+    static func signature(_ url: URL) -> Signature? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attributes[.modificationDate] as? Date,
+              let size = (attributes[.size] as? NSNumber)?.intValue else { return nil }
+        return Signature(modified: modified, size: size)
+    }
+
+    static func rates(at url: URL) -> [String: ModelRate]? {
+        guard let signature = signature(url) else { return nil }
+        if let hit = lock.withLock({ entries[url.path] }), hit.signature == signature { return hit.rates }
+        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
+        let rates = ModelRate.catalog(from: data)
+        lock.withLock { entries[url.path] = (signature, rates) }
+        return rates
+    }
+
+    /// Seeds the cache after a fetch wrote the file, so no source parses it again.
+    static func remember(_ rates: [String: ModelRate], at url: URL) {
+        guard let signature = signature(url) else { return }
+        lock.withLock { entries[url.path] = (signature, rates) }
+    }
+}
+
 /// Model name lookup over a catalog: exact, then the same name without provider prefix, date
 /// suffix and version noise, then the longest key that matches at word boundaries.
 struct ModelRateTable {
@@ -189,26 +224,25 @@ public actor ClaudePricingSource {
     private func catalogRates() async -> [String: ModelRate] {
         let current = now()
         if let loaded, current.timeIntervalSince(loaded.at) < CodexAPIPricingResolver.cacheTTL { return loaded.rates }
-        let disk = try? Data(contentsOf: cacheURL, options: [.mappedIfSafe])
-        let modified = (try? cacheURL.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate
-        if let disk, let modified, current.timeIntervalSince(modified) < CodexAPIPricingResolver.cacheTTL {
-            let parsed = ModelRate.catalog(from: disk)
-            if !parsed.isEmpty { return remember(parsed, at: current) }
+        let modified = PricingCatalogCache.signature(cacheURL)?.modified
+        if let modified, current.timeIntervalSince(modified) < CodexAPIPricingResolver.cacheTTL,
+           let parsed = PricingCatalogCache.rates(at: cacheURL), !parsed.isEmpty {
+            return remember(parsed, at: current)
         }
         if let failedAt, current.timeIntervalSince(failedAt) < Self.retryAfter {
-            return loaded?.rates ?? disk.map(ModelRate.catalog(from:)) ?? [:]
+            return loaded?.rates ?? PricingCatalogCache.rates(at: cacheURL) ?? [:]
         }
         do {
             let data = try await fetch(CodexAPIPricingResolver.catalogURL)
             let parsed = ModelRate.catalog(from: data)
             guard !parsed.isEmpty else { throw URLError(.cannotParseResponse) }
             store(data)
+            PricingCatalogCache.remember(parsed, at: cacheURL)
             failedAt = nil
             return remember(parsed, at: current)
         } catch {
             failedAt = current
-            return loaded?.rates ?? disk.map(ModelRate.catalog(from:)) ?? [:]
+            return loaded?.rates ?? PricingCatalogCache.rates(at: cacheURL) ?? [:]
         }
     }
 
