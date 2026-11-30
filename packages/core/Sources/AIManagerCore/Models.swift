@@ -551,6 +551,8 @@ public struct RecoveryOperation: Identifiable, Codable, Equatable, Sendable {
     public var registryCredentialDigest: String?
     public var previousAccount: AccountRecord?
     public var setsDefaultAccount: Bool?
+    // Only a normal completion records the identity of an internal, disposable backup.
+    var retainedBackupDirectoryID: String?
 
     public init(id: UUID, kind: String, phase: RecoveryPhase, source: URL, destination: URL, backup: URL, expectedDigest: String? = nil, touchedItems: [RecoveryItem]? = nil, previousDigest: String? = nil, registryAccountID: UUID? = nil, previousDefaultAccountID: UUID? = nil, registryCredentialDigest: String? = nil, previousAccount: AccountRecord? = nil, setsDefaultAccount: Bool? = nil) {
         self.id = id

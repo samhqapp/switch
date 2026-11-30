@@ -70,7 +70,8 @@ public enum CLIRestartOutcome: Equatable, Sendable {
 }
 
 public struct CLIRestartOptions: Sendable {
-    public var pollInterval: TimeInterval = 3
+    /// Fallback when a process or transcript cannot be watched.
+    public var pollInterval: TimeInterval = 30
     /// Give up waiting for an idle turn after this long (2 hours).
     public var deadline: TimeInterval = 7200
     /// SIGKILL follows SIGTERM only after this long.
@@ -78,7 +79,7 @@ public struct CLIRestartOptions: Sendable {
     /// Sent as the resume prompt only when a limit cut the last turn short. Empty sends none.
     public var resumeMessage = AutoSwitch.defaultResumeMessage
 
-    public init(pollInterval: TimeInterval = 3, deadline: TimeInterval = 7200, killGrace: TimeInterval = 5,
+    public init(pollInterval: TimeInterval = 30, deadline: TimeInterval = 7200, killGrace: TimeInterval = 5,
                 resumeMessage: String = AutoSwitch.defaultResumeMessage) {
         self.pollInterval = pollInterval
         self.deadline = deadline
@@ -181,6 +182,57 @@ public enum CLITranscript {
 
 // MARK: - Discovery and restart
 
+private final class CLIActivityWatch {
+    let changes: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    private let queue = DispatchQueue(label: "switch.cli-activity", qos: .utility)
+    private let exit: DispatchSourceProcess
+    private let wakeup: DispatchSourceTimer
+    private let quiet: DispatchSourceTimer
+    private var file: DispatchSourceFileSystemObject?
+
+    init(pid: Int32) {
+        let stream = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        changes = stream.stream
+        continuation = stream.continuation
+        exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+        wakeup = DispatchSource.makeTimerSource(queue: queue)
+        quiet = DispatchSource.makeTimerSource(queue: queue)
+        exit.setEventHandler { stream.continuation.finish() }
+        wakeup.setEventHandler { stream.continuation.yield() }
+        quiet.setEventHandler { stream.continuation.yield() }
+        exit.activate()
+        wakeup.activate()
+        quiet.activate()
+    }
+
+    func observeFile(_ url: URL) {
+        file?.cancel()
+        file = nil
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .extend, .rename, .delete, .revoke], queue: queue)
+        // A burst of transcript writes gets one read after the writer goes quiet.
+        source.setEventHandler { [quiet] in quiet.schedule(deadline: .now() + .milliseconds(500)) }
+        source.setCancelHandler { close(fd) }
+        file = source
+        source.activate()
+    }
+
+    func wake(at date: Date) {
+        wakeup.schedule(wallDeadline: .now() + max(0, date.timeIntervalSinceNow))
+    }
+
+    func cancel() {
+        file?.cancel()
+        exit.cancel()
+        quiet.cancel()
+        wakeup.cancel()
+        continuation.finish()
+    }
+}
+
 public enum RunningCLIs {
     // MARK: Which processes count
 
@@ -227,16 +279,21 @@ public enum RunningCLIs {
     /// `requireTTY` is false only in tests: a real interactive CLI always has a terminal.
     /// `claudeConfigFilter` receives each Claude Code profile folder and keeps the ones on the old account.
     public static func find(
-        claudeDefaultConfig: URL, requireTTY: Bool = true,
+        claudeDefaultConfig: URL, requireTTY: Bool = true, tool requestedTool: CLITool? = nil,
         claudeConfigFilter: (String) -> Bool = { _ in true }
     ) -> [RunningCLI] {
+        let candidates = processes(requireTTY: requireTTY).compactMap { row -> (pid: Int32, command: String, tool: CLITool)? in
+            guard row.pid != getpid(), let tool = interactiveTool(argv: row.argv),
+                  requestedTool == nil || tool == requestedTool else { return nil }
+            return (row.pid, row.command, tool)
+        }
+        let paths = CodexWriterProbe.discoveryPaths(pids: candidates.compactMap { $0.tool == .codex ? $0.pid : nil })
         var found: [RunningCLI] = []
-        for (pid, command, argv) in processes(requireTTY: requireTTY) where pid != getpid() {
-            guard let tool = interactiveTool(argv: argv) else { continue }
+        for (pid, command, tool) in candidates {
             let args = procArgs(pid: pid)
             switch tool {
             case .codex:
-                guard var cli = codexSession(pid: pid, command: command) else { continue }
+                guard var cli = codexSession(pid: pid, command: command, paths: paths[pid] ?? []) else { continue }
                 cli.flags = args.flatMap { flags(tool: .codex, argv: $0.argv, sessionID: cli.sessionID) }
                 found.append(cli)
             case .claude:
@@ -262,8 +319,8 @@ public enum RunningCLIs {
     }
 
     /// Codex keeps its rollout open; its first line holds the session id and cwd.
-    private static func codexSession(pid: Int32, command: String) -> RunningCLI? {
-        guard let url = try? CodexWriterProbe.openPaths(pid: pid).first(where: { path in
+    private static func codexSession(pid: Int32, command: String, paths: [URL]) -> RunningCLI? {
+        guard let url = paths.first(where: { path in
             let name = path.lastPathComponent
             return path.path.contains("/sessions/") && name.hasPrefix("rollout-") && name.hasSuffix(".jsonl")
         }) else { return nil }
@@ -387,18 +444,35 @@ public enum RunningCLIs {
     ) async -> CLIRestartOutcome {
         guard let flags = cli.flags else { return .unsupportedOptions }
         let end = Date().addingTimeInterval(options.deadline)
-        var idleReads = 0
+        let watch = CLIActivityWatch(pid: cli.pid)
+        defer { watch.cancel() }
+        var changes = watch.changes.makeAsyncIterator()
+        var fallback = Date.distantPast
+        var confirmIdle: Date?
         while Date() < end, !Task.isCancelled {
-            guard commandLine(pid: cli.pid) == cli.command else { return .exited }
-            if case .idle = turnState(of: cli) { idleReads += 1 } else { idleReads = 0 }
-            if idleReads >= 2, case .idle(let cut) = turnState(of: cli) {
-                guard stop(cli, grace: options.killGrace) else { return .leftRunning }
-                let message = options.resumeMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-                let prompt = cut && !message.isEmpty ? message : nil
-                let resume = CLIResume(tool: cli.tool, sessionID: cli.sessionID, cwd: cli.cwd, flags: flags, prompt: prompt)
-                return await launch(resume) ? .relaunched : .launchFailed
+            if Date() >= fallback {
+                guard commandLine(pid: cli.pid) == cli.command else { return .exited }
+                fallback = Date().addingTimeInterval(options.pollInterval)
             }
-            try? await Task.sleep(for: .seconds(options.pollInterval))
+            // Arm before reading to cover writes during the read and reopen a replaced transcript.
+            watch.observeFile(cli.transcript)
+            if case .working = turnState(of: cli) {
+                confirmIdle = nil
+            } else if let due = confirmIdle, Date() >= due {
+                guard commandLine(pid: cli.pid) == cli.command else { return .exited }
+                if case .idle(let cut) = turnState(of: cli) {
+                    guard stop(cli, grace: options.killGrace, before: end) else { return .leftRunning }
+                    let message = options.resumeMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let prompt = cut && !message.isEmpty ? message : nil
+                    let resume = CLIResume(tool: cli.tool, sessionID: cli.sessionID, cwd: cli.cwd, flags: flags, prompt: prompt)
+                    return await launch(resume) ? .relaunched : .launchFailed
+                }
+                confirmIdle = nil
+            } else if confirmIdle == nil {
+                confirmIdle = Date().addingTimeInterval(min(3, options.pollInterval))
+            }
+            watch.wake(at: min(end, fallback, confirmIdle ?? .distantFuture))
+            guard await changes.next() != nil else { return Task.isCancelled ? .leftRunning : .exited }
         }
         return .leftRunning
     }
@@ -409,8 +483,8 @@ public enum RunningCLIs {
 
     /// SIGTERM, then SIGKILL after `grace` seconds if still alive. Signals only the exact process
     /// found at discovery. False when it could not be stopped or is no longer that process.
-    static func stop(_ cli: RunningCLI, grace: TimeInterval) -> Bool {
-        guard commandLine(pid: cli.pid) == cli.command else { return false }
+    static func stop(_ cli: RunningCLI, grace: TimeInterval, before deadline: Date) -> Bool {
+        guard commandLine(pid: cli.pid) == cli.command, !Task.isCancelled, Date() < deadline else { return false }
         kill(cli.pid, SIGTERM)
         let end = Date().addingTimeInterval(grace)
         while Date() < end {

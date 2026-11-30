@@ -68,13 +68,35 @@ enum CodexWriterProbe {
     }
 
     static func openPaths(pid: Int32) throws -> [URL] {
-        let (status, data) = try output("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", String(pid), "-F0n"])
+        let (status, paths) = try listOpenPaths([pid])
         guard status == 0 else { throw probeError() }
-        return data.split(separator: 0).compactMap { field in
-            guard field.first == 110, let path = String(data: field.dropFirst(), encoding: .utf8),
-                  isAbsolutePath(path) else { return nil }
-            return URL(fileURLWithPath: path)
+        return paths[pid] ?? []
+    }
+
+    /// Discovery can use the remaining PIDs when one exits while lsof is running.
+    static func discoveryPaths(pids: [Int32]) -> [Int32: [URL]] {
+        guard !pids.isEmpty else { return [:] }
+        if let (status, paths) = try? listOpenPaths(pids), status == 0 || status == 1 { return paths }
+        // A large combined listing can exceed the output cap even when each PID fits.
+        return pids.reduce(into: [:]) { result, pid in result[pid] = try? openPaths(pid: pid) }
+    }
+
+    private static func listOpenPaths(_ pids: [Int32]) throws -> (Int32, [Int32: [URL]]) {
+        let selection = pids.map(String.init).joined(separator: ",")
+        let (status, data) = try output("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", selection, "-F0fn"])
+        var paths: [Int32: [URL]] = [:]
+        var pid: Int32?
+        for record in data.split(separator: 0) {
+            // lsof terminates fields with NUL and inserts LF before each process or file record.
+            let field = record.drop(while: { $0 == 10 })
+            if field.first == UInt8(ascii: "p") {
+                pid = Int32(String(decoding: field.dropFirst(), as: UTF8.self))
+            } else if field.first == UInt8(ascii: "n"), let pid,
+                      let path = String(data: field.dropFirst(), encoding: .utf8), isAbsolutePath(path) {
+                paths[pid, default: []].append(URL(fileURLWithPath: path))
+            }
         }
+        return (status, paths)
     }
 
     private static func output(_ executable: String, _ arguments: [String]) throws -> (Int32, Data) {

@@ -353,8 +353,63 @@ final class ProvidersAuditMajorsTests: XCTestCase {
 
     // MARK: OpenCode Go
 
+    func testOpenCodeGoIncrementalSpendHandlesLiveUpdatesAndWindowChanges() throws {
+        let dir = testTemporaryDirectory.appendingPathComponent("opencode-history-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("opencode.db")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        func execute(_ sql: String, line: UInt = #line) throws {
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                XCTFail(String(cString: sqlite3_errmsg(db)), line: line)
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(Fmt.iso("2026-06-30T12:00:00Z"))
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        func record(_ id: String, _ time: Int64, _ cost: Int) -> String {
+            """
+            INSERT INTO message VALUES ('\(id)', \(time), 1, '{"role":"assistant","providerID":"opencode-go","cost":\(cost)}')
+            ON CONFLICT(id) DO UPDATE SET data = excluded.data;
+            """
+        }
+        func total(_ date: Date) -> Double? {
+            OpenCodeGoUsage.localSpend(directory: dir, now: date, calendar: calendar)?.chart?.total
+        }
+        try execute("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE message(id TEXT PRIMARY KEY, time_created INTEGER, time_updated INTEGER, data TEXT);
+            \(record("old", ms - 29 * 86_400_000, 7))
+            \(record("active", ms, 1))
+            """)
+        XCTAssertEqual(total(now), 8)
+        XCTAssertEqual(total(now), 8)
+        try execute(record("active", ms, 3) + record("new", ms, 2))
+        XCTAssertEqual(total(now), 12)
+        let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: now))
+        XCTAssertEqual(total(tomorrow), 5)
+        try execute("DELETE FROM message WHERE id = 'active'")
+        XCTAssertEqual(total(tomorrow), 2)
+        XCTAssertEqual(total(now), 9)
+        try execute("DROP TABLE message; CREATE TABLE message(id TEXT PRIMARY KEY, time_created INTEGER, time_updated INTEGER, data TEXT);"
+            + record("new", ms, 4))
+        XCTAssertEqual(total(now), 4)
+        try execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        XCTAssertEqual(sqlite3_close(db), SQLITE_OK)
+        db = nil
+        // Keep the old inode linked while replacing its path, exactly as an atomic restore does.
+        try FileManager.default.moveItem(at: file, to: dir.appendingPathComponent("retired.sqlite"))
+        XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
+        try execute("CREATE TABLE message(id TEXT PRIMARY KEY, time_created INTEGER, time_updated INTEGER, data TEXT);" + record("new", ms, 6))
+        XCTAssertEqual(total(now), 6)
+    }
+
     func testOpenCodeGoLocalSpendReadsHostedMessagesOnce() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("majors-opencode-\(UUID().uuidString)")
+        let dir = testTemporaryDirectory.appendingPathComponent("majors-opencode-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         var db: OpaquePointer?
