@@ -46,7 +46,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private var presentsWindowOnActivation = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        EventLog.standard.recordStart(event: "app_start", version: UpdateChecker.installedVersion)
+        EventLog.standard.recordStart(event: "app_start", version: SwitchAbout.installedVersion)
         CrashReports.start()
         Permissions.start()
         AIMNativeFocusPolicy.install()
@@ -110,6 +110,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         scheduleUsage(UsageRefreshSchedule(start: Date()))
         let menuController = AIManagerMenuController(
             applicationName: AIManagerBrand.bundleDisplayName(),
+            checkForUpdates: { Updates.checkForUpdates() },
             addAccount: { [weak self] in self?.addAccountFromMenuBar() },
             advancedImport: { [weak self] in self?.advancedImport() },
             closeWindow: { [weak self] in self?.windowController?.window?.close() },
@@ -136,7 +137,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         case .none: break
         }
         startActivity(load: model.load, watch: { [model] in await model.watchTokenUsage() })
-        UpdateChecker.shared.start()
+        Updates.start()
     }
 
     func startActivity(load: @escaping @MainActor () async -> Void, watch: @escaping @MainActor () async -> Void) {

@@ -23,7 +23,7 @@ public struct TokenUsageCounts: Codable, Equatable, Sendable {
     }
 
     /// Summing a missing class into a known class would mislabel the result as complete.
-    func combined(with other: Self) -> Self {
+    public func combined(with other: Self) -> Self {
         func sum(_ lhs: Int64?, _ rhs: Int64?) -> Int64? {
             guard let lhs, let rhs else { return nil }
             let (sum, overflow) = lhs.addingReportingOverflow(rhs)

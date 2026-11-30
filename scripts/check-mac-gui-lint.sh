@@ -80,9 +80,9 @@ swiftc -disable-sandbox -parse-as-library -emit-library -static -emit-module -mo
   "${model_sources[@]}" -emit-module-path "$products/SwitchAppModel.swiftmodule" -o "$products/libSwitchAppModel.a"
 sources=()
 for source in "$repo_root"/packages/mac-gui/Sources/AIManagerMacGUI/*.swift; do
-  # CrashReports.swift (IndieCrumb) and Permissions.swift (SamPermissions) are called only from AIManagerApp.swift.
+  # CrashReports.swift (IndieCrumb), Permissions.swift (SamPermissions) and Updates.swift (Sparkle) are called only from AIManagerApp.swift.
   case "$(basename "$source")" in
-    AIManagerApp.swift|CrashReports.swift|Permissions.swift) ;;
+    AIManagerApp.swift|CrashReports.swift|Permissions.swift|Updates.swift) ;;
     *) sources+=("$source") ;;
   esac
 done
@@ -102,9 +102,9 @@ install -m 0644 "$repo_root/packaging/macos/Info.plist" "$app/Contents/Info.plis
 /usr/bin/plutil -replace CFBundleIdentifier -string com.mandalsuraj.switch.ui-lint "$app/Contents/Info.plist"
 status=0
 for appearance in light dark; do
-  for page in overview accounts maintenance cleanup settings settings-update; do
+  for page in overview accounts maintenance cleanup settings; do
     args=()
-    case "$page" in accounts) args=(--accounts);; maintenance) args=(--backup);; cleanup) args=(--cleanup);; settings) args=(--settings);; settings-update) args=(--settings --update-available);; esac
+    case "$page" in accounts) args=(--accounts);; maintenance) args=(--backup);; cleanup) args=(--cleanup);; settings) args=(--settings);; esac
     run_offscreen env HOME="$run_root/home" CFFIXED_USER_HOME="$run_root/home" \
       CODEX_HOME="$run_root/codex" CLAUDE_CONFIG_DIR="$run_root/claude" GROK_HOME="$run_root/grok" \
       AI_MANAGER_ROOT="$run_root/manager" AI_MANAGER_ORCA_ACCOUNTS_ROOT="$run_root/manager/orca-accounts" \

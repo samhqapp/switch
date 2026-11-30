@@ -6,7 +6,8 @@ import SwitchAppModel
 
 struct SettingsPage: View {
   @ObservedObject var model: AccountViewModel
-  @ObservedObject private var updates = UpdateChecker.shared
+  /// Sparkle's own key behind `SPUUpdater.automaticallyDownloadsUpdates`; its update window does not show it.
+  @AppStorage("SUAutomaticallyUpdate") private var autoUpdate = false
   @StateObject private var launchAtLogin = LaunchAtLoginSettings()
   @StateObject private var notificationPermission = QuotaNotificationPermission()
   @AppStorage(ProviderStatusPoller.enabledKey) private var checkProviderStatus = true
@@ -87,17 +88,18 @@ struct SettingsPage: View {
           }
           if filter.shows("version") {
             LabeledContent {
-              HStack(spacing: AIMTheme.rowSpacing) {
-                Text(UpdateChecker.installedVersion.isEmpty ? "Unknown" : UpdateChecker.installedVersion)
-                  .aimText(.secondary)
-                if updates.available != nil {
-                  AIMButton(title: "Update available", action: updates.openDownload)
-                }
-              }
-              .uiLint(.align("version-value", .end))
+              Text(SwitchAbout.installedVersion.isEmpty ? "Unknown" : SwitchAbout.installedVersion)
+                .aimText(.secondary)
+                .uiLint(.align("version-value", .end))
             } label: {
               Text(SettingsCopy.version)
               settingDetail(SettingsCopy.versionHelp)
+            }
+          }
+          if filter.shows("auto-update") {
+            Toggle(isOn: $autoUpdate) {
+              Text(SettingsCopy.autoUpdate)
+              settingDetail(SettingsCopy.autoUpdateHelp)
             }
           }
         }

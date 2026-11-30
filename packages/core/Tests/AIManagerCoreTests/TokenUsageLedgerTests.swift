@@ -64,6 +64,35 @@ final class TokenUsageLedgerTests: XCTestCase {
         XCTAssertEqual(snapshot.summary(period: .week, grouping: .account).groups.first?.tokens, 60)
     }
 
+    func testActivityDaysSumsEachAccountDayAndKeepsMissingSplitUnknown() async throws {
+        let db = try ledger()
+        let id = UUID()
+        let yesterday = "2026-03-09"
+        try await db.upsertTokenUsage(provider: "openai", accountID: id, rows: [
+            .init(day: day, model: "a", counts: .init(input: 7, output: 3, cacheRead: 2, cacheWrite: 0, total: 12)),
+            .init(day: day, model: "b", counts: .init(input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total: 2)),
+            .init(day: yesterday, model: "a", counts: .init(total: 40)),
+        ], observedAt: now)
+        _ = try await db.replaceTokenUsage(
+            provider: "grok-build", accountID: nil, source: "s1",
+            rows: [.init(day: day, model: "g", counts: .init(input: 5, output: 5, cacheRead: 10, cacheWrite: 0, total: 20))],
+            cursor: .init(size: 1, modified: now, offset: 1), replacing: nil, observedAt: now)
+        let points = try await UsageHistory.activityDays(ledger: db, days: 30, now: now)
+        func point(_ account: String, _ day: String) throws -> UsageHistoryPoint {
+            try XCTUnwrap(points.first { $0.accountID == account && $0.day == day })
+        }
+        let today = try point(id.uuidString.lowercased(), day)
+        XCTAssertEqual(today.tokens, 14)
+        XCTAssertEqual([today.counts?.input, today.counts?.output, today.counts?.cacheRead], [8, 4, 2])
+        let older = try point(id.uuidString.lowercased(), yesterday)
+        XCTAssertEqual(older.tokens, 40)
+        XCTAssertNil(older.counts?.input, "A total-only day reported a zero split")
+        let grok = try point(UsageHistory.sharedAccount("grok-build"), day)
+        XCTAssertEqual(grok.tokens, 20)
+        XCTAssertEqual(grok.counts?.cacheRead, 10)
+        XCTAssertEqual(points.count, 3)
+    }
+
     func testOneTransactionRejectsStaleCursorsAndRollsBackInvalidRows() async throws {
         let db = try ledger()
         let provider = "droid"

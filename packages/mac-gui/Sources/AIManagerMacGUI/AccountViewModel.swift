@@ -131,6 +131,11 @@ final class AccountViewModel: ObservableObject {
     @Published var isClaudeActivityLoading = false
     @Published var droidActivity: ClaudeActivitySummary?
     @Published var isDroidActivityLoading = false
+    /// Every other provider's daily tokens from the token_usage ledger, keyed by
+    /// `UsageHistory.sharedAccount(provider)` or a lowercased account id.
+    @Published var tokenActivity: [String: ClaudeActivitySummary] = [:]
+    var tokenActivityAt: Date?
+    var isTokenActivityLoading = false
     /// Droid missions on this Mac, newest first, each with its owner when Switch knows it.
     @Published var droidMissions: [DroidMission] = []
     /// A year of daily usage for the Overview charts. Nil until the first load ends.

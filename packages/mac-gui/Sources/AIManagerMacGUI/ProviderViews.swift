@@ -202,21 +202,62 @@ struct HiddenUsageRowsNote: View {
 
 // MARK: - Claude Code activity
 
-/// Today, Yesterday, and the last 30 days of local Claude Code usage across every profile, or of
-/// Droid's local sessions (`providerID == .droid`). Never attributed to the selected account.
+/// Today, Yesterday, and the last 30 days of local Claude Code usage across every profile, of
+/// Droid's local sessions (`providerID == .droid`), or of any other provider from the token_usage
+/// ledger (`accountID` set). Shows nothing for a ledger provider with no usage.
 struct ClaudeActivityPanel: View {
   static let title = "Claude Code activity (all profiles)"
   static let droidTitle = "Droid activity (all accounts)"
   static let estimateLabel = "API-equivalent estimate"
   @ObservedObject var model: AccountViewModel
   var providerID: ProviderID = .claudeCode
+  /// A ledger provider's account on the detail page.
+  var accountID: UUID? = nil
 
   private var isDroid: Bool { providerID == .droid }
   private var name: String { isDroid ? "Droid" : "Claude Code" }
 
+  /// The provider-wide group when the provider keeps local logs, else this account's own reports.
+  static func ledger(
+    _ activity: [String: ClaudeActivitySummary], provider: ProviderID, accountID: UUID?
+  ) -> (summary: ClaudeActivitySummary, shared: Bool)? {
+    if let summary = activity[UsageHistory.sharedAccount(provider.rawValue)] { return (summary, true) }
+    return accountID.flatMap { activity[$0.uuidString.lowercased()] }.map { ($0, false) }
+  }
+
   var body: some View {
-    AIMSection(isDroid ? Self.droidTitle : Self.title) {
-      if let summary = isDroid ? model.droidActivity : model.claudeActivity {
+    if providerID == .claudeCode || providerID == .droid {
+      AIMSection(isDroid ? Self.droidTitle : Self.title) {
+        if let summary = isDroid ? model.droidActivity : model.claudeActivity {
+          ActivityRows(
+            summary: summary,
+            note: isDroid
+              ? "\(Self.estimateLabel). Covers every Droid session on this Mac, not only this account. A session counts on the day it was last active."
+              : "\(Self.estimateLabel). Covers every Claude Code profile on this Mac, not only this account.")
+        } else {
+          UsageUnavailableRow(
+            text: (isDroid ? model.isDroidActivityLoading : model.isClaudeActivityLoading)
+              ? "Scanning local \(name) \(isDroid ? "sessions" : "logs")…" : "\(name) activity is not available yet.")
+        }
+      }
+    } else if let (summary, shared) = Self.ledger(model.tokenActivity, provider: providerID, accountID: accountID) {
+      AIMSection("\(providerID.guiName) activity\(shared ? " (all accounts)" : "")") {
+        ActivityRows(
+          summary: summary,
+          note: shared
+            ? "Covers every \(providerID.guiName) account on this Mac, not only this account. Days are UTC days."
+            : "Days are UTC days.")
+      }
+    }
+  }
+}
+
+/// The period rows, the 30-day chart, and the footnote of one activity card.
+private struct ActivityRows: View {
+  let summary: ClaudeActivitySummary
+  let note: String
+
+  var body: some View {
         ForEach(Array(summary.rows.enumerated()), id: \.offset) { _, row in
           LabeledContent(row.label) {
             HStack(spacing: AIMTheme.sectionSpacing) {
@@ -227,28 +268,19 @@ struct ClaudeActivityPanel: View {
           .accessibilityElement(children: .ignore)
           .accessibilityLabel(row.label)
           .accessibilityValue("\(UsagePresentation.exactTokens(Int64(row.tokens))) tokens, "
-            + (row.costUSD.map { "\(Fmt.money($0)) \(Self.estimateLabel.lowercased())" } ?? "no price"))
+            + (row.costUSD.map { "\(Fmt.money($0)) \(ClaudeActivityPanel.estimateLabel.lowercased())" } ?? "no price"))
           .help(row.detail)
         }
         if let chart = summary.chart {
           UsageChartView(chart: chart)
         }
         VStack(alignment: .leading, spacing: 3) {
-          Text(
-            isDroid
-              ? "\(Self.estimateLabel). Covers every Droid session on this Mac, not only this account. A session counts on the day it was last active."
-              : "\(Self.estimateLabel). Covers every Claude Code profile on this Mac, not only this account.")
+          Text(note)
           if !summary.unpricedModels.isEmpty {
             Text("No price for \(summary.unpricedModels.joined(separator: ", ")). Their cost is not included.")
           }
         }
         .aimText(.secondary)
-      } else {
-        UsageUnavailableRow(
-          text: (isDroid ? model.isDroidActivityLoading : model.isClaudeActivityLoading)
-            ? "Scanning local \(name) \(isDroid ? "sessions" : "logs")…" : "\(name) activity is not available yet.")
-      }
-    }
   }
 }
 
@@ -576,6 +608,7 @@ struct ProviderAccountDetail: View {
     AIMDetailPage {
       ProviderGlancePanel(accountID: account.id)
       ProviderUsagePanel(account: account, model: model)
+      ClaudeActivityPanel(model: model, providerID: account.identity.providerID, accountID: account.id)
       AIMSection("Account details") {
         DetailRow(label: "Saved sign-in", value: account.credentialFile.path)
         DetailRow(

@@ -17,6 +17,7 @@ let package = Package(
             .upToNextMinor(from: "0.3.0")
         ),
         .package(url: "https://github.com/samhqapp/sam-permissions.git", exact: "0.3.2"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
         .systemLibrary(name: "CSQLite", path: "packages/core/Sources/CSQLite"),
@@ -44,6 +45,7 @@ let package = Package(
                 .product(name: "IndieCrumbCrash", package: "indiecrumb-swift"),
                 .product(name: "IndieCrumbCrashUI", package: "indiecrumb-swift"),
                 .product(name: "SamPermissions", package: "sam-permissions"),
+                .product(name: "Sparkle", package: "Sparkle"),
             ],
             path: "packages/mac-gui/Sources/AIManagerMacGUI"
         ),

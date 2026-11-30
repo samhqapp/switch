@@ -225,6 +225,8 @@ private struct AccountDetail: View {
       ProviderUsagePanel(account: account, model: model)
       if account.identity.providerID == .claudeCode {
         ClaudeActivityPanel(model: model)
+      } else if account.identity.providerID != .droid {
+        ClaudeActivityPanel(model: model, providerID: account.identity.providerID, accountID: account.id)
       }
       if account.identity.providerID == .droid {
         ClaudeActivityPanel(model: model, providerID: .droid)

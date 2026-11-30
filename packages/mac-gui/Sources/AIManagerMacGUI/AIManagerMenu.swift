@@ -39,6 +39,8 @@ enum AIManagerNavigation {
 @MainActor
 final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   private let applicationName: String
+  /// Sparkle's "Check for Updates…"; acceptance builds have no Sparkle and pass nothing.
+  private let checkForUpdates: () -> Void
   private let addAccount: () -> Void
   private let advancedImport: () -> Void
   private let closeWindow: () -> Void
@@ -50,6 +52,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
 
   init(
     applicationName: String,
+    checkForUpdates: @escaping () -> Void = {},
     addAccount: @escaping () -> Void,
     advancedImport: @escaping () -> Void,
     closeWindow: @escaping () -> Void,
@@ -62,6 +65,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
     self.refreshNow = refreshNow
     self.activateApplication = activateApplication ?? { NSApp.activate(ignoringOtherApps: true) }
     self.applicationName = applicationName
+    self.checkForUpdates = checkForUpdates
     self.addAccount = addAccount
     self.advancedImport = advancedImport
     self.closeWindow = closeWindow
@@ -88,6 +92,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   }
 
   @objc func showAbout(_ sender: Any?) { SwitchAbout.show() }
+  @objc func performCheckForUpdates(_ sender: Any?) { checkForUpdates() }
   @objc func showSettings(_ sender: Any?) { navigate(to: .settings) }
   @objc func showOverview(_ sender: Any?) { navigate(to: .overview) }
   @objc func showAccounts(_ sender: Any?) { navigate(to: .accounts) }
@@ -121,6 +126,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
     NSApp.servicesMenu = services
     return [
       item("About \(applicationName)", #selector(showAbout(_:)), target: self),
+      item("Check for Updates…", #selector(performCheckForUpdates(_:)), target: self),
       .separator(),
       item("Settings…", #selector(showSettings(_:)), key: ",", target: self),
       .separator(),
