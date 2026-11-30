@@ -429,7 +429,6 @@ final class AccountViewModel: ObservableObject {
         isActivationReloading = true
         defer { isActivationReloading = false }
         do {
-            await refreshDroidConversations()
             try await reloadStatus(using: manager)
             await loadCachedUsage()
             Task { await self.loadAPIPricing() }

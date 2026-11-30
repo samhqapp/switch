@@ -56,7 +56,9 @@ extension AccountViewModel {
     ) async {
         async let codex: Void = refreshDueCodexUsage(enabled: sources.contains(.codex), onCadence: onCadence)
         if sources.contains(.provider) {
-            await refreshDroidConversations()
+            if onCadence, (try? await manager?.droidConversationBindingIsDue()) == true {
+                await refreshDroidConversations()
+            }
             let due = usageAccountIDs(for: .provider).filter {
                 ProviderUsagePolicy.isDue(providerUsage[$0], onCadence: onCadence)
             }
