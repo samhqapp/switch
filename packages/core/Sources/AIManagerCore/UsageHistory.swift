@@ -457,6 +457,40 @@ public actor UsageHistory {
         return UsageHistorySnapshot(points: points, today: today, unavailableSources: unavailable, slots: slots)
     }
 
+    /// One point per UTC day of the last `days`, for the account activity cards. A provider with local
+    /// logs gets `sharedAccount(provider)` points over every account, counted like the Overview's day
+    /// totals; any other provider gets each account's own reports. Reads the ledger only; run it off the main actor.
+    public static func activityDays(
+        ledger: CodexUsageStatisticsCache, days: Int, now: Date = Date(),
+        pricing: (@Sendable () async -> [String: ModelRate])? = nil
+    ) async throws -> [UsageHistoryPoint] {
+        let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
+        let stored = try await ledger.historyRows(
+            from: ClaudeCostScanner.utcDayName(today - days + 1), through: ClaudeCostScanner.utcDayName(today))
+        let rows = selectHistory(await price(stored, pricing: pricing))
+        let sharedServices = Set(rows.filter(\.shared).map(\.point.service))
+        var merged: [String: UsageHistoryPoint] = [:]
+        for row in rows {
+            let p = row.point
+            let shared = sharedServices.contains(p.service)
+            let counted = shared ? p.dayTotal == true : row.lane != "cost"
+            let cost = shared && p.includeCost == false ? nil : p.costUSD
+            guard counted || cost != nil, let account = shared ? sharedAccount(p.service) : p.accountID else { continue }
+            let key = account + "|" + p.day
+            var point = merged[key] ?? UsageHistoryPoint(
+                day: p.day, service: p.service, accountID: account, tokens: 0,
+                counts: TokenUsageCounts(input: 0, output: 0, cacheRead: 0, cacheWrite: 0))
+            if counted {
+                point.tokens += p.tokens
+                // A total-only row (an account report, an old log) makes the split unknown, never zero.
+                point.counts = point.counts?.combined(with: p.counts ?? .init(total: p.tokens))
+            }
+            if let cost { point.costUSD = (point.costUSD ?? 0) + cost }
+            merged[key] = point
+        }
+        return Array(merged.values)
+    }
+
 
     static func validService(_ service: String) -> Bool {
         !service.isEmpty && service.utf8.count <= 100
@@ -506,6 +540,9 @@ public actor UsageHistory {
     }
 
     public static func isShared(_ accountID: String) -> Bool { accountID.hasPrefix(sharedPrefix) }
+
+    /// The group of every account of `service`, such as `shared:codex`.
+    public static func sharedAccount(_ service: String) -> String { sharedPrefix + service }
 
     /// The tool of a `shared:<service>` group.
     public static func sharedService(_ accountID: String) -> String? {

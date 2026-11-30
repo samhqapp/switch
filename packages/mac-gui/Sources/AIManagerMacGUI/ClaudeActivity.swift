@@ -1,8 +1,9 @@
 import AIManagerCore
 import Foundation
 
-// Foundation-only summary of local Claude Code usage (all profiles): Today, Yesterday, and the
-// last 30 days, from ClaudeCostScanner. The model checks compile this file.
+// Foundation-only summary of a provider's token use: Today, Yesterday, and the last 30 days. Claude
+// Code and Droid come from their own scans (local days); every other provider from the token_usage
+// ledger (UTC days). The model checks compile this file.
 
 struct ClaudeActivityRow: Equatable, Sendable {
   var label: String
@@ -22,10 +23,27 @@ struct ClaudeActivitySummary: Equatable, Sendable {
   var chart: UsageChart? = nil
 }
 
+/// One day of one provider. A nil counter is one the source does not report for that day.
+struct ActivityDay: Equatable, Sendable {
+  var date: String
+  var tokens: Int64
+  var counts: TokenUsageCounts
+  var costUSD: Double?
+  var unpricedModels: [String] = []
+}
+
 enum ClaudeActivity {
   /// The scan reruns at most this often, except on manual refresh.
   static let interval: TimeInterval = 15 * 60
   static let days = 30
+  /// The ledger stores UTC days.
+  static let utc: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    return calendar
+  }()
+  /// Providers with their own card from their own scan.
+  static let scannedProviders: Set<String> = [ProviderID.claudeCode.rawValue, ProviderID.droid.rawValue]
 
   static func isDue(computedAt: Date?, force: Bool, now: Date = Date()) -> Bool {
     if force { return true }
@@ -33,12 +51,21 @@ enum ClaudeActivity {
     return now.timeIntervalSince(computedAt) >= interval
   }
 
-  static func tokens(_ day: ClaudeDailyCost) -> Int {
-    day.inputTokens + day.outputTokens + day.cacheReadTokens + day.cacheWriteTokens
-  }
-
   static func summarize(
     _ daily: [ClaudeDailyCost], now: Date, calendar: Calendar = .current, chartID: String = "claude-daily"
+  ) -> ClaudeActivitySummary {
+    summarize(days: daily.map {
+      ActivityDay(
+        date: $0.date, tokens: Int64($0.inputTokens + $0.outputTokens + $0.cacheReadTokens + $0.cacheWriteTokens),
+        counts: .init(input: Int64($0.inputTokens), output: Int64($0.outputTokens),
+                      cacheRead: Int64($0.cacheReadTokens), cacheWrite: Int64($0.cacheWriteTokens)),
+        costUSD: $0.costUSD, unpricedModels: $0.unpricedModels)
+    }, now: now, calendar: calendar, chartID: chartID)
+  }
+
+  /// `daily` holds at most one entry per date.
+  static func summarize(
+    days daily: [ActivityDay], now: Date, calendar: Calendar = .current, chartID: String
   ) -> ClaudeActivitySummary {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -48,15 +75,18 @@ enum ClaudeActivity {
     let today = formatter.string(from: now)
     let yesterday = calendar.date(byAdding: .day, value: -1, to: now).map(formatter.string(from:))
 
-    func row(_ label: String, _ days: [ClaudeDailyCost]) -> ClaudeActivityRow {
+    func row(_ label: String, _ days: [ActivityDay]) -> ClaudeActivityRow {
       let priced = days.compactMap(\.costUSD)
-      let (input, output) = (days.map(\.inputTokens).reduce(0, +), days.map(\.outputTokens).reduce(0, +))
-      let (read, write) = (days.map(\.cacheReadTokens).reduce(0, +), days.map(\.cacheWriteTokens).reduce(0, +))
+      let zero = TokenUsageCounts(input: 0, output: 0, cacheRead: 0, cacheWrite: 0)
+      let c = days.reduce(zero) { $0.combined(with: $1.counts) }
+      func count(_ value: Int64?) -> String { value.map { Fmt.number(Double($0)) } ?? "N/A" }
+      let unknown = [c.input, c.output, c.cacheRead, c.cacheWrite].contains(nil)
       return ClaudeActivityRow(
-        label: label, tokens: input + output + read + write,
+        label: label, tokens: Int(days.reduce(Int64(0)) { $0 + $1.tokens }),
         costUSD: priced.isEmpty ? nil : priced.reduce(0, +),
-        detail: "Input \(Fmt.number(Double(input))), output \(Fmt.number(Double(output))), "
-          + "cache read \(Fmt.number(Double(read))), cache write \(Fmt.number(Double(write))) tokens.")
+        detail: "Input \(count(c.input)), output \(count(c.output)), "
+          + "cache read \(count(c.cacheRead)), cache write \(count(c.cacheWrite)) tokens."
+          + (unknown ? " N/A: some days have only a daily total, with no split." : ""))
     }
     let unpriced = Set(daily.flatMap(\.unpricedModels)).sorted()
     let priced = daily.contains { $0.costUSD != nil }
@@ -65,7 +95,7 @@ enum ClaudeActivity {
       if let day = calendar.date(byAdding: .day, value: -offset, to: now) { byDay[formatter.string(from: day)] = 0 }
     }
     for entry in daily where byDay[entry.date] != nil {
-      byDay[entry.date] = priced ? (entry.costUSD ?? 0) : Double(tokens(entry))
+      byDay[entry.date] = priced ? (entry.costUSD ?? 0) : Double(entry.tokens)
     }
     let chart = UsageChart.daily(
       id: chartID, title: priced ? "Daily cost (API-equivalent estimate)" : "Daily tokens",
@@ -74,10 +104,22 @@ enum ClaudeActivity {
       rows: [
         row("Today", daily.filter { $0.date == today }),
         row("Yesterday", daily.filter { $0.date == yesterday }),
-        row("Last 30 days", daily),
+        row("Last 30 days", daily.filter { byDay[$0.date] != nil }),
       ],
       unpricedModels: unpriced, computedAt: now,
       chart: chart.flatMap { $0.total > 0 ? $0 : nil })
+  }
+
+  /// One summary per `UsageHistory.sharedAccount(provider)` or lowercased account id, from ledger points.
+  /// Claude Code and Droid keep their scans: those count local days, the ledger counts UTC days.
+  static func summarize(ledger points: [UsageHistoryPoint], now: Date) -> [String: ClaudeActivitySummary] {
+    let used = points.filter { !scannedProviders.contains($0.service) && $0.accountID != nil }
+    return Dictionary(grouping: used) { $0.accountID! }.compactMapValues { days in
+      guard days.contains(where: { $0.tokens > 0 || ($0.costUSD ?? 0) > 0 }) else { return nil }
+      return summarize(days: days.map {
+        ActivityDay(date: $0.day, tokens: $0.tokens, counts: $0.counts ?? .init(total: $0.tokens), costUSD: $0.costUSD)
+      }, now: now, calendar: utc, chartID: "ledger-daily")
+    }
   }
 
   /// Scans every profile's shared `projects/` logs. Heavy on the first run: call it off the main actor.
@@ -94,5 +136,12 @@ enum ClaudeActivity {
     let rates = found.contains { $0.model != nil } ? await pricing.loader()() : [:]
     return summarize(DroidUsage.daily(found, rates: rates, calendar: calendar), now: now, calendar: calendar,
                      chartID: "droid-daily")
+  }
+
+  /// Every other provider's summaries from the token_usage ledger. Reads SQLite only; call it off the main actor.
+  static func computeLedger(
+    ledger: CodexUsageStatisticsCache, pricing: (@Sendable () async -> [String: ModelRate])?, now: Date = Date()
+  ) async throws -> [String: ClaudeActivitySummary] {
+    summarize(ledger: try await UsageHistory.activityDays(ledger: ledger, days: days, now: now, pricing: pricing), now: now)
   }
 }
