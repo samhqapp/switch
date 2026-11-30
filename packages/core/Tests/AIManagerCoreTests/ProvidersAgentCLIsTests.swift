@@ -332,20 +332,26 @@ final class ProvidersAgentCLIsTests: XCTestCase {
         XCTAssertEqual(usage.sections[1].rows.first { $0.label == "Recorded cost" }?.value, "$1.00")
     }
 
-    func testPiScanSkipsOldFiles() throws {
+    func testPiScanSkipsOldMessages() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "pi-test-\(UUID().uuidString)")
-        let session = directory.appending(path: "--project--")
+        let session = directory.appending(path: "sessions/--project--")
         try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        let text = #"{"type":"message","id":"ID","timestamp":"\#(stamp)","message":{"role":"assistant","usage":{"input":1,"output":1,"totalTokens":2}}}"#
-        try Data(text.replacingOccurrences(of: "ID", with: "recent").utf8).write(to: session.appending(path: "a.jsonl"))
-        let old = session.appending(path: "b.jsonl")
-        try Data(text.replacingOccurrences(of: "ID", with: "stale").utf8).write(to: old)
-        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-40 * 86400)], ofItemAtPath: old.path)
-        let usage = try PiUsage.scan(now: Date(), directory: directory)
+        let ledger = try CodexUsageStatisticsCache(databaseURL: directory.appending(path: "account.sqlite"),
+                                                   activityDatabaseURL: directory.appending(path: "daily.sqlite"))
+        func line(_ id: String, _ date: Date) -> String {
+            #"{"type":"message","id":"\#(id)","timestamp":"\#(ISO8601DateFormatter().string(from: date))","message":{"role":"assistant","usage":{"input":1,"output":1,"totalTokens":2}}}"# + "\n"
+        }
+        try Data(line("recent", Date()).utf8).write(to: session.appending(path: "a.jsonl"))
+        try Data(line("stale", Date().addingTimeInterval(-40 * 86400)).utf8).write(to: session.appending(path: "b.jsonl"))
+        let usage = try await PiUsage.scan(now: Date(), directories: [directory.appending(path: "sessions")], ledger: ledger)
         XCTAssertEqual(usage.sections[0].rows.first { $0.label == "Messages" }?.value, "1")
-        XCTAssertThrowsError(try PiUsage.scan(now: Date(), directory: directory.appending(path: "missing")))
+        XCTAssertEqual(usage.sections[1].rows.first { $0.label == "Messages" }?.value, "1")
+        XCTAssertTrue(usage.tokenRows.isEmpty, "The rows are already in the ledger")
+        do {
+            _ = try await PiUsage.scan(now: Date(), directories: [directory.appending(path: "missing")], ledger: ledger)
+            XCTFail("A missing folder has no history")
+        } catch {}
     }
 
     // MARK: Ollama

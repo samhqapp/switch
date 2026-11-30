@@ -125,9 +125,8 @@
     accounts: '<circle cx="6" cy="5.4" r="2.4"/><path d="M1.6 13.2c.4-2.4 2.2-3.8 4.4-3.8s4 1.4 4.4 3.8z"/><circle cx="11.4" cy="5.9" r="1.9"/><path d="M11 9.6c2 0 3.2 1.2 3.5 3.6h-3"/>',
     settings: '<path d="M8 1.6l1.1 1.7 2-.3.5 2 1.8 1-.8 1.9.8 1.9-1.8 1-.5 2-2-.3L8 14.4l-1.1-1.7-2 .3-.5-2-1.8-1 .8-1.9-.8-1.9 1.8-1 .5-2 2 .3z"/><circle cx="8" cy="8" r="2.1" fill="#fff"/>',
     maintenance: '<path d="M10.4 1.8a3 3 0 0 0-3 3.9L2.1 11a1.3 1.3 0 0 0 1.8 1.8l5.3-5.3a3 3 0 0 0 3.9-3l-1.7 1.6-1.6-.4-.4-1.6z"/><path d="M3.4 2.2 6 4.8l-.9.9-2.6-2.6z"/>',
-    conversations: '<path d="M8 2.4c3.3 0 5.8 2.1 5.8 4.8S11.3 12 8 12c-.6 0-1.2-.1-1.8-.2L3 13.4l.9-2.6C2.8 9.9 2.2 8.6 2.2 7.2 2.2 4.5 4.7 2.4 8 2.4z"/>',
   };
-  const NAV = [['overview', 'Overview'], ['accounts', 'Accounts'], ['settings', 'Settings'], ['maintenance', 'Maintenance'], ['conversations', 'Conversations']];
+  const NAV = [['overview', 'Overview'], ['accounts', 'Accounts'], ['settings', 'Settings'], ['maintenance', 'Maintenance']];
   const card = (title, sub, body, extra = '') => `<section class="mw-cd"><header><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}${extra}</header>${body}</section>`;
   const bar = (w, c) => `<span class="mw-bar"><i style="width:${w}%;background:${c}"></i></span>`;
   const accRow = (on, who, plan, w, c) => `<div class="mw-ar">${on ? '<svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3"/></svg>' : '<i></i>'}<span>${who}</span><em>${plan}</em>${bar(w, c)}<small>${w}%</small></div>`;
@@ -141,8 +140,6 @@
       card('Auto switch', '', `<div class="mw-sr"><span>Switch accounts automatically</span>${toggle(1)}</div><div class="mw-sr"><span>Switch when an account has</span><span class="mw-pu">5% left</span></div>`),
     maintenance: '<div class="mw-seg big"><i class="y">Cleanup</i><i>Backup</i></div>' +
       card('Cleanup', 'Old sessions and caches', [['Claude Code sessions', '1.2 GB'], ['Codex CLI logs', '840 MB'], ['Droid caches', '310 MB']].map(([n, s], i) => `<div class="mw-sr"><span><i class="mw-cb${i < 2 ? ' y' : ''}"></i>${n}</span><small>${s}</small></div>`).join(''), '<span class="mw-bt">Scan</span>'),
-    conversations: '<div class="mw-cv"><div class="mw-cl">' + [['Add retries to the sync job', 'Claude Code · 2 min'], ['Fix the flaky login test', 'Codex CLI · 1 h'], ['Write the release notes', 'Claude Code · Yesterday'], ['Speed up the cleanup scan', 'Droid · Mon']].map(([t, s], i) => `<div${i ? '' : ' class="y"'}><b>${t}</b><small>${s}</small></div>`).join('') +
-      '</div><div class="mw-msgs"><p class="u">Add retries to the sync job</p><p>Added a retry with backoff to <code>sync.ts</code> and a test for it.</p><p class="u">Run the tests</p><p>14 tests pass.</p></div></div>',
   };
   const WIN = `<div class="mw"><aside><div class="mw-tl"><i></i><i></i><i></i><b>Switch</b></div><nav>${NAV.map(([k, n], i) => `<span${i ? '' : ' class="y"'}><svg viewBox="0 0 16 16">${IC[k]}</svg>${n}</span>`).join('')}</nav></aside>` +
     `<main><div class="mw-tb"><i class="mw-ib">+</i><i class="mw-ib">···</i><span class="mw-se"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3 3"/></svg><span>Search accounts and settings…</span><kbd>⌘K</kbd></span></div>` +

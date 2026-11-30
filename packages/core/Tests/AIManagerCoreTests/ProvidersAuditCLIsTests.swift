@@ -194,7 +194,7 @@ final class ProvidersAuditCLIsTests: XCTestCase {
         XCTAssertTrue(bad.contains("/tmp/pi-home/.omp/agent/sessions"))
     }
 
-    func testPiScanReadsEveryRootAndSplitsByModel() throws {
+    func testPiScanReadsEveryRootAndSplitsByModel() async throws {
         let base = FileManager.default.temporaryDirectory.appending(path: "pi-audit-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: base) }
         let stamp = ISO8601DateFormatter().string(from: Date())
@@ -202,11 +202,14 @@ final class ProvidersAuditCLIsTests: XCTestCase {
             let dir = base.appending(path: root)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let line = #"{"type":"message","id":"\#(id)","timestamp":"\#(stamp)","message":{"role":"assistant","model":"\#(model)","usage":{"input":1,"output":1,"totalTokens":2,"cost":{"total":0.25}}}}"#
-            try Data(line.utf8).write(to: dir.appending(path: "s.jsonl"))
+            try Data((line + "\n").utf8).write(to: dir.appending(path: "s.jsonl"))
         }
         try write("a", "m1", "claude-x")
         try write("b", "m2", "gpt-y")
-        let usage = try PiUsage.scan(now: Date(), directories: [base.appending(path: "a"), base.appending(path: "b"), base.appending(path: "none")])
+        let ledger = try CodexUsageStatisticsCache(databaseURL: base.appending(path: "db/account.sqlite"),
+                                                   activityDatabaseURL: base.appending(path: "db/daily.sqlite"))
+        let usage = try await PiUsage.scan(now: Date(), directories: [base.appending(path: "a"), base.appending(path: "b"),
+                                                                      base.appending(path: "none")], ledger: ledger)
         XCTAssertEqual(usage.sections[1].rows.first { $0.label == "Messages" }?.value, "2")
         XCTAssertNotNil(usage.sections[1].rows.first { $0.label == "Model claude-x" })
         XCTAssertEqual(usage.sections[1].rows.first { $0.label == "Model gpt-y" }?.value, "2 tokens · 1 message · $0.25")

@@ -280,7 +280,7 @@ final class ProvidersAuditMajorsTests: XCTestCase {
         XCTAssertEqual(monthly.windows.first?.title, "Monthly")
     }
 
-    func testGrokLocalSpendUsesRecordedTurnCostAndCountsEventsOnce() throws {
+    func testGrokLocalSpendUsesRecordedTurnCostAndCountsEventsOnce() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("majors-grok-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let session = root.appendingPathComponent("proj/session-1")
@@ -295,8 +295,12 @@ final class ProvidersAuditMajorsTests: XCTestCase {
                      turn("a", model: "grok-4.6-build", input: 1_000_000, output: 50_000, ticks: 2_357_158_800),   // copied transcript
                      #"{"params":{"update":{"sessionUpdate":"agent_message"}}}"#,
                      turn("b", model: "grok-4.5-build", input: 100, output: 20, ticks: 1_000_000_000, ageMs: 5 * 86_400_000)]
-        try lines.joined(separator: "\n").write(to: session.appendingPathComponent("updates.jsonl"), atomically: true, encoding: .utf8)
-        let report = try XCTUnwrap(GrokBuildUsage.localSpend(sessions: root, now: now))
+        try (lines.joined(separator: "\n") + "\n").write(to: session.appendingPathComponent("updates.jsonl"), atomically: true, encoding: .utf8)
+        func ledger(_ name: String) throws -> CodexUsageStatisticsCache {
+            try .init(databaseURL: root.appending(path: "\(name)/account.sqlite"), activityDatabaseURL: root.appending(path: "\(name)/daily.sqlite"))
+        }
+        let spent = await GrokBuildUsage.localSpend(sessions: root, ledger: try ledger("ledger"), now: now)
+        let report = try XCTUnwrap(spent)
         let section = try XCTUnwrap(report.section)
         let chart = try XCTUnwrap(report.chart)
         XCTAssertEqual(chart.unit, "USD")
@@ -307,7 +311,8 @@ final class ProvidersAuditMajorsTests: XCTestCase {
         let last30 = try XCTUnwrap(section.rows.last?.value)
         // $0.2357 + $0.10 = $0.34, and 1,050,000 + 120 tokens.
         XCTAssertEqual(last30, "$0.34 \u{00B7} 1.1M tokens")
-        XCTAssertNil(GrokBuildUsage.localSpend(sessions: root.appendingPathComponent("missing"), now: now))
+        let missing = await GrokBuildUsage.localSpend(sessions: root.appendingPathComponent("missing"), ledger: try ledger("empty"), now: now)
+        XCTAssertNil(missing)
     }
 
     // MARK: Ollama
