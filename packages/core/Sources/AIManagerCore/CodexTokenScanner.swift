@@ -20,12 +20,16 @@ public enum CodexTokenScanner {
         let groups = Dictionary(grouping: accounts.filter { $0.identity.providerID == .codex }) {
             CoreSupport.canonical($0.home)
         }
-        if paths.allowsRead(shared) { try await scan(home: shared, ledger: ledger) }
+        var scanned: [URL] = []
+        if paths.allowsRead(shared) { try await scan(home: shared, ledger: ledger); scanned.append(shared) }
         for (home, owners) in groups.sorted(by: { $0.key.path < $1.key.path }) {
             guard !CoreSupport.sameLocation(home, shared), paths.allowsRead(home) else { continue }
             let owner = owners.count == 1 ? owners[0].id.uuidString.lowercased() : nil
             try await scan(home: home, ledger: ledger, accountID: owner)
+            scanned.append(home)
         }
+        // After the logs, so a thread they counted is never added again.
+        for home in scanned { try await CodexThreadBackfill.ingest(home: home, accounts: accounts, ledger: ledger) }
     }
 
     public static func scan(home: URL, ledger: CodexUsageStatisticsCache,

@@ -237,6 +237,7 @@ extension ProviderID {
         case .claudeCode: "Claude Code"
         case .geminiCLI: "Gemini CLI"
         case .antigravityCLI: "Antigravity CLI"
+        case ProviderID(rawValue: "opencode"): "OpenCode"
         default:
             rawValue
                 .split(separator: "-")
