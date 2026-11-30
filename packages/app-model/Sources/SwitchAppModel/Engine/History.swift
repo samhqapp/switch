@@ -25,7 +25,7 @@ public enum UsageHistorySourceList {
             sources.pricing = pricing
             sources.claude = ClaudeCostScanner(
                 roots: ClaudeCostScanner.defaultRoots(environment: environment, home: paths.userHome),
-                cacheURL: support.appending(path: "cache/claude-history.json"), pricing: pricing)
+                cacheURL: ClaudeCostScanner.cacheURL(in: support), pricing: pricing)
             sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
         }
         let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]

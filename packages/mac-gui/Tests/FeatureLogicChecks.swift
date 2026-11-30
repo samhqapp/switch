@@ -513,7 +513,7 @@ enum FeatureLogicChecks {
 
     // MARK: Claude activity
 
-    private static func claudeActivity() async throws {
+    static func claudeActivity() async throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let noon = Date(timeIntervalSince1970: 1_791_633_600)  // 2026-10-10T12:00:00Z
@@ -559,11 +559,28 @@ enum FeatureLogicChecks {
             .write(to: projects.appending(path: "session.jsonl"))
         let catalog = Data(#"{"claude-sonnet-4-5":{"input_cost_per_token":0.000003,"output_cost_per_token":0.000015}}"#.utf8)
         let pricing = ClaudePricingSource(cacheURL: root.appending(path: "prices.json"), fetch: { _ in catalog })
-        let scanned = try await ClaudeActivity.compute(
-            roots: [root.appending(path: "projects")], cacheURL: root.appending(path: "claude-cost-cache.json"),
-            pricing: pricing)
+        let scanner = ClaudeCostScanner(roots: [root.appending(path: "projects")],
+                                        cacheURL: ClaudeCostScanner.cacheURL(in: root), pricing: pricing.loader())
+        let scanned = try await ClaudeActivity.compute(scanner: scanner)
         try expect(scanned.rows[0].tokens == 3_000, "Scanned tokens: \(scanned.rows[0].tokens)")
         try expect(abs((scanned.rows[0].costUSD ?? 0) - 0.0105) < 1e-9, "Scanned cost: \(String(describing: scanned.rows[0].costUSD))")
         try expect(scanned.unpricedModels == ["claude-mystery-9"], "The unpriced model was not named")
+
+        let orphan = root.appending(path: "conversation-index.json")
+        let live = root.appending(path: "cache/chat-history-v1.json")
+        let manager = FileManager.default
+        try manager.createDirectory(at: live.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("live".utf8).write(to: live)
+        try Data().write(to: orphan)
+        AccountViewModel.removeObsoleteConversationIndex(in: root)
+        try expect(!manager.fileExists(atPath: orphan.path) && manager.fileExists(atPath: live.path),
+                   "Only the obsolete index file should be removed")
+        try manager.createSymbolicLink(at: orphan, withDestinationURL: live)
+        AccountViewModel.removeObsoleteConversationIndex(in: root)
+        try expect(try manager.destinationOfSymbolicLink(atPath: orphan.path) == live.path, "Index symlink was removed")
+        try manager.removeItem(at: orphan)
+        try manager.createDirectory(at: orphan, withIntermediateDirectories: false)
+        AccountViewModel.removeObsoleteConversationIndex(in: root)
+        try expect(manager.fileExists(atPath: orphan.path), "Directory named after the obsolete index was removed")
     }
 }

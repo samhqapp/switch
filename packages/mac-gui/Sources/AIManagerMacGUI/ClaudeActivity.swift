@@ -81,20 +81,16 @@ enum ClaudeActivity {
   }
 
   /// Scans every profile's shared `projects/` logs. Heavy on the first run: call it off the main actor.
-  static func compute(
-    roots: [URL] = ClaudeCostScanner.defaultRoots(), cacheURL: URL, pricing: ClaudePricingSource,
-    now: Date = Date()
-  ) async throws -> ClaudeActivitySummary {
-    let scanner = ClaudeCostScanner(roots: roots, cacheURL: cacheURL, pricing: pricing.loader())
+  static func compute(scanner: ClaudeCostScanner, now: Date = Date()) async throws -> ClaudeActivitySummary {
     return summarize(try await scanner.daily(days: days, now: now), now: now)
   }
 
   /// The same summary from Droid's session files (local days, last 30). Call it off the main actor.
   static func computeDroid(
-    sessions: URL, pricing: ClaudePricingSource, now: Date = Date(), calendar: Calendar = .current
+    scanner: DroidSessionScanner, sessions: URL, pricing: ClaudePricingSource, now: Date = Date(), calendar: Calendar = .current
   ) async -> ClaudeActivitySummary {
     let start = calendar.date(byAdding: .day, value: -(days - 1), to: calendar.startOfDay(for: now)) ?? now
-    let found = DroidUsage.sessions(in: sessions, from: start)
+    let found = await scanner.sessions(in: sessions, from: start)
     let rates = found.contains { $0.model != nil } ? await pricing.loader()() : [:]
     return summarize(DroidUsage.daily(found, rates: rates, calendar: calendar), now: now, calendar: calendar,
                      chartID: "droid-daily")

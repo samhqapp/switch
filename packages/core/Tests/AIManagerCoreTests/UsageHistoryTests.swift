@@ -310,7 +310,7 @@ final class UsageHistoryTests: XCTestCase {
         }
         let scanner = ClaudeCostScanner(
             roots: [own.appending(path: "projects"), shared.appending(path: "projects")],
-            cacheURL: root.appending(path: "claude-history.json"), pricing: { [rates] in rates })
+            cacheURL: ClaudeCostScanner.cacheURL(in: root), pricing: { [rates] in rates })
         let history = UsageHistory(sources: .init(
             claude: scanner, claudeHomes: [accountA: own], pricing: nil))
 
@@ -334,6 +334,14 @@ final class UsageHistoryTests: XCTestCase {
         let parsedSecond = await scanner.filesParsed
         XCTAssertEqual(parsedFirst, 3)
         XCTAssertEqual(parsedSecond, 3, "unchanged logs are not parsed again")
+
+        await history.updateSources(.init(claude: scanner, claudeHomes: [accountB: own]))
+        let reassigned = await history.snapshot(now: now)
+        XCTAssertEqual(reassigned.points.first { $0.project == "/Projects/web" }?.accountID, accountB)
+        let sessions = await history.daySessions(day: "2026-03-09")
+        XCTAssertEqual(sessions.compactMap(\.accountID), [accountB])
+        let parsedAfterReassignment = await scanner.filesParsed
+        XCTAssertEqual(parsedAfterReassignment, 3)
 
         var data = try Data(contentsOf: sharedLog)
         data.append(Data((claudeLine("2026-03-10T12:30:00Z", id: "m4", cwd: "/Projects/api") + "\n").utf8))
@@ -366,10 +374,19 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(snap.summary(period: .week, grouping: .project).groups.first?.label, "grokapp")
         XCTAssertEqual(snap.summary(period: .week, grouping: .model).groups.first?.key, "grok-4")
 
-        let shared = UsageHistory(sources: .init(grokSessions: sessions, accounts: ["grok-build": [accountA, accountB]]))
-        let several = await shared.snapshot(now: now).summary(period: .week, grouping: .account)
+        await history.updateSources(.init(grokSessions: sessions, accounts: ["grok-build": [accountA, accountB]]))
+        let several = await history.snapshot(now: now).summary(period: .week, grouping: .account)
         XCTAssertEqual(several.groups.map(\.key), ["shared:grok-build"], "a home with several accounts is shared, not dropped")
         XCTAssertEqual(several.groups.first?.tokens, 800)
+        let parsed = await history.grokFilesParsed
+        XCTAssertEqual(parsed, 2)
+        try writeLines([turn("e1", at: dayMs, ticks: 20_000_000_000), turn("e3", at: dayMs, ticks: 1)],
+                       to: sessions.appending(path: "\(folder)/copy/updates.jsonl"))
+        try writeLines([turn("e4", at: dayMs, ticks: 1)], to: sessions.appending(path: "\(folder)/s2/updates.jsonl"))
+        let extended = await history.snapshot(now: now)
+        XCTAssertEqual(extended.summary(period: .week, grouping: .account).totals.tokens, 1600)
+        let parsedAfterChanges = await history.grokFilesParsed
+        XCTAssertEqual(parsedAfterChanges, 4)
     }
 
     func testProviderChartsFeedAccountsAndSkipScannedServices() async throws {
@@ -387,6 +404,10 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(summary.groups.map(\.tokens), [1_000, 0])
         XCTAssertEqual(summary.groups.last?.costUSD, 10)
         XCTAssertEqual(summary.totals.activeAccounts, 2)
+        await history.updateSources(.init(charts: [.init(service: "zai", accountID: accountA, chart: tokens)]))
+        let updated = await history.snapshot(now: now).summary(period: .week, grouping: .account)
+        XCTAssertEqual(updated.groups.map(\.key), [accountA])
+        XCTAssertEqual(updated.groups.map(\.tokens), [1000])
     }
 
     // MARK: Speed

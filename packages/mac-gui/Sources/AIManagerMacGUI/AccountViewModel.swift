@@ -247,7 +247,8 @@ final class AccountViewModel: ObservableObject {
     private let providerUsageCacheURL: URL?
     private var providerUsageCacheLoaded = false
     private let statusPoller = ProviderStatusPoller()
-    private let claudeCostCacheURL: URL?
+    private let claudeScanner: ClaudeCostScanner?
+    private let droidScanner = DroidSessionScanner()
     private let claudePricing: ClaudePricingSource?
     private var usageErrorAccountID: UUID?
     private var usageHistoryLoadedAt: Date?
@@ -284,10 +285,18 @@ final class AccountViewModel: ObservableObject {
         usageDatabaseURL = paths.applicationSupport.appending(path: "cache/account-usage.sqlite")
         let pricingCacheURL = paths.applicationSupport.appending(path: "cache/model-pricing.json")
         pricingResolver = CodexAPIPricingResolver(cacheURL: pricingCacheURL)
-        claudeCostCacheURL = paths.applicationSupport.appending(path: "claude-cost-cache.json")
-        claudePricing = ClaudePricingSource(cacheURL: pricingCacheURL)
+        let pricing = ClaudePricingSource(cacheURL: pricingCacheURL)
+        claudePricing = pricing
+        let support = paths.applicationSupport
+        claudeScanner = paths.isolationRoot == nil ? ClaudeCostScanner(
+            rootProvider: { ClaudeCostScanner.defaultRoots(home: paths.userHome) },
+            cacheURL: ClaudeCostScanner.cacheURL(in: support),
+            legacyCacheURLs: [support.appending(path: "claude-cost-cache.json"),
+                              support.appending(path: "cache/claude-history.json")],
+            pricing: pricing.loader()) : nil
         do {
             manager = try injectedManager ?? AccountManager(paths: paths)
+            Self.removeObsoleteConversationIndex(in: support)
             chatHistoryProvider = injectedChatHistoryProvider
                 ?? IndexedChatHistoryProvider(index: ChatHistoryIndex(
                     home: paths.sharedRoot,
@@ -318,7 +327,7 @@ final class AccountViewModel: ObservableObject {
         paths = demoPaths ?? DemoData.paths
         manager = nil
         providerUsageCacheURL = nil
-        claudeCostCacheURL = nil
+        claudeScanner = nil
         claudePricing = nil
         usageCache = nil
         usageDatabaseURL = nil
@@ -2022,14 +2031,15 @@ final class AccountViewModel: ObservableObject {
         if isDemo { return }
         #endif
         guard paths.isolationRoot == nil, manager != nil, !isClaudeActivityLoading,
-              let cacheURL = claudeCostCacheURL, let pricing = claudePricing,
+              let scanner = claudeScanner,
               status?.accounts.contains(where: { $0.identity.providerID == .claudeCode }) == true,
               ClaudeActivity.isDue(computedAt: claudeActivity?.computedAt, force: force)
         else { return }
         isClaudeActivityLoading = true
         defer { isClaudeActivityLoading = false }
+        await scanner.setProfileHomes(Array(UsageHistory.claudeProfileHomes(accounts: status?.accounts ?? []).values))
         let summary = try? await Task.detached(priority: .utility) {
-            try await ClaudeActivity.compute(cacheURL: cacheURL, pricing: pricing)
+            try await ClaudeActivity.compute(scanner: scanner)
         }.value
         if let summary { claudeActivity = summary }  // a failed scan keeps the last good numbers
     }
@@ -2046,8 +2056,9 @@ final class AccountViewModel: ObservableObject {
         isDroidActivityLoading = true
         defer { isDroidActivityLoading = false }
         let sessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
+        let scanner = droidScanner
         droidActivity = await Task.detached(priority: .utility) {
-            await ClaudeActivity.computeDroid(sessions: sessions, pricing: pricing)
+            await ClaudeActivity.computeDroid(scanner: scanner, sessions: sessions, pricing: pricing)
         }.value
     }
 
@@ -2080,16 +2091,16 @@ final class AccountViewModel: ObservableObject {
             usageError = "Usage history could not be loaded. \(error.localizedDescription)"
             return
         }
-        let support = paths.applicationSupport
-        var sources = UsageHistorySources(ledger: usageCache, pricing: claudePricing?.loader())
+        var sources = UsageHistorySources(ledger: usageCache)
         sources.accounts = Dictionary(grouping: historyAccounts, by: { $0.providerID.rawValue })
             .mapValues { $0.map { $0.id.uuidString.lowercased() } }
         // A test home never reads the real Claude, Grok, or Droid folders.
-        if paths.isolationRoot == nil, let pricing = claudePricing {
-            sources.claude = ClaudeCostScanner(
-                cacheURL: support.appending(path: "cache/claude-history.json"), pricing: pricing.loader())
+        if paths.isolationRoot == nil, let scanner = claudeScanner {
+            sources.pricing = claudePricing?.loader()
+            sources.claude = scanner
             sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
-            sources.grokSessions = UsageHistory.grokSessionsFolder()
+            await scanner.setProfileHomes(Array(sources.claudeHomes.values))
+            sources.grokSessions = paths.grokHome.appending(path: "sessions", directoryHint: .isDirectory)
             sources.droidSessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         }
         // Providers with a transcript scanner above must not be counted twice from their charts.
@@ -2101,9 +2112,13 @@ final class AccountViewModel: ObservableObject {
                     accountID: account.id.uuidString.lowercased(), chart: $0)
             }
         }
-        let loaded = sources
-        // ponytail: a new engine per load re-parses Grok sessions; keep one engine if that shows in Overview.
-        let engine = UsageHistory(sources: loaded)
+        let engine: UsageHistory
+        if let usageEngine {
+            engine = usageEngine
+            await engine.updateSources(sources)
+        } else {
+            engine = UsageHistory(sources: sources, droidScanner: droidScanner)
+        }
         usageHistory = await Task.detached(priority: .utility) { await engine.snapshot() }.value
         usageEngine = engine
         usageHistoryVersion += 1
@@ -2493,6 +2508,14 @@ final class AccountViewModel: ObservableObject {
               values.isSymbolicLink != true
         else { return 0 }
         return Int64(values.fileSize ?? 0)
+    }
+
+    nonisolated static func removeObsoleteConversationIndex(in support: URL) {
+        let index = support.appending(path: "conversation-index.json")
+        guard let values = try? index.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false else { return }
+        // unlink cannot recursively delete a directory if the path changes after the check.
+        _ = unlink(index.path)
     }
 
     func watchActivity() async {

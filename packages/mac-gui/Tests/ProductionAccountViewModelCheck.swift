@@ -5,6 +5,9 @@ import AIManagerCore
 
 private actor CountingChatHistoryProvider: ChatHistoryProviding {
     private var refreshes = 0
+    private(set) var cache: CodexUsageStatisticsCache?
+
+    func attachActivityCache(_ cache: CodexUsageStatisticsCache) { self.cache = cache }
 
     func refresh(query: String) async throws -> ChatHistorySnapshot {
         refreshes += 1
@@ -37,6 +40,15 @@ struct ProductionAccountViewModelCheck {
         let defaultsDomain = ProcessInfo.processInfo.processName
         UserDefaults.standard.removePersistentDomain(forName: defaultsDomain)
         defer { UserDefaults.standard.removePersistentDomain(forName: defaultsDomain) }
+        if CommandLine.arguments.contains("--cache-checks") {
+            let root = FileManager.default.temporaryDirectory.appending(path: "switch-cache-\(UUID())")
+            defer { try? FileManager.default.removeItem(at: root) }
+            try await checkProviderUsage(root: root)
+            try FeatureLogicChecks.snapshotSaves()
+            try await FeatureLogicChecks.claudeActivity()
+            print("MAC_CACHE_CHECKS_PASS")
+            return
+        }
         try expect(AccountViewModel.usageRefreshInterval == 3 * 60,
                    "Usage refresh cadence is not three minutes")
         let refreshClock = Date(timeIntervalSince1970: 10_000)
@@ -646,8 +658,12 @@ struct ProductionAccountViewModelCheck {
             orcaAccountsRoot: testRoot.appending(path: "orca"),
             codexExecutable: URL(fileURLWithPath: "/usr/bin/true"), isolationRoot: testRoot)
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
-        let model = AccountViewModel(paths: paths, manager: manager)
+        let history = CountingChatHistoryProvider()
+        let model = AccountViewModel(paths: paths, manager: manager, chatHistoryProvider: history)
         await model.load()
+        let attached = await history.cache
+        let retained = try await manager.usageHistoryCache()
+        try expect(attached === retained, "Attach the manager's usage cache to the model and chat history")
         let saved = await model.addProviderAccount(
             providerID: ProviderID(rawValue: "openrouter"), fields: ["apiKey": "sk-or-synthetic-0001"])
         try expect(saved && model.errorMessage == nil, "Saving a typed credential failed: \(model.errorMessage ?? "")")

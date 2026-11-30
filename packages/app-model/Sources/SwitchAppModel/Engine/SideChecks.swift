@@ -191,7 +191,7 @@ extension AppEngine {
             activity.claudeLoading = true
             publish(.activity, activity)
             let roots = ClaudeCostScanner.defaultRoots(environment: ProcessInfo.processInfo.environment, home: paths.userHome)
-            let cacheURL = paths.applicationSupport.appending(path: "claude-cost-cache.json")
+            let cacheURL = ClaudeCostScanner.cacheURL(in: paths.applicationSupport)
             let summary = try? await Task.detached(priority: .utility) {
                 let scanner = ClaudeCostScanner(roots: roots, cacheURL: cacheURL, pricing: pricing.loader())
                 return ActivitySummary.summarize(try await scanner.daily(days: ActivitySummary.days, now: now), now: now)

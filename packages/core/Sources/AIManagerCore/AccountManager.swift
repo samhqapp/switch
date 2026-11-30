@@ -1389,9 +1389,8 @@ public actor AccountManager {
             await index.attachActivityCache(cache)
             _ = try await index.refresh()
         } else if target.identity.providerID == .claudeCode {
-            let scannerCache = paths.applicationSupport.appending(path: "cache/claude-delete-history.json")
-            defer { try? fileManager.removeItem(at: scannerCache) }
-            let scanner = ClaudeCostScanner(roots: [target.home], cacheURL: scannerCache, pricing: { [:] })
+            let projects = target.home.appending(path: "projects", directoryHint: .isDirectory)
+            let scanner = ClaudeCostScanner(roots: [projects], cacheURL: nil, pricing: { [:] })
             let candidates = try await cache.usageHistoryAccounts()
             let owners = Dictionary(grouping: candidates, by: { $0.providerID.rawValue })
                 .mapValues { $0.map { $0.id.uuidString.lowercased() } }

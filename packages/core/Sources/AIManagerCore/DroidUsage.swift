@@ -21,6 +21,19 @@ public struct DroidSession: Equatable, Sendable {
     public var tokens: Int64 { Int64(input) + Int64(output) + Int64(cacheRead) + Int64(cacheWrite) }
 }
 
+/// Shared by the activity card, Overview and the day sheet.
+public actor DroidSessionScanner {
+    private var cache = DroidUsage.FileCache()
+    var settingsReads: Int { cache.settingsReads }
+    var projectReads: Int { cache.projectReads }
+
+    public init() {}
+
+    public func sessions(in root: URL, from: Date, to: Date = .distantFuture) -> [DroidSession] {
+        cache.sessions(in: root, from: from, to: to)
+    }
+}
+
 public enum DroidUsage {
     /// Settings files larger than this are skipped (a real one is tens of kilobytes).
     static let maxFileBytes = 5_000_000
@@ -33,43 +46,111 @@ public enum DroidUsage {
 
     /// Sessions last active in `[from, to)`. Unreadable, oversized, or token-less files are skipped.
     public static func sessions(in root: URL, from: Date, to: Date = .distantFuture) -> [DroidSession] {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) else { return [] }
-        var found: [DroidSession] = []
-        for case let url as URL in walker where url.lastPathComponent.hasSuffix(suffix) {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            guard let modified = values?.contentModificationDate, modified >= from, modified < to,
-                  let size = values?.fileSize, size <= maxFileBytes,
-                  let data = try? Data(contentsOf: url),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let usage = object["tokenUsage"] as? [String: Any] else { continue }
-            func count(_ key: String) -> Int { max((usage[key] as? NSNumber)?.intValue ?? 0, 0) }
-            let session = DroidSession(
-                id: String(url.lastPathComponent.dropLast(suffix.count)),
-                project: project(settings: url), model: (object["model"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                modified: modified, input: count("inputTokens"), output: count("outputTokens"),
-                cacheRead: count("cacheReadTokens"), cacheWrite: count("cacheCreationTokens"))
-            if session.tokens > 0 { found.append(session) }
+        var cache = FileCache()
+        return cache.sessions(in: root, from: from, to: to)
+    }
+
+    fileprivate struct FileCache {
+        private struct Stamp: Equatable {
+            static let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+            let modified: Date
+            let size: Int
+
+            init?(_ url: URL) {
+                guard var values = try? url.resourceValues(forKeys: Self.keys) else { return nil }
+                if values.isSymbolicLink == true {
+                    guard let target = try? url.resolvingSymlinksInPath().resourceValues(forKeys: Self.keys) else { return nil }
+                    values = target
+                }
+                guard values.isRegularFile == true, let modified = values.contentModificationDate,
+                      let size = values.fileSize else { return nil }
+                self.modified = modified
+                self.size = size
+            }
         }
-        return found
+
+        private struct Entry {
+            var settings: Stamp
+            var log: Stamp?
+            var session: DroidSession?
+        }
+
+        private var files: [String: Entry] = [:]
+        private(set) var settingsReads = 0
+        private(set) var projectReads = 0
+
+        mutating func sessions(in root: URL, from: Date, to: Date) -> [DroidSession] {
+            guard let walker = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: Array(Stamp.keys)) else { return [] }
+            var found: [DroidSession] = []
+            var seen = Set<String>()
+            for case let url as URL in walker where url.lastPathComponent.hasSuffix(suffix) {
+                guard let stamp = Stamp(url), stamp.size <= maxFileBytes else { continue }
+                let path = url.path
+                seen.insert(path)
+                guard stamp.modified >= from, stamp.modified < to else { continue }
+                let id = String(url.lastPathComponent.dropLast(suffix.count))
+                let log = url.deletingLastPathComponent().appending(path: id + ".jsonl")
+                var logStamp = Stamp(log)
+                let previous = files[path]
+                var session: DroidSession?
+                if let previous, previous.settings == stamp {
+                    session = previous.session
+                } else {
+                    settingsReads += 1
+                    guard let data = try? Data(contentsOf: url) else { continue }
+                    session = parse(data, id: id, modified: stamp.modified)
+                }
+                if var parsed = session {
+                    if let previous, let project = previous.session?.project, previous.log == logStamp {
+                        parsed.project = project
+                    } else {
+                        if logStamp != nil { projectReads += 1 }
+                        if logStamp != nil, let project = try? project(log: log) {
+                            parsed.project = project
+                        } else {
+                            parsed.project = projectFolder(url)
+                            logStamp = nil // Retry when a previously unreadable transcript becomes readable.
+                        }
+                    }
+                    session = parsed
+                    found.append(parsed)
+                }
+                files[path] = Entry(settings: stamp, log: logStamp, session: session)
+            }
+            files = files.filter { seen.contains($0.key) }
+            return found
+        }
+    }
+
+    private static func parse(_ data: Data, id: String, modified: Date) -> DroidSession? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let usage = object["tokenUsage"] as? [String: Any] else { return nil }
+        func count(_ key: String) -> Int { max((usage[key] as? NSNumber)?.intValue ?? 0, 0) }
+        let session = DroidSession(
+            id: id, project: "", model: (object["model"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+            modified: modified, input: count("inputTokens"), output: count("outputTokens"),
+            cacheRead: count("cacheReadTokens"), cacheWrite: count("cacheCreationTokens"))
+        return session.tokens > 0 ? session : nil
     }
 
     /// The first line of the paired `.jsonl` holds `cwd`; only its first 64 KB are read. Without it,
     /// the folder name (the path with `/` written as `-`) stands in.
-    private static func project(settings url: URL) -> String {
-        let log = url.deletingLastPathComponent().appending(
-            path: String(url.lastPathComponent.dropLast(suffix.count)) + ".jsonl")
-        if let handle = try? FileHandle(forReadingFrom: log) {
-            defer { try? handle.close() }
-            if let head = try? handle.read(upToCount: 65_536),
-               let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first,
-               let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
-               object["type"] as? String == "session_start", let cwd = object["cwd"] as? String, !cwd.isEmpty {
-                return cwd
-            }
+    private static func project(log: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: log)
+        defer { try? handle.close() }
+        if let head = try handle.read(upToCount: 65_536),
+           let line = head.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false).first,
+           let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+           object["type"] as? String == "session_start", let cwd = object["cwd"] as? String, !cwd.isEmpty {
+            return cwd
         }
-        let folder = url.deletingLastPathComponent().lastPathComponent
-        return folder.hasPrefix("-") ? folder.replacingOccurrences(of: "-", with: "/") : (folder.isEmpty ? "Unknown project" : folder)
+        return projectFolder(log)
+    }
+
+    private static func projectFolder(_ file: URL) -> String {
+        let name = file.deletingLastPathComponent().lastPathComponent
+        return name.hasPrefix("-") ? name.replacingOccurrences(of: "-", with: "/") : (name.isEmpty ? "Unknown project" : name)
     }
 
     /// Estimated USD at the model's catalog rate; nil for an unknown model.
