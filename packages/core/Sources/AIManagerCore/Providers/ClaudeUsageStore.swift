@@ -78,7 +78,8 @@ final class ClaudeUsageStore {
             while step == SQLITE_ROW {
                 guard let bytes = sqlite3_column_text(statement, 0) else { throw Self.failure }
                 let path = String(cString: bytes)
-                if !rebuilt.contains(path) {
+                // A chat folder moved behind a symlink keeps its old path in claude_files.
+                if !rebuilt.contains(path), !rebuilt.contains(URL(fileURLWithPath: path).resolvingSymlinksInPath().path) {
                     var info = stat()
                     guard lstat(path, &info) != 0, errno == ENOENT || errno == ENOTDIR else { return false }
                 }

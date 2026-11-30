@@ -345,6 +345,22 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertFalse(store.legacyTable, "All remaining sources have committed aggregates.")
     }
 
+    func testMigrationRetiresLegacyPathWhoseFolderBecameASymlink() async throws {
+        let log = try write([line()])
+        let linked = root.appending(path: "linked")
+        try FileManager.default.createSymbolicLink(at: linked, withDestinationURL: log.deletingLastPathComponent())
+        let store = try ClaudeUsageStore(url: cacheURL)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(cacheURL.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let legacy = linked.appending(path: log.lastPathComponent).path
+        let sql = "CREATE TABLE claude_files(path TEXT PRIMARY KEY,size INTEGER,mtime REAL,payload BLOB);" +
+            "INSERT INTO claude_files VALUES('\(legacy)',1,\(now.timeIntervalSince1970),X'FF')"
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        _ = try await scanner().daily(now: now)
+        XCTAssertFalse(store.legacyTable, "A legacy path that resolves to an imported file is covered.")
+    }
+
     func testCommittedOffsetStopsBeforePartialRecordAndAdvancesOnCompletion() async throws {
         let url = try write([line()])
         let end = try Data(contentsOf: url).count
