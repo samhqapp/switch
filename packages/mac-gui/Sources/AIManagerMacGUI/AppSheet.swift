@@ -137,9 +137,9 @@ struct AIMSheetHelp: View {
 @MainActor
 enum AIMAppSheetPresenter {
   /// Nil when no main window is open; the caller then uses a standard alert.
-  static func confirm(message: String, action: String, providerID: ProviderID) -> Bool? {
+  static func confirmDroid(message: String, action: String) -> Bool? {
     guard let host = NSApp.windows.first(where: { $0 is AIManagerWindow && $0.isVisible }) else { return nil }
-    return runModal(over: host, message: message, action: action, providerID: providerID)
+    return runModal(over: host, message: message, action: action, providerID: .droid)
   }
 
   /// One answer path: the buttons and Esc stop the modal session, and its code is the answer.

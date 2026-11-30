@@ -146,6 +146,13 @@ targets.append(
         path: "packages/mac-gui/Sources/AIManagerMacGUI"
     )
 )
+targets.append(
+    .testTarget(
+        name: "AIManagerMacGUITests",
+        dependencies: ["AIManagerMacGUI"],
+        path: "packages/mac-gui/UnitTests"
+    )
+)
 #endif
 
 let package = Package(

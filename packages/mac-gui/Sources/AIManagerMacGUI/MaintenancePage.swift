@@ -309,7 +309,7 @@ struct RecentBackupsCard: View {
   private func open() {
     if let openBackup { openBackup(); return }
     store.wantsBackupTab = true
-    NotificationCenter.default.post(name: AIManagerNavigation.request, object: AIManagerPage.maintenance)
+    AIManagerNavigation.request.post(.maintenance)
   }
 }
 

@@ -390,12 +390,19 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     private var menuController: AIManagerMenuController?
     private var instanceActivationObserver: NSObjectProtocol?
     private var priorAppearanceMode: Any?
+    private var activityTask: Task<Void, Never>?
     var hasStatusItem: Bool { statusItemController?.isPresent == true }
     var menuNavigationFailures: [String] = []
     private var modelObservers = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ChatPasteboard.previewName = NSPasteboard.Name("switch-history-preview-\(UUID().uuidString)")
+        if AcceptanceConfiguration.contractOnly, CommandLine.arguments.contains("--menu-bar-rows-only") {
+            let failures = AIManagerMenuBarContract.presentationFailures()
+            failures.forEach { print("MENU_BAR_ROWS_FAIL \($0)") }
+            print(failures.isEmpty ? "MENU_BAR_ROWS_PASS" : "MENU_BAR_ROWS_FAILED \(failures.count)")
+            exit(failures.isEmpty ? 0 : 1)
+        }
         if CommandLine.arguments.contains("--service-interaction-only") {
             Task { @MainActor in
                 let failures = await ServiceInteractionCheck.failures()
@@ -418,6 +425,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
         }
         receipts.model = model
+        model.presentDroidConfirm = AIMAppSheetPresenter.confirmDroid
         model.$selectedAccountID
             .dropFirst()
             .sink { [receipts] _ in
@@ -439,7 +447,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
                 .task { [receipts, model] in
                     guard !AcceptanceConfiguration.contractOnly else { return }
                     receipts.observeWindowEvents()
-                    await model.load()
+                    await self.loadModel()
                     await self.configureAccountModal()
                     try? await Task.sleep(for: .milliseconds(300))
                     checkWindowContract(receipts: receipts, stage: "after-load")
@@ -590,7 +598,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         if let raw = PreviewArguments.value("height"), let height = Double(raw), let window {
             window.setContentSize(NSSize(width: AIManagerWindow.defaultSize.width, height: height))
         }
-        await model.load()
+        await loadModel()
         if CommandLine.arguments.contains("--removed-accounts") {
             model.status?.accounts = []
             model.status?.defaultAccountIDs = [:]
@@ -623,7 +631,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--conversations-wheel-only"), let window {
             for page in AIManagerPage.allCases {
-                NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+                AIManagerNavigation.request.post(page)
                 try? await Task.sleep(for: .milliseconds(250))
             }
             guard await ConversationsCheck.waitUntil({
@@ -686,8 +694,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             menuNavigationFailures.append(contentsOf: await AIManagerNativeContract.overviewColdLoadFailures())
             menuNavigationFailures.append(contentsOf: await AIManagerNativeContract.appSheetFailures())
             // The menu check ends on the last page; show the requested one again before the snapshot.
-            NotificationCenter.default.post(
-                name: AIManagerNavigation.request, object: AIManagerPage.allCases[AcceptanceConfiguration.initialPageIndex])
+            AIManagerNavigation.request.post(AIManagerPage.allCases[AcceptanceConfiguration.initialPageIndex])
             try? await Task.sleep(for: .milliseconds(220))
             window?.contentView?.layoutSubtreeIfNeeded()
             if let view = window?.contentView {
@@ -747,7 +754,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     private func headerHitFailures(in view: NSView) async -> [String] {
         var failures: [String] = []
         for page in AIManagerPage.allCases {
-            NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+            AIManagerNavigation.request.post(page)
             try? await Task.sleep(for: .milliseconds(300))
             view.layoutSubtreeIfNeeded()
             // The Add button's center: 28 pt buttons, 6 pt apart, left of the 300 pt search, 20 pt margin.
@@ -768,7 +775,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     private func pageBarFailures(in view: NSView) async -> [String] {
         var failures: [String] = []
         for page in AIManagerPage.allCases {
-            NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+            AIManagerNavigation.request.post(page)
             try? await Task.sleep(for: .milliseconds(400))
             view.layoutSubtreeIfNeeded()
             guard let scroll = AIMHostingView.pageScrollView(in: view), let document = scroll.documentView,
@@ -836,7 +843,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         for page in AIManagerPage.allCases {
-            NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+            AIManagerNavigation.request.post(page)
             try? await Task.sleep(for: .milliseconds(250))
             inspect(page.rawValue)
             if let window = windowController?.window { failures += await ConversationsCheck.wheelFailures(window: window, label: page.rawValue) }
@@ -903,8 +910,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             failures.append("The owned scroll view has no thin scroller")
         }
         failures += await scrollRevealRouteFailures()
-        NotificationCenter.default.post(name: AIManagerNavigation.request,
-            object: AIManagerPage.allCases[AcceptanceConfiguration.initialPageIndex])
+        AIManagerNavigation.request.post(AIManagerPage.allCases[AcceptanceConfiguration.initialPageIndex])
         try? await Task.sleep(for: .milliseconds(250))
         return failures
     }
@@ -999,7 +1005,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             failures.append("The run did not get the requested \(want) scroller style")
         }
         for page in [AIManagerPage.settings, AIManagerPage.allCases[AcceptanceConfiguration.initialPageIndex]] {
-            NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+            AIManagerNavigation.request.post(page)
             try? await Task.sleep(for: .milliseconds(300))
             view.layoutSubtreeIfNeeded()
             var found: [NSScrollView] = []
@@ -1063,6 +1069,13 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         Task { await model.beginAddAccount() }
     }
 
+    private func loadModel() async {
+        await model.load()
+        if activityTask == nil {
+            activityTask = Task(priority: .utility) { [model] in await model.watchActivity() }
+        }
+    }
+
     private func configureAccountModal() async {
         if let provider = PreviewArguments.value("select") {
             // A provider the demo lacks, such as `--select=claude-code` or `--select=openrouter`, gets a synthetic account.
@@ -1088,6 +1101,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        activityTask?.cancel()
         if let name = ChatPasteboard.previewName {
             NSPasteboard(name: name).releaseGlobally()
             ChatPasteboard.previewName = nil

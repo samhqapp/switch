@@ -8,7 +8,7 @@ import SwiftUI
 enum AIManagerMenuBarContract {
   private typealias P = MenuBarPresentation
 
-  static func failures() async -> [String] {
+  static func presentationFailures() -> [String] {
     var failures: [String] = []
     func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
       if !condition() { failures.append(message) }
@@ -338,6 +338,11 @@ enum AIManagerMenuBarContract {
       && P.openToolTitle(account("m", provider: .claudeCode)) == "Open \(ProviderID.claudeCode.displayName)",
       "Open-tool titles are wrong")
 
+    return failures
+  }
+
+  static func failures() async -> [String] {
+    var failures = presentationFailures()
     failures.append(contentsOf: await storeFailures())
     // First among the hosted checks: it records frames, so it runs before other popover hosts exist.
     failures.append(contentsOf: layoutAgreementFailures())

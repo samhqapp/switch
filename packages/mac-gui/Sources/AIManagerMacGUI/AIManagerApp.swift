@@ -3,13 +3,13 @@ import AIManagerCore
 import Combine
 
 @MainActor
-private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
-    private let model = AccountViewModel(paths: .environment())
+final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
+    private lazy var model = AccountViewModel(paths: .environment())
     private var windowController: AIManagerWindowController<AccountWindow>?
     private var statusItemController: AIManagerStatusItemController?
     private var menuController: AIManagerMenuController?
     private var instanceActivationObserver: NSObjectProtocol?
-    private var appearanceObserver: NSObjectProtocol?
+    private var activityTask: Task<Void, Never>?
     private var modelObservers = Set<AnyCancellable>()
     private var reminderTimer: Timer?
     private var quotaNotifier: QuotaNotifier?
@@ -23,7 +23,6 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         Permissions.start()
         AIMNativeFocusPolicy.install()
         NSApp.disableRelaunchOnLogin()
-        AIManagerBrand.installApplicationIcon()
         let notifier = QuotaNotifier(model: model) { [weak self] in
             self?.presentWindow()
             NSApp.activate(ignoringOtherApps: true)
@@ -31,6 +30,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         quotaNotifier = notifier
         autoSwitch = AutoSwitchController(model: model) { notifier.inputs() }
         model.messagePoster = ActionMessage.post
+        model.presentDroidConfirm = AIMAppSheetPresenter.confirmDroid
         instanceActivationObserver = DistributedNotificationCenter.default().addObserver(
             forName: AIManagerSingleInstance.activationNotification(
                 bundleIdentifier: AIManagerSingleInstance.bundleIdentifier()),
@@ -43,11 +43,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let statusItemController = AIManagerStatusItemController(
-            snapshot: menuBarSnapshot(
-                status: model.status,
-                usageSnapshots: model.usageSnapshots,
-                dailyUsage: model.retainedDailyUsage,
-                apiPrice: model.apiPrice),
+            snapshot: menuBarSnapshot(),
             actions: MenuBarPopoverActions(
                 openMainWindow: { [weak self] in
                     self?.presentWindow()
@@ -71,71 +67,12 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         }
         GlobalShortcut.shared.apply(GlobalShortcutPreferences.load())
         applyAppearance()
-        appearanceObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
-            queue: .main
-        ) { [weak self, weak statusItemController] _ in
-            Task { @MainActor [weak self, weak statusItemController] in
-                guard let self else { return }
-                self.applyAppearance()
-                statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: self.model.status,
-                    usageSnapshots: self.model.usageSnapshots,
-                    dailyUsage: self.model.retainedDailyUsage,
-                    apiPrice: self.model.apiPrice))
-            }
-        }
-        model.$status
-            .sink { [weak self, weak statusItemController] status in
-                guard let self else { return }
-                statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: status,
-                    usageSnapshots: self.model.usageSnapshots,
-                    dailyUsage: self.model.retainedDailyUsage,
-                    apiPrice: self.model.apiPrice))
-            }
+        DefaultsChanges.publisher(for: [AppearanceOverride.key])
+            .sink { [weak self] in self?.applyAppearance() }
             .store(in: &modelObservers)
-        model.$usageSnapshots
-            .sink { [weak self, weak statusItemController] usageSnapshots in
-                guard let self else { return }
-                statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: self.model.status,
-                    usageSnapshots: usageSnapshots,
-                    dailyUsage: self.model.retainedDailyUsage,
-                    apiPrice: self.model.apiPrice))
-            }
-            .store(in: &modelObservers)
-        model.$retainedDailyUsage
-            .sink { [weak self, weak statusItemController] dailyUsage in
-                guard let self else { return }
-                statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: self.model.status,
-                    usageSnapshots: self.model.usageSnapshots,
-                    dailyUsage: dailyUsage,
-                    apiPrice: self.model.apiPrice))
-            }
-            .store(in: &modelObservers)
-        model.$providerUsage
-            .sink { [weak self, weak statusItemController] providerUsage in
-                guard let self else { return }
-                statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: self.model.status,
-                    usageSnapshots: self.model.usageSnapshots,
-                    dailyUsage: self.model.retainedDailyUsage,
-                    apiPrice: self.model.apiPrice,
-                    providerUsage: providerUsage))
-            }
-            .store(in: &modelObservers)
-        model.$apiPrice
-            .sink { [weak self, weak statusItemController] apiPrice in
-                guard let self else { return }
-                statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: self.model.status,
-                    usageSnapshots: self.model.usageSnapshots,
-                    dailyUsage: self.model.retainedDailyUsage,
-                    apiPrice: apiPrice))
-            }
+        MenuBarChanges.publisher(status: model.$status, usage: model.$usageSnapshots,
+            daily: model.$retainedDailyUsage, providers: model.$providerUsage, price: model.$apiPrice)
+            .sink { [weak self] in self?.updateMenuBar() }
             .store(in: &modelObservers)
         Timer.publish(
             every: AccountViewModel.usageRefreshInterval,
@@ -181,8 +118,17 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         case .onFirstActivation: presentsWindowOnActivation = true
         case .none: break
         }
-        Task { await model.load() }
+        startActivity(load: model.load, watch: model.watchActivity)
         UpdateChecker.shared.start()
+    }
+
+    func startActivity(load: @escaping @MainActor () async -> Void, watch: @escaping @MainActor () async -> Void) {
+        guard activityTask == nil else { return }
+        activityTask = Task {
+            await load()
+            guard !Task.isCancelled else { return }
+            await watch()
+        }
     }
 
     /// The main window and its pages exist only while it is shown: closing it, or hiding it to the
@@ -225,12 +171,10 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        activityTask?.cancel()
         windowController?.savePlacement()
         if let instanceActivationObserver {
             DistributedNotificationCenter.default().removeObserver(instanceActivationObserver)
-        }
-        if let appearanceObserver {
-            NotificationCenter.default.removeObserver(appearanceObserver)
         }
     }
 
@@ -301,19 +245,18 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func menuBarSnapshot(
-        status: ManagerStatus?,
-        usageSnapshots: [UUID: CodexAccountUsageSnapshot],
-        dailyUsage: [UUID: [CodexDailyUsageSnapshot]],
-        apiPrice: CodexAPIPrice?,
-        providerUsage: [UUID: ProviderUsageState]? = nil
-    ) -> MenuBarSnapshot {
-        guard let status else { return .empty }
-        let providerUsage = providerUsage ?? model.providerUsage
+    private func updateMenuBar() {
+        statusItemController?.update(snapshot: menuBarSnapshot())
+    }
+
+    private func menuBarSnapshot() -> MenuBarSnapshot {
+        guard let status = model.status else { return .empty }
+        let usageSnapshots = model.usageSnapshots
+        let providerUsage = model.providerUsage
         let result = MenuBarSnapshot(
             accounts: status.accounts.map { account in
                 MenuBarAccountBuilder.account(account, status: status, providerUsage: providerUsage,
-                    usageSnapshots: usageSnapshots, dailyUsage: dailyUsage, apiPrice: apiPrice)
+                    usageSnapshots: usageSnapshots, dailyUsage: model.retainedDailyUsage, apiPrice: model.apiPrice)
             },
             lastRefreshedAt: (usageSnapshots.values.map(\.fetchedAt)
                 + providerUsage.values.compactMap { $0.usage?.fetchedAt }).max(),
@@ -333,12 +276,7 @@ private final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         guard let next = MenuBarReminder.nextChange(accounts) else { return }
         let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.statusItemController?.update(snapshot: self.menuBarSnapshot(
-                    status: self.model.status,
-                    usageSnapshots: self.model.usageSnapshots,
-                    dailyUsage: self.model.retainedDailyUsage,
-                    apiPrice: self.model.apiPrice))
+                self?.updateMenuBar()
             }
         }
         timer.tolerance = 5

@@ -313,22 +313,8 @@ struct GlanceDragScope: ViewModifier {
     let daily: [CodexDailyUsageSnapshot]?
     let price: CodexAPIPrice?
   }
-  private struct Preferences: Equatable {
-    let choices: MenuBarBarChoices
-    let hidden: Set<String>
-    let showsUsage: Bool
-    let period: MenuBarTokenPeriod
-  }
-  @State private var preferences: Preferences?
 
-  private var storedPreferences: Preferences {
-    Preferences(choices: MenuBarBarPreferences.choices(for: account.identity.providerID),
-      hidden: HiddenUsageRows.hidden(for: account.id), showsUsage: MenuBarUsagePreferences.showsUsage(for: account.id),
-      period: MenuBarTokenPeriod.selected())
-  }
-
-  private func refresh(_ stored: Preferences) {
-    preferences = stored
+  private func refresh() {
     drag.display(MenuBarAccountBuilder.account(account, model))
   }
 
@@ -338,28 +324,25 @@ struct GlanceDragScope: ViewModifier {
     content
       .overlay { GlanceCarryPreview(drag: drag).allowsHitTesting(false).accessibilityHidden(true) }
       .environment(drag)
-      .onChange(of: inputs, initial: true) { _, _ in refresh(storedPreferences) }
-      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-        let stored = storedPreferences
-        if preferences != stored { refresh(stored) }
-      }
+      .onChange(of: inputs, initial: true) { _, _ in refresh() }
+      .onDefaultsChange(for: MenuBarChanges.accountKeys([account])) { refresh() }
   }
 }
 
 struct ProviderGlancePanel: View {
   let accountID: UUID
-  @Environment(GlanceDragState.self) private var drag
+  @Environment(GlanceDragState.self) private var drag: GlanceDragState?
 
   var body: some View {
-    if let glance = drag.account, glance.id == accountID, glance.showsPrompt || glance.usage != nil {
-      AtAGlanceCard(account: glance)
+    if let drag, let glance = drag.account, glance.id == accountID, glance.showsPrompt || glance.usage != nil {
+      AtAGlanceCard(account: glance, drag: drag)
     }
   }
 }
 
-struct AtAGlanceCard: View {
+private struct AtAGlanceCard: View {
   let account: MenuBarAccountSnapshot
-  @Environment(GlanceDragState.self) private var drag
+  let drag: GlanceDragState
 
   var body: some View {
     AIMSection("At a glance") {

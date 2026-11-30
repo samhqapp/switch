@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 /// Stable saved navigation identifiers in sidebar and View menu order. The raw values are saved
 /// (`lastPage`), so a renamed page keeps its old raw value and changes only its `title`.
@@ -19,8 +20,20 @@ enum AIManagerPage: String, CaseIterable {
 }
 
 enum AIManagerNavigation {
-  static let request = Notification.Name("AIManagerNavigationRequest")
-  static let didShowPage = Notification.Name("AIManagerNavigationDidShowPage")
+  struct PageEvent {
+    fileprivate let name: Notification.Name
+
+    var pages: some Publisher<AIManagerPage, Never> {
+      NotificationCenter.default.publisher(for: name).compactMap { $0.object as? AIManagerPage }
+    }
+
+    func post(_ page: AIManagerPage) {
+      NotificationCenter.default.post(name: name, object: page)
+    }
+  }
+
+  static let request = PageEvent(name: Notification.Name("AIManagerNavigationRequest"))
+  static let didShowPage = PageEvent(name: Notification.Name("AIManagerNavigationDidShowPage"))
   /// Command-K: focus the toolbar's account search field.
   static let focusSearch = Notification.Name("AIManagerNavigationFocusSearch")
 }
@@ -101,7 +114,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   private func navigate(to page: AIManagerPage) {
     presentWindow()
     activateApplication()
-    NotificationCenter.default.post(name: AIManagerNavigation.request, object: page)
+    AIManagerNavigation.request.post(page)
   }
 
   private func applicationItems() -> [NSMenuItem] {
