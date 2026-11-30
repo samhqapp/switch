@@ -119,6 +119,7 @@ enum AccountModalMode {
 @MainActor
 final class AccountViewModel: ObservableObject {
     static let usageRefreshInterval = AccountManager.usageRefreshInterval
+    var usageSurfacesVisible: @MainActor @Sendable () -> Bool = { true }
 
     static func automaticUsageRefreshIsDue(
         fetchedAt: Date?,
@@ -403,6 +404,7 @@ final class AccountViewModel: ObservableObject {
             #endif
             return
         }
+        if !hasLoaded { await manager.pruneUsageReads() }
         await perform(
             failure: "Couldn’t load accounts.",
             recovery: "Refresh after resolving any item shown in Backup."
@@ -439,7 +441,7 @@ final class AccountViewModel: ObservableObject {
         }
     }
 
-    func refresh() async {
+    func refresh(additionalUsageAccountIDs: [UUID] = []) async {
         if let manager {
             await perform(failure: "Couldn’t refresh accounts.", recovery: "Try Refresh again.") {
                 apply(try await manager.refreshAccounts(includeDiscoveries: false))
@@ -449,7 +451,7 @@ final class AccountViewModel: ObservableObject {
             await loadCachedUsage()
             Task { await self.loadAPIPricing() }
             let defaultCodex = status?.defaultAccountID.map { [$0] } ?? []
-            await refreshAnyUsage(accountIDs: defaultCodex + usageAccountIDs(for: .provider))
+            await refreshAnyUsage(accountIDs: defaultCodex + usageAccountIDs(for: .provider) + additionalUsageAccountIDs)
             Task { await self.refreshSideChecks(forceClaudeActivity: true) }
             return
         }

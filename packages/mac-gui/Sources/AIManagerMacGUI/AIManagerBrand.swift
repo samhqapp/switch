@@ -393,6 +393,7 @@ enum AIManagerBrand {
 @MainActor
 final class AIManagerStatusItemController: NSObject {
   var isPresent: Bool { statusItem.button?.image?.isTemplate == true }
+  var isPopoverShown: Bool { popover.isShown }
   var usesPopover: Bool { statusItem.menu == nil && popover.behavior == .transient }
   var popoverContentSize: NSSize { popover.contentSize }
   var statusTitle: String {
@@ -579,7 +580,7 @@ final class AIManagerStatusItemController: NSObject {
     resizePopover()
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     resizePopover()
-    if PopoverRefreshPreference.isEnabled(defaults: defaults) { Task { await store.refreshUsage() } }
+    if PopoverRefreshPreference.isEnabled(defaults: defaults) { Task { await store.refreshUsage(automatic: true) } }
   }
 
   private func closePopover() {

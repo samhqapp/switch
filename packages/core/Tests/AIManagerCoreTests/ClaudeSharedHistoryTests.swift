@@ -683,4 +683,68 @@ final class ClaudeSharedHistoryTests: XCTestCase {
         XCTAssertEqual(try text(counter).split(separator: "\n").count, 1)
         XCTAssertTrue(try text(config(account.id).appending(path: ".credentials.json")).contains("keep"))
     }
+
+    func testProfileProbeSkipsOAuthAndFreshBackgroundReadsAndBacksOffAfterFailure() async throws {
+        let runs = root.appending(path: "runs.txt")
+        paths.claudeExecutable = try fakeClaude("echo run >> '\(runs.path)'\nexit 1")
+        let profiles = try makeProfiles()
+        let login = try await profiles.checkLogin(try profiles.startLogin().session.id)
+        let id = try XCTUnwrap(login.account).id
+        let credentials = config(id).appending(path: ".credentials.json")
+        try write(#"{"claudeAiOauth":{"accessToken":"synthetic-oauth"}}"#, to: credentials)
+
+        let stale = ProviderUsage(fetchedAt: Date().addingTimeInterval(-31 * 60))
+        let oauth = try await profiles.usage(accountID: id, refresh: .manual) { json, _ in
+            XCTAssertEqual(ClaudeUsage.liveToken(json), "synthetic-oauth")
+            return stale
+        }
+        XCTAssertEqual(oauth.fetchedAt, stale.fetchedAt)
+        XCTAssertFalse(fileManager.fileExists(atPath: runs.path))
+        try fileManager.removeItem(at: credentials)
+
+        let fresh = ProviderUsage(fetchedAt: Date().addingTimeInterval(-15 * 60))
+        let background = try await profiles.usage(accountID: id,
+            refresh: .automatic(cached: fresh, surfacesVisible: { false }))
+        XCTAssertEqual(background, fresh)
+        XCTAssertFalse(fileManager.fileExists(atPath: runs.path))
+
+        let due = ClaudeUsageRefresh.automatic(cached: stale, surfacesVisible: { false })
+        for (refresh, expectedRuns) in [(due, "run\n"), (due, "run\n"), (.manual, "run\nrun\n")] {
+            do {
+                _ = try await profiles.usage(accountID: id, refresh: refresh)
+                XCTFail("The synthetic probe should fail.")
+            } catch let error as ProviderError {
+                guard case .unavailable = error else { return XCTFail("\(error)") }
+            }
+            XCTAssertEqual(try text(runs), expectedRuns)
+        }
+    }
+
+    func testProfileProbesDoNotOverlapAcrossAccounts() async throws {
+        let runs = root.appending(path: "runs.txt")
+        paths.claudeExecutable = try fakeClaude("""
+        echo start >> '\(runs.path)'
+        printf '> '
+        read line
+        echo end >> '\(runs.path)'
+        printf 'Current session\\n7%% used\\nCurrent week (all models)\\n20%% used\\n'
+        """)
+        let profiles = try makeProfiles()
+        let firstLogin = try await profiles.checkLogin(try profiles.startLogin().session.id)
+        let secondLogin = try await profiles.checkLogin(try profiles.startLogin().session.id)
+        let firstID = try XCTUnwrap(firstLogin.account).id
+        let secondID = try XCTUnwrap(secondLogin.account).id
+
+        async let first = profiles.usage(accountID: firstID)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !fileManager.fileExists(atPath: runs.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(try text(runs), "start\n")
+        let second = try await profiles.usage(accountID: secondID)
+        let firstUsage = try await first
+        XCTAssertEqual(firstUsage.windows.map(\.usedPercent), [7, 20])
+        XCTAssertEqual(second.windows.map(\.usedPercent), [7, 20])
+        XCTAssertEqual(try text(runs), "start\nend\nstart\nend\n")
+    }
 }

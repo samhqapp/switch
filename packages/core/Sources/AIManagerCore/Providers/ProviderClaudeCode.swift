@@ -33,7 +33,7 @@ enum ClaudeUsage {
     /// The access token when it is present and not about to expire; nil otherwise.
     static func liveToken(_ credentials: JSON, now: Date = Date()) -> String? {
         let oauth = credentials["claudeAiOauth"]
-        guard let token = oauth["accessToken"].string else { return nil }
+        guard let token = oauth["accessToken"].string, !token.isEmpty else { return nil }
         if let expiry = oauth["expiresAt"].date, expiry <= now.addingTimeInterval(30) { return nil }
         return token
     }
@@ -412,26 +412,22 @@ enum ClaudeUsage {
 enum ClaudeUsageProbe {
     /// Opens Claude Code in a pseudo terminal for one config dir, types `/usage`, and parses the panel.
     /// Runs without tools, hooks or MCP servers, in a private empty folder, and always kills the child.
-    /// An attempt that ends without a Session row and without a fully drawn panel is repeated once; the second
-    /// result is kept as is. A fully drawn panel without a Session row is a weekly-only plan: kept at once.
+    /// Retry once if the child exited early with a partial panel and no Session row. Keep a usable
+    /// partial panel after a timeout and a complete weekly-only panel on the first try.
     static func run(configDir: URL, executable: URL, environment: [String: String]? = nil,
                     workingDirectory: URL? = nil, timeout: TimeInterval = 25) async throws -> ProviderUsage {
-        var first: ProviderUsage?
-        do {
-            let (usage, complete) = try await attempt(configDir: configDir, executable: executable,
-                                                      environment: environment, workingDirectory: workingDirectory,
-                                                      timeout: timeout)
-            if complete || usage.windows.contains(where: { $0.id == "session" }) { return usage }
-            first = usage
-        } catch let error as ProviderError {
-            guard case .unavailable = error, error != silentStart else { throw error }
+        let first = try await attempt(configDir: configDir, executable: executable, environment: environment,
+                                      workingDirectory: workingDirectory, timeout: timeout)
+        guard first.exitedEarly, !first.complete, !first.usage.windows.contains(where: { $0.id == "session" }) else {
+            return first.usage
         }
         do {
             return try await attempt(configDir: configDir, executable: executable, environment: environment,
                                      workingDirectory: workingDirectory, timeout: timeout).usage
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
-            if let first { return first }
-            throw error
+            return first.usage
         }
     }
 
@@ -445,7 +441,8 @@ enum ClaudeUsageProbe {
 
     private static func attempt(configDir: URL, executable: URL, environment: [String: String]?,
                                 workingDirectory: URL?, timeout: TimeInterval) async throws
-        -> (usage: ProviderUsage, complete: Bool) {
+        -> (usage: ProviderUsage, complete: Bool, exitedEarly: Bool) {
+        try Task.checkCancellation()
         let fileManager = FileManager.default
         let directory = workingDirectory
             ?? fileManager.temporaryDirectory.appending(path: "switch-claude-probe", directoryHint: .isDirectory)
@@ -514,6 +511,7 @@ enum ClaudeUsageProbe {
         var flat = ""
         var received = 0
         var complete = false
+        var exitedEarly = false
         var lastOutput = start
         var lastEnter = start
         var lastTrust = Date.distantPast
@@ -583,6 +581,7 @@ enum ClaudeUsageProbe {
             if !process.isRunning {
                 let rest = drain()
                 if !rest.isEmpty { take(rest) }
+                exitedEarly = Date() < deadline
                 break
             }
             try await Task.sleep(nanoseconds: 60_000_000)
@@ -590,7 +589,7 @@ enum ClaudeUsageProbe {
         if received == 0, process.isRunning { throw silentStart }
         guard commandSent else { throw ProviderError.unavailable("Claude Code did not become ready in time.") }
         do {
-            return (try ClaudeUsage.parse(rendered: text, now: Date()), complete)
+            return (try ClaudeUsage.parse(rendered: text, now: Date()), complete, exitedEarly)
         } catch {
             if !complete, process.isRunning { throw ProviderError.unavailable("Claude Code did not show usage in time.") }
             throw error
