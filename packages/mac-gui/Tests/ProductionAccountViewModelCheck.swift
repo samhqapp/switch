@@ -49,6 +49,17 @@ struct ProductionAccountViewModelCheck {
             print("MAC_CACHE_CHECKS_PASS")
             return
         }
+        let fileManager = FileManager.default
+        let storage = ProcessInfo.processInfo.environment["AGENT_DATA_DIR"]
+            ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? fileManager.temporaryDirectory.path
+        let root = URL(fileURLWithPath: storage).appending(
+            path: "switch/iia-directeur-gui-check-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? fileManager.removeItem(at: root) }
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        if CommandLine.arguments.contains("--droid-binding-check") {
+            try await checkDroidSessionBinding(root: root)
+            return
+        }
         try expect(AccountViewModel.usageRefreshInterval == 3 * 60,
                    "Usage refresh cadence is not three minutes")
         let refreshClock = Date(timeIntervalSince1970: 10_000)
@@ -66,13 +77,6 @@ struct ProductionAccountViewModelCheck {
             onCadence: true, now: refreshClock),
             "A failed refresh ignored its five-minute cooldown")
         try await FeatureLogicChecks.run()
-        let fileManager = FileManager.default
-        let storage = ProcessInfo.processInfo.environment["AGENT_DATA_DIR"]
-            ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? fileManager.temporaryDirectory.path
-        let root = URL(fileURLWithPath: storage).appending(
-            path: "switch/iia-directeur-gui-check-\(UUID().uuidString)", directoryHint: .isDirectory)
-        defer { try? fileManager.removeItem(at: root) }
-        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
         try await checkAccountScopedSignIn(root: root)
         try await checkDroidAccounts(root: root)
         try await checkDroidSessionBinding(root: root)
@@ -1159,6 +1163,7 @@ struct ProductionAccountViewModelCheck {
             droidExecutable: fake, isolationRoot: scratch)
         let id = UUID()
         let writer = scratch.appending(path: "writer-running")
+        let probes = FireCounter()
         @Sendable func writeLine(_ value: [String: Any], to file: URL) throws {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try (JSONSerialization.data(withJSONObject: value) + Data([10])).write(to: file)
@@ -1168,6 +1173,7 @@ struct ProductionAccountViewModelCheck {
                 FileManager.default.fileExists(atPath: writer.path) ? [.init(pid: 999_999, home: home)] : []
             }, droidSessionInitializer: { probeID, cwd, title in
                 try expect(probeID != id, "Automatic binding attempted to resume a user session")
+                probes.increment()
                 let organization = try String(contentsOf: home.appending(path: "auth.v2.loginkeychain"), encoding: .utf8)
                 let file = home.appending(path: "sessions/-native/\(probeID.uuidString.lowercased()).jsonl")
                 try writeLine(["type": "session_start", "id": probeID.uuidString, "cwd": cwd.path,
@@ -1189,28 +1195,32 @@ struct ProductionAccountViewModelCheck {
         try handle.seekToEnd()
         try handle.write(contentsOf: body)
         try handle.close()
-        let original = try Data(contentsOf: source)
         let model = AccountViewModel(paths: paths, manager: manager)
         await model.load()
         await model.switchDefault(to: work.id)
         try expect(model.status?.defaultAccountID(for: .droid) == work.id, "GUI did not select the target Droid account")
         try expect(model.notice?.contains("1 conversation ready to resume") == true && model.errorMessage == nil,
                    "Successful conversation binding did not reach the GUI notification: notice=\(model.notice ?? "nil"), error=\(model.errorMessage ?? "nil"), home=\(home.pathComponents), resolved=\(home.resolvingSymlinksInPath().standardizedFileURL.pathComponents)")
+        let completedProbes = probes.value
+        await model.refreshAutomaticUsage(onCadence: true, sources: [.provider])
+        try expect(probes.value == completedProbes, "The next provider tick restarted a completed Droid update")
         try Data().write(to: writer)
         model.droidConfirmation = { _, _ in true }
         await model.switchDefault(to: personal.id)
         try expect(model.notice?.contains("pending") == true, "A busy Droid switch did not report its queued conversation update")
         try FileManager.default.removeItem(at: writer)
+        let waiting = try Data(contentsOf: source)
+        let previousProbes = probes.value
         await model.refreshAutomaticUsage(onCadence: true, sources: [.provider])
-        try expect(try Data(contentsOf: source) == original, "The existing refresh timer did not finish the queued binding")
-        try expect(model.notice?.contains("ready to resume") == true, "Background binding completion was not reported")
+        try expect(probes.value == previousProbes, "The provider tick started a Droid probe during backoff")
+        try expect(try Data(contentsOf: source) == waiting, "The provider tick changed a session during backoff")
 
         try Data("synthetic-work".utf8).write(to: live)
         await model.reloadAfterActivation()
-        try expect(model.status?.defaultAccountID(for: .droid) == work.id, "Activation did not observe the external Droid account change")
-        let expected = Data(String(decoding: original, as: UTF8.self)
-            .replacingOccurrences(of: "\"synthetic-personal\"", with: "\"synthetic-work\"").utf8)
-        try expect(try Data(contentsOf: source) == expected, "Activation did not rebind the original conversation without changing its body")
+        try expect(probes.value == previousProbes, "Activation started a Droid probe")
+        try expect(try Data(contentsOf: source) == waiting, "Activation changed a session")
+        await model.refresh()
+        try expect(model.status?.defaultAccountID(for: .droid) == work.id, "Account refresh missed the external Droid switch")
         print("DROID_SESSION_BINDING_PASS")
     }
 

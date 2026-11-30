@@ -118,7 +118,7 @@ extension AccountManager {
                 let resumesSession = arguments.prefix(while: { $0 != "--" }).contains {
                     $0 == "--resume" || $0.hasPrefix("--resume=")
                 }
-                if resumesSession, let binding = switched.droidSessionBinding, binding.failedCount > 0 {
+                if resumesSession, let binding = switched.droidSessionBinding, binding.pending || binding.failedCount > 0 {
                     throw AIManagerError.operationFailed("The Droid account was switched, but its conversations could not be updated. Droid was not started. \(binding.warnings.joined(separator: " "))")
                 }
                 alreadyActive = true

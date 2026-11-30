@@ -391,6 +391,30 @@ final class BackupEngineTests: XCTestCase {
         XCTAssertNil(off.nextDue)
     }
 
+    func testBackupScheduleReadsSummaryWithoutDecodingManifestEntries() async throws {
+        try write("config.toml", "test")
+        var set = makeSet(items: ["config.toml"])
+        let now = Date()
+        let disabled = try await engine.nextScheduledBackup(for: set, now: now)
+        XCTAssertNil(disabled)
+        set.schedule = .daily
+        let first = try await engine.nextScheduledBackup(for: set, now: now)
+        XCTAssertEqual(first, now)
+
+        let snapshot = try await engine.snapshot(set)
+        let manifestURL = snapshot.folder.appending(path: BackupEngine.manifestName)
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+        manifest["entries"] = "invalid file entries"
+        try JSONSerialization.data(withJSONObject: manifest).write(to: manifestURL, options: .atomic)
+
+        let next = try await engine.nextScheduledBackup(for: set, now: now)
+        XCTAssertEqual(next, snapshot.date.addingTimeInterval(86_400))
+        do {
+            _ = try await engine.status(for: set)
+            XCTFail("Full manifest loading must reject invalid file entries")
+        } catch is DecodingError {}
+    }
+
     func testCancelStopsInsideOneLargeFile() async throws {
         // A 2 GB sparse file: one copy plus its digest takes seconds, so only a check between chunks stops in time.
         let big = home.appending(path: "sessions/big.jsonl")

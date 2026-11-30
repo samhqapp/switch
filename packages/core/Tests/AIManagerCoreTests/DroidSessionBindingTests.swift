@@ -145,6 +145,31 @@ final class DroidSessionBindingTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: state.appending(path: "pending.json").path))
     }
 
+    func testJournalPathRejectsAMismatchedRoot() throws {
+        let root = URL(fileURLWithPath: "/var/example/sessions")
+        let session = root.appending(path: "project/example.jsonl")
+        let enumerated = URL(fileURLWithPath: "/private/var/example/sessions/project/example.jsonl")
+        XCTAssertEqual(try DroidSessionBinding.journalPath(for: session, under: root), "project/example.jsonl")
+        XCTAssertThrowsError(try DroidSessionBinding.journalPath(for: enumerated, under: root))
+    }
+
+    func testLoginChangeStopsTheBatchBeforeTheNextFile() throws {
+        let files = try [session(), session()]
+        let originals = try files.map { try Data(contentsOf: $0) }
+        var loginChecks = 0
+        XCTAssertThrowsError(try DroidSessionBinding.rebind(home: home, state: state, initialize: { id, _, _ in
+            _ = try self.session(id: id, organization: "target")
+        }, beforePublish: {
+            loginChecks += 1
+            if loginChecks > 1 { throw AIManagerError.sourceChanged }
+        })) { error in
+            guard case AIManagerError.sourceChanged = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertEqual(loginChecks, 2)
+        XCTAssertEqual(try files.map { try Data(contentsOf: $0) }, originals)
+        XCTAssertFalse(fm.fileExists(atPath: state.appending(path: "pending.json").path))
+    }
+
     func testFailedProbePreservesAllOriginalSessionsAndRemovesOnlyItsOwnEmptyFiles() throws {
         let path = try session()
         let before = try Data(contentsOf: path)

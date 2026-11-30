@@ -74,13 +74,25 @@ enum DroidSessionBinding {
         }
     }
 
+    static func recoverPending(home: URL, state: URL, beforeWrite: () throws -> Void) throws {
+        try safe(home, within: home)
+        let root = home.appending(path: "sessions")
+        try safe(root, within: home)
+        try safe(state, within: state)
+        let lock = try OperationLock(at: state.appending(path: "lock"), fileManager: fm)
+        try lock.withLock { _ = try recover(root: root, state: state, beforeWrite: beforeWrite) }
+    }
+
     static func rebind(
         home: URL, state: URL, initialize: (UUID, URL, String) throws -> Void,
         beforeWrite: () throws -> Void = {}, beforePublish: () throws -> Void = {}
     ) throws -> DroidSessionBindingReport {
         try safe(home, within: home)
         let root = home.appending(path: "sessions")
-        guard CoreSupport.entryExists(root) else { return .init() }
+        guard CoreSupport.entryExists(root) else {
+            guard !CoreSupport.entryExists(state.appending(path: "pending.json")) else { throw Failure.recoveryConflict }
+            return .init()
+        }
         try safe(root, within: root)
         try CoreSupport.privateDirectory(state, fileManager: fm)
         let lock = try OperationLock(at: state.appending(path: "lock"), fileManager: fm)
@@ -152,9 +164,11 @@ enum DroidSessionBinding {
                             root: root, state: state, beforeWrite: beforeWrite, beforePublish: beforePublish)
                         report.updatedCount += 1
                     } catch {
+                        _ = try recover(root: root, state: state, beforeWrite: beforeWrite)
+                        // A different login invalidates the whole batch, even if this file can be recovered.
+                        if case AIManagerError.sourceChanged = error { throw error }
                         report.failedCount += 1
                         report.warnings.append("Session \(url.deletingPathExtension().lastPathComponent): \(error.localizedDescription)")
-                        _ = try recover(root: root, state: state, beforeWrite: beforeWrite)
                     }
                 }
             } catch {
@@ -281,7 +295,7 @@ enum DroidSessionBinding {
         updatedHeader.replaceSubrange(snapshot.valueRange, with: try JSONEncoder().encode(organization))
         guard updatedHeader.count <= headerLimit else { throw Failure.headerTooLarge }
         let temporary = url.deletingLastPathComponent().appending(path: ".switch-bind-\(UUID().uuidString).tmp")
-        let relative = url.pathComponents.dropFirst(root.pathComponents.count).joined(separator: "/")
+        let relative = try journalPath(for: url, under: root)
         var journal = Pending(path: relative, temporary: temporary.lastPathComponent,
             originalHeader: snapshot.bytes, newHeader: updatedHeader, originalDigest: originalDigest,
             updatedDigest: nil, modified: modified, permissions: permissions,
@@ -310,6 +324,15 @@ enum DroidSessionBinding {
         if try recover(root: root, state: state, beforeWrite: beforeWrite) == .restoredChangedOriginal {
             throw Failure.changed
         }
+    }
+
+    static func journalPath(for url: URL, under root: URL) throws -> String {
+        // Recovery appends the suffix to this exact root. An alias can have a different number of components.
+        let prefix = root.pathComponents
+        guard url.pathComponents.starts(with: prefix) else { throw Failure.unsafe }
+        let relative = url.pathComponents.dropFirst(prefix.count).joined(separator: "/")
+        guard CoreSupport.safeRelativePath(relative) else { throw Failure.unsafe }
+        return relative
     }
 
     private enum RecoveryOutcome { case ready, restoredChangedOriginal }

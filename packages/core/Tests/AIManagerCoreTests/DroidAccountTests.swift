@@ -523,14 +523,24 @@ final class DroidAccountTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), Data(String(decoding: originalBytes, as: UTF8.self)
             .replacingOccurrences(of: "\"synthetic-source\"", with: "\"synthetic-target\"").utf8))
         let repeated = try await manager.switchDefault(to: second.id)
-        XCTAssertTrue(repeated.droidSessionBinding?.warnings.isEmpty == true)
-        XCTAssertEqual(repeated.droidSessionBinding?.updatedCount, 0)
-        XCTAssertEqual(repeated.droidSessionBinding?.unchangedCount, 1)
+        XCTAssertNil(repeated.droidSessionBinding, "Selecting the same account does not create a login event.")
         let native = testPaths.droidHome.appending(path: "sessions/-native")
         XCTAssertFalse(CoreSupport.entryExists(native), "The disposable organization probe left files or folders behind.")
     }
 
-    func testDeferredConversationBindingRetriesOnRefreshAfterDroidStops() async throws {
+    private var bindingStateURL: URL { paths.applicationSupport.appending(path: "droid-session-binding-state.json") }
+
+    private func expireBindingRetry(expectedDelay: Int) throws {
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: bindingStateURL)) as? [String: Any])
+        XCTAssertEqual(state["retryDelay"] as? Int, expectedDelay)
+        let formatter = ISO8601DateFormatter()
+        let deadline = try XCTUnwrap(formatter.date(from: try XCTUnwrap(state["retryAt"] as? String)))
+        XCTAssertEqual(deadline.timeIntervalSinceNow, Double(expectedDelay), accuracy: 10)
+        state["retryAt"] = formatter.string(from: Date(timeIntervalSince1970: 0))
+        try CoreSupport.atomicWrite(JSONSerialization.data(withJSONObject: state), to: bindingStateURL, fileManager: fm)
+    }
+
+    func testDeferredConversationBindingWaitsForItsOwnDeadline() async throws {
         let conditions = BindingConditions()
         let manager = try bindingManager(conditions)
         let (_, target) = try await accounts(manager)
@@ -541,9 +551,14 @@ final class DroidAccountTests: XCTestCase {
         XCTAssertEqual(switched.droidSessionBinding?.pending, true)
         XCTAssertEqual(switched.droidSessionBinding?.failedCount, 0)
         XCTAssertEqual(try Data(contentsOf: original), before)
+        let log = try String(contentsOf: manager.eventLog.fileURL, encoding: .utf8)
+        XCTAssertTrue(log.contains(#""event":"writer_active""#))
         conditions.running = false
 
         _ = try await manager.refreshAccounts(includeDiscoveries: false)
+        XCTAssertEqual(try Data(contentsOf: original), before)
+        try expireBindingRetry(expectedDelay: 300)
+        _ = try await manager.refreshDroidConversationBinding()
 
         XCTAssertEqual(try Data(contentsOf: original), boundToTarget(before))
         let attempts = conditions.attempts
@@ -551,7 +566,7 @@ final class DroidAccountTests: XCTestCase {
         XCTAssertEqual(conditions.attempts, attempts, "Reading status must not start Droid or change sessions.")
     }
 
-    func testFailedConversationBindingSurvivesManagerRestartAndRetriesOnRefresh() async throws {
+    func testFailedConversationBindingBacksOffAcrossRestartsAndStopsAfterSuccess() async throws {
         let conditions = BindingConditions()
         let manager = try bindingManager(conditions)
         let (_, target) = try await accounts(manager)
@@ -560,14 +575,24 @@ final class DroidAccountTests: XCTestCase {
         conditions.failInitialization = true
         _ = try await manager.switchDefault(to: target.id)
         XCTAssertEqual(try Data(contentsOf: original), before)
-        conditions.failInitialization = false
         let restarted = try bindingManager(conditions)
-
+        let failedAttempts = conditions.attempts
         _ = try await restarted.refreshAccounts(includeDiscoveries: false)
-
+        XCTAssertEqual(conditions.attempts, failedAttempts)
+        for delay in [300, 600, 1200, 2400, 4800, 9600, 19200, 21600] {
+            try expireBindingRetry(expectedDelay: delay)
+            _ = try await restarted.refreshDroidConversationBinding()
+        }
+        conditions.failInitialization = false
+        try expireBindingRetry(expectedDelay: 21600)
+        _ = try await restarted.refreshDroidConversationBinding()
         XCTAssertEqual(try Data(contentsOf: original), boundToTarget(before))
         let attempts = conditions.attempts
-        let repeated = try await restarted.refreshDroidConversationBinding()
+        let finished = try bindingManager(conditions)
+        let due = try await finished.droidConversationBindingIsDue()
+        XCTAssertFalse(due)
+        _ = try await finished.refreshAccounts(includeDiscoveries: false)
+        let repeated = try await finished.refreshDroidConversationBinding()
         XCTAssertNil(repeated)
         XCTAssertEqual(conditions.attempts, attempts, "Completed cadence checks must not start another native probe.")
     }
@@ -634,22 +659,27 @@ final class DroidAccountTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), boundToTarget(before))
     }
 
-    func testFullRefreshRepairsForeignHeadersWithAnUnchangedCompletedLogin() async throws {
+    func testFinishedAndLegacyEmptyStateIgnoreRefreshRestartAndOpaqueCredentialRotation() async throws {
         let conditions = BindingConditions()
         let manager = try bindingManager(conditions)
         _ = try await manager.importDroidAccount(name: "Personal")
         let original = try writeConversation()
-        let correctlyBound = try Data(contentsOf: original)
-        try boundToTarget(correctlyBound).write(to: original)
-        let cadence = try await manager.refreshDroidConversationBinding()
-        XCTAssertNil(cadence)
-
+        let bytes = try Data(contentsOf: original)
+        let attempts = conditions.attempts
         _ = try await manager.refreshAccounts(includeDiscoveries: false)
-
-        XCTAssertEqual(try Data(contentsOf: original), correctlyBound)
+        try CoreSupport.atomicWrite(Data("{}".utf8), to: bindingStateURL, fileManager: fm)
+        let restarted = try bindingManager(conditions)
+        try writeLogin(paths.droidHome, value: "synthetic-login-A-refreshed")
+        _ = try await restarted.refreshAccounts(includeDiscoveries: false)
+        let due = try await restarted.droidConversationBindingIsDue()
+        let cadence = try await restarted.refreshDroidConversationBinding()
+        XCTAssertFalse(due)
+        XCTAssertNil(cadence)
+        XCTAssertEqual(conditions.attempts, attempts)
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
     }
 
-    func testNativeProbeCredentialRotationPreservesAuthAndQueuesACleanRetry() async throws {
+    func testChangedCredentialsRetireTheStalePendingEventWithoutASecondProbe() async throws {
         let conditions = BindingConditions()
         let manager = try bindingManager(conditions)
         let (_, target) = try await accounts(manager)
@@ -667,11 +697,122 @@ final class DroidAccountTests: XCTestCase {
         let probeFiles = (try? fm.contentsOfDirectory(atPath: paths.droidHome.appending(path: "sessions/-native").path)) ?? []
         XCTAssertFalse(probeFiles.contains { $0.hasSuffix(".jsonl") })
 
+        let attempts = conditions.attempts
+        try expireBindingRetry(expectedDelay: 300)
         let retried = try await manager.refreshDroidConversationBinding()
 
         XCTAssertEqual(retried?.pending, false)
-        XCTAssertEqual(try Data(contentsOf: original), boundToTarget(before))
+        XCTAssertEqual(conditions.attempts, attempts)
+        XCTAssertEqual(try Data(contentsOf: original), before)
         XCTAssertEqual(try Data(contentsOf: live), refreshed)
+    }
+
+    private func writeBindingJournal(for file: URL) throws -> URL {
+        let journal = paths.applicationSupport.appending(path: "droid-session-binding/pending.json")
+        let entry: [String: Any] = [
+            "path": "-original/\(file.lastPathComponent)", "temporary": ".switch-bind-synthetic.tmp",
+            "originalHeader": "", "newHeader": "", "originalDigest": CoreSupport.digest(try Data(contentsOf: file)),
+            "modified": 0, "permissions": 384
+        ]
+        try CoreSupport.atomicWrite(JSONSerialization.data(withJSONObject: entry), to: journal, fileManager: fm)
+        return journal
+    }
+
+    func testLegacyEmptyStateRecoversOnlyItsJournalAndBacksOffWhileBusy() async throws {
+        let conditions = BindingConditions()
+        let manager = try bindingManager(conditions)
+        let account = try await manager.importDroidAccount(name: "Personal")
+        let file = try writeConversation()
+        let original = try Data(contentsOf: file)
+        let journal = try writeBindingJournal(for: file)
+        try CoreSupport.atomicWrite(Data("{}".utf8), to: bindingStateURL, fileManager: fm)
+        conditions.running = true
+        let busy = try await manager.refreshDroidConversationBinding()
+        XCTAssertEqual(busy?.pending, true)
+        XCTAssertTrue(CoreSupport.entryExists(journal))
+        conditions.running = false
+        do {
+            _ = try await manager.activateAndRun(accountID: account.id, arguments: ["--resume", file.deletingPathExtension().lastPathComponent])
+            XCTFail("An interrupted update must block resume during its retry delay.")
+        } catch let error as AIManagerError {
+            guard case .operationFailed(let message) = error else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertTrue(message.contains("Droid was not started"))
+        }
+        XCTAssertTrue(CoreSupport.entryExists(journal))
+        try expireBindingRetry(expectedDelay: 300)
+
+        let recovered = try await manager.refreshDroidConversationBinding()
+        let due = try await manager.droidConversationBindingIsDue()
+        XCTAssertEqual(recovered?.failedCount, 0)
+        XCTAssertFalse(CoreSupport.entryExists(journal))
+        XCTAssertFalse(due)
+        XCTAssertEqual(conditions.attempts, 0)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
+    func testMissingSessionRootKeepsJournalPendingDespiteCompletedStateOrNewLogin() async throws {
+        let conditions = BindingConditions()
+        let manager = try bindingManager(conditions)
+        let (_, second) = try await accounts(manager)
+        let file = try writeConversation()
+        let journal = try writeBindingJournal(for: file)
+        try fm.moveItem(at: paths.droidHome.appending(path: "sessions"), to: root.appending(path: "offline-sessions"))
+
+        let due = try await manager.droidConversationBindingIsDue()
+        XCTAssertTrue(due, "A completed login marker must not hide an orphaned journal.")
+        let orphan = try await manager.refreshDroidConversationBinding()
+        XCTAssertEqual(orphan?.pending, true)
+        XCTAssertEqual(orphan?.failedCount, 1)
+        let switched = try await manager.switchDefault(to: second.id)
+        XCTAssertEqual(switched.droidSessionBinding?.pending, true)
+        XCTAssertEqual(switched.droidSessionBinding?.failedCount, 1)
+        XCTAssertTrue(CoreSupport.entryExists(journal))
+        XCTAssertEqual(conditions.attempts, 0)
+    }
+
+    func testRetiringStaleLoginStillBlocksResumeWhenItsJournalExists() async throws {
+        let conditions = BindingConditions()
+        let manager = try bindingManager(conditions)
+        let (_, second) = try await accounts(manager)
+        conditions.running = true
+        _ = try await manager.switchDefault(to: second.id, allowRunningDroid: true)
+        conditions.running = false
+        let file = try writeConversation()
+        let journal = try writeBindingJournal(for: file)
+        try writeLogin(paths.droidHome, value: "another-synthetic-login")
+        try expireBindingRetry(expectedDelay: 300)
+
+        do {
+            _ = try await manager.activateAndRun(accountID: second.id, arguments: ["--resume", file.deletingPathExtension().lastPathComponent])
+            XCTFail("Retiring a stale job must not authorize resuming with an outstanding journal.")
+        } catch let error as AIManagerError {
+            guard case .operationFailed(let message) = error else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertTrue(message.contains("Droid was not started"))
+        }
+        XCTAssertTrue(CoreSupport.entryExists(journal))
+        XCTAssertEqual(conditions.attempts, 0)
+    }
+
+    func testRollbackRestoresPreviousDroidConversationJobAndItsDeadline() async throws {
+        let conditions = BindingConditions()
+        let manager = try bindingManager(conditions)
+        let (first, second) = try await accounts(manager)
+        conditions.running = true
+        let switched = try await manager.switchDefault(to: second.id, allowRunningDroid: true)
+        XCTAssertEqual(switched.droidSessionBinding?.pending, true)
+        let previous = try Data(contentsOf: bindingStateURL)
+        conditions.running = false
+        let interrupted = try bindingManager(conditions, fault: .afterDefaultCredentialPublication)
+        do {
+            _ = try await interrupted.switchDefault(to: first.id)
+            XCTFail("Expected the synthetic publication interruption")
+        } catch Interrupted.fault {}
+
+        let recovered = try await manager.recover()
+        XCTAssertEqual(recovered.first?.outcome, .rolledBack)
+        XCTAssertEqual(try Data(contentsOf: bindingStateURL), previous)
+        let due = try await manager.droidConversationBindingIsDue()
+        XCTAssertFalse(due)
     }
 
     func testUnsafeConversationStateCannotRedirectWritesOrChangeLiveAuth() async throws {

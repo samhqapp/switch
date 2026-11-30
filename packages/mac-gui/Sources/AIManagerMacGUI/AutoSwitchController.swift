@@ -162,9 +162,9 @@ final class AutoSwitchController {
     let defaultConfig = model.paths.userHome.appending(path: ".claude", directoryHint: .isDirectory)
     let old = oldAccountID.uuidString
     return await Task.detached(priority: .utility) {
-      RunningCLIs.find(claudeDefaultConfig: defaultConfig) { dir in
+      RunningCLIs.find(claudeDefaultConfig: defaultConfig, tool: tool) { dir in
         dir == defaultConfig.path || dir.contains(old)
-      }.filter { $0.tool == tool }
+      }
     }.value
   }
 }

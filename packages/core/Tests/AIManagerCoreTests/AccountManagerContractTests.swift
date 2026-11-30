@@ -1754,6 +1754,75 @@ final class AccountManagerContractTests: XCTestCase {
         XCTAssertEqual(status.accounts.first?.verification.state, .verifiedLocally)
     }
 
+    func testRecoveryBackupRetentionLeavesOnlyPendingJournalsInStatus() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let transactions = paths.applicationSupport.appending(path: "transactions")
+        let receipts = transactions.appending(path: "retained-backups")
+        func operation(_ phase: RecoveryPhase = .published) -> RecoveryOperation {
+            let id = UUID()
+            return RecoveryOperation(id: id, kind: "switch", phase: phase, source: root, destination: root,
+                                     backup: paths.applicationSupport.appending(path: "backups/\(id.uuidString)"))
+        }
+        func header(_ operation: RecoveryOperation, in directory: URL) -> URL {
+            directory.appending(path: "\(operation.id.uuidString).json")
+        }
+        func ageReceipt(_ operation: RecoveryOperation, days: Int) throws {
+            try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-Double(days) * 86_400)],
+                                 ofItemAtPath: header(operation, in: receipts).path)
+        }
+
+        var completed: [RecoveryOperation] = []
+        for days in [30, 13, 12, 11, 10, 9, 8] {
+            var item = operation()
+            try fm.createDirectory(at: item.backup, withIntermediateDirectories: true)
+            try await manager.finishOperation(&item)
+            try ageReceipt(item, days: days)
+            completed.append(item)
+        }
+        var keptByUser = operation(.conflicted)
+        try fm.createDirectory(at: keptByUser.backup, withIntermediateDirectories: true)
+        try await manager.finishOperation(&keptByUser)
+        XCTAssertFalse(fm.fileExists(atPath: header(keptByUser, in: receipts).path))
+        var replaced = operation()
+        try fm.createDirectory(at: replaced.backup, withIntermediateDirectories: true)
+        try await manager.finishOperation(&replaced)
+        try ageReceipt(replaced, days: 60)
+        try fm.moveItem(at: replaced.backup, to: root.appending(path: "original-backup"))
+        try fm.createSymbolicLink(at: replaced.backup, withDestinationURL: keptByUser.backup)
+
+        let legacy = operation(.completed)
+        try fm.createDirectory(at: legacy.backup, withIntermediateDirectories: true)
+        try JSONEncoder().encode(legacy).write(to: header(legacy, in: transactions))
+        let legacyItems = transactions.appending(path: "\(legacy.id.uuidString).items")
+        try fm.createDirectory(at: legacyItems, withIntermediateDirectories: true)
+        try Data("obsolete".utf8).write(to: legacyItems.appending(path: "0.json"))
+
+        var pending = operation(.prepared)
+        pending.backup = completed[0].backup
+        try await manager.saveOperation(pending)
+        let restarted = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let status = try await restarted.status()
+        XCTAssertEqual(status.pendingRecovery.map(\.id), [pending.id])
+        XCTAssertFalse(fm.fileExists(atPath: header(legacy, in: transactions).path))
+        XCTAssertFalse(fm.fileExists(atPath: legacyItems.path))
+        await restarted.pruneRecoveryBackupsIfDue()
+        XCTAssertTrue(fm.fileExists(atPath: completed[0].backup.path))
+        pending.phase = .rolledBack
+        try await restarted.saveOperation(pending)
+        await restarted.pruneRecoveryBackupsIfDue()
+        XCTAssertFalse(fm.fileExists(atPath: completed[0].backup.path))
+        XCTAssertTrue(completed.dropFirst().allSatisfy { fm.fileExists(atPath: $0.backup.path) })
+
+        for (index, item) in completed.dropFirst().enumerated() { try ageReceipt(item, days: 40 - index) }
+        let nextLaunch = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        await nextLaunch.pruneRecoveryBackupsIfDue()
+        XCTAssertFalse(fm.fileExists(atPath: completed[1].backup.path))
+        XCTAssertTrue(completed.suffix(5).allSatisfy { fm.fileExists(atPath: $0.backup.path) })
+        XCTAssertTrue(fm.fileExists(atPath: keptByUser.backup.path))
+        XCTAssertTrue(fm.fileExists(atPath: legacy.backup.path))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: replaced.backup.path), keptByUser.backup.path)
+    }
+
     func testCorruptRecoveryJournalBlocksMutation() async throws {
         let transaction = paths.applicationSupport.appending(path: "transactions/broken.json")
         try fm.createDirectory(at: transaction.deletingLastPathComponent(), withIntermediateDirectories: true)

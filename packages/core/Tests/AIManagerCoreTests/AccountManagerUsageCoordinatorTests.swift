@@ -347,6 +347,44 @@ final class AccountManagerUsageCoordinatorTests: XCTestCase {
         XCTAssertTrue(usageReadNames().isEmpty)
     }
 
+    func testStartupPrunesOnlyOldUnusedUsageHomes() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let account = try await importAndSelect("primary", manager: manager)
+        let transport = SuspendingUsageTransport()
+        let read = Task {
+            try await manager.readCodexAccountUsage(
+                accountID: account.id, reader: .init(transport: transport, environment: { [:] })
+            )
+        }
+        await transport.waitUntilStarted()
+        do {
+            let now = Date()
+            let oldDate = now.addingTimeInterval(-8 * 24 * 60 * 60)
+            let activeName = try XCTUnwrap(usageReadNames().first)
+            let active = usageReadsRoot.appending(path: activeName)
+            let old = usageReadsRoot.appending(path: "old")
+            let fresh = usageReadsRoot.appending(path: "fresh")
+            let outside = root.appending(path: "outside")
+            let link = usageReadsRoot.appending(path: "link")
+            for folder in [old, fresh, outside] { try privateDirectory(folder) }
+            for folder in [old, active, outside] {
+                try fileManager.setAttributes([.modificationDate: oldDate], ofItemAtPath: folder.path)
+            }
+            try fileManager.createSymbolicLink(at: link, withDestinationURL: outside)
+
+            let reopened = try AccountManager(paths: paths)
+            await reopened.pruneUsageReads(now: now)
+            XCTAssertEqual(usageReadNames(), [activeName, "fresh", "link"])
+            XCTAssertTrue(fileManager.fileExists(atPath: outside.path))
+        } catch {
+            await transport.resume()
+            throw error
+        }
+        await transport.resume()
+        _ = try await read.value
+        XCTAssertEqual(usageReadNames(), ["fresh", "link"])
+    }
+
     func testCheckUsesAccountReadIdentityAndUsageForInactiveAccount() async throws {
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let active = try await importAndSelect("active", manager: manager)

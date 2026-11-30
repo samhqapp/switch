@@ -61,14 +61,14 @@ final class MaintenanceStore: ObservableObject {
     didSet { UserDefaults.standard.set(destination?.path, forKey: MaintenancePlace.destinationKey) }
   }
 
-  /// Weak: the schedule task and a profile sync keep the store alive past a model that is gone
-  /// (a check makes and drops many), and an unowned read then aborted the app.
+  /// A backup or profile sync can outlive the model.
   private weak var model: AccountViewModel?
   private var engine: BackupEngine
   private var paths: ManagerPaths
   private var runTask: Task<Void, Never>?
   private var scheduler: Task<Void, Never>?
   private var observer: AnyCancellable?
+  private var volumeObserver: AnyCancellable?
   private var started = false
   #if AI_MANAGER_PREVIEW
   private var demo: MaintenanceDemo?
@@ -111,6 +111,8 @@ final class MaintenanceStore: ObservableObject {
       Task { await self?.syncProfiles() }
     }
   }
+
+  deinit { scheduler?.cancel() }
 
   #if AI_MANAGER_PREVIEW
   /// The synthetic Mac of the preview, so a check can delete it when it is done.
@@ -200,12 +202,32 @@ final class MaintenanceStore: ObservableObject {
   func start() {
     guard !started else { return }
     started = true
+    let center = NSWorkspace.shared.notificationCenter
+    volumeObserver = center.publisher(for: NSWorkspace.didMountNotification)
+      .merge(with: center.publisher(for: NSWorkspace.didUnmountNotification),
+             center.publisher(for: NSWorkspace.didRenameVolumeNotification))
+      .receive(on: RunLoop.main).sink { [weak self] notification in
+        let volumes = [NSWorkspace.volumeURLUserInfoKey, NSWorkspace.oldVolumeURLUserInfoKey]
+          .compactMap { notification.userInfo?[$0] as? URL }
+        self?.restartSchedule()
+        Task { [weak self] in
+          await self?.refreshVolumeHistory(volumes)
+        }
+      }
+    Task { [weak self] in
+      await self?.loadSets()
+      self?.restartSchedule()
+    }
+  }
+
+  private func restartSchedule() {
+    scheduler?.cancel()
+    scheduler = nil
+    guard started, isLoaded, sets.contains(where: { $0.schedule != .off && !$0.retired }) else { return }
     scheduler = Task { [weak self] in
-      guard let self else { return }
-      await self.loadSets()
-      while !Task.isCancelled {
-        await self.runDueBackups()
-        try? await Task.sleep(for: .seconds(300))
+      while !Task.isCancelled, let due = await self?.runDueBackups() {
+        do { try await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow))) }
+        catch { return }
       }
     }
   }
@@ -262,8 +284,20 @@ final class MaintenanceStore: ObservableObject {
     for set in sets { await refresh(set) }
   }
 
+  private func refreshVolumeHistory(_ volumes: [URL]) async {
+    for set in sets where volumes.contains(where: { volume in
+      let mount = volume.standardizedFileURL.pathComponents
+      return set.destination.standardizedFileURL.pathComponents.starts(with: mount)
+    }) {
+      await refresh(set)
+    }
+  }
+
   func refresh(_ set: BackupSet) async {
-    do { statuses[set.id] = try await engine.status(for: set) }
+    do {
+      let status = try await engine.status(for: set)
+      if sets.contains(set) { statuses[set.id] = status }
+    }
     catch { model?.errorMessage = "The backups of \(set.name) could not be read. \(error.localizedDescription)" }
   }
 
@@ -289,8 +323,8 @@ final class MaintenanceStore: ObservableObject {
     do {
       try await engine.saveSets(next)
       sets = next
-      for set in next where statuses[set.id] == nil { await refresh(set) }
-      for set in next { await refresh(set) }
+      restartSchedule()
+      await refreshAll()
       return true
     } catch { model?.errorMessage = error.localizedDescription; return false }
   }
@@ -393,6 +427,7 @@ final class MaintenanceStore: ObservableObject {
       }
       self.runningSetID = nil
       self.runPosition = (0, 0)
+      if !scheduled, tools > 0 { self.restartSchedule() }
     }
   }
 
@@ -417,14 +452,30 @@ final class MaintenanceStore: ObservableObject {
     await refresh(set)
   }
 
-  /// Runs every set whose schedule is due, one at a time.
-  func runDueBackups() async {
+  /// Runs due sets one at a time and returns the next time to check.
+  private func runDueBackups() async -> Date? {
+    var dates: [Date] = []
     for set in sets where set.schedule != .off && !set.retired {
-      await refresh(set)
-      guard let status = statuses[set.id], case .ready = status.state,
-        let due = status.nextDue, due <= Date(), runningSetID == nil, !isRestoring else { continue }
-      await backUp(set, scheduled: true)
+      guard !Task.isCancelled else { return nil }
+      do {
+        guard let due = try await engine.nextScheduledBackup(for: set),
+          !Task.isCancelled, sets.contains(set) else { continue }
+        if due > Date() {
+          dates.append(due)
+          continue
+        }
+        if runningSetID == nil, !isRestoring { await backUp(set, scheduled: true) }
+        let now = Date()
+        let next = statuses[set.id]?.nextDue.flatMap { $0 > now ? $0 : nil }
+        dates.append(next ?? now.addingTimeInterval(300))
+      } catch is CancellationError {
+        return nil
+      } catch {
+        model?.errorMessage = "The backups of \(set.name) could not be read. \(error.localizedDescription)"
+        dates.append(Date().addingTimeInterval(300))
+      }
     }
+    return dates.min()
   }
 
   // MARK: Recent snapshots

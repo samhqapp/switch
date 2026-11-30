@@ -11,6 +11,7 @@ extension AccountManager {
         var sourceCredentialDigest: String
         var usesLiveCredential: Bool
         var root: URL
+        var directoryLock: FileHandle
         var source: CodexAppServerSource
         var executable: URL
     }
@@ -24,7 +25,10 @@ extension AccountManager {
         let lease = try lock.withLock {
             try prepareUsageRead(accountID: accountID)
         }
-        defer { removeUsageRead(lease) }
+        defer {
+            removeUsageRead(at: lease.root)
+            try? lease.directoryLock.close()
+        }
 
         // ChatGPT's daily reports change slowly: read them at most once an hour per account.
         let last = codexHistory[accountID]
@@ -86,17 +90,16 @@ extension AccountManager {
     /// (the live files belong to it); no live file is written. Never throws: a failed import is retried on the next refresh.
     @discardableResult
     public func importLiveLogins() -> [AccountRecord] {
-        importLiveLogins(forceDroidBinding: false)
-    }
-
-    func importLiveLogins(forceDroidBinding: Bool) -> [AccountRecord] {
         let removed = Set(removedLogins())
         var added: [AccountRecord] = []
         let skipped: Set<ProviderID> = [.codex, .grokBuild, .claudeCode, .droid]
         for spec in providerSpecs where spec.style == .files && !skipped.contains(spec.id) {
             if let record = try? providerStore.autoImportLive(spec.id, removed: removed) { added.append(record) }
         }
-        if let record = try? importLiveDroidLogin(removed: removed) { added.append(record) }
+        if let record = try? lock.withLock({
+            try ensureNoRecovery()
+            return try importLiveDroidLogin(removed: removed)
+        }) { added.append(record) }
         for key in ZCodeCredentials.apiKeys(home: paths.userHome) {
             if let record = try? providerStore.autoImportSecret(
                 ProviderID(rawValue: "zai"), fields: ["apiKey": key.apiKey], name: key.accountName, removed: removed) {
@@ -110,7 +113,9 @@ extension AccountManager {
                ProviderID(rawValue: "zai"), fields: ["apiKey": login.key], name: "OpenCode z.ai coding plan", removed: removed) {
             added.append(record)
         }
-        _ = try? lock.withLock { try refreshDroidBinding(force: forceDroidBinding) }
+        if (try? droidConversationBindingIsDue()) == true {
+            _ = try? lock.withLock { try refreshDroidBinding() }
+        }
         return added
     }
 
@@ -174,7 +179,9 @@ extension AccountManager {
     /// A store account whose credential the provider rejected is saved as `.needsSignIn`. Automatic reads
     /// with that same credential answer from that state without a request; signing in again, a changed
     /// credential, or an `interactive` read (an explicit check) asks the provider again.
-    public func readProviderUsage(accountID: UUID, interactive: Bool = false) async throws -> ProviderUsage {
+    public func readProviderUsage(
+        accountID: UUID, interactive: Bool = false, claudeRefresh: ClaudeUsageRefresh = .automatic()
+    ) async throws -> ProviderUsage {
         let digest = storeCredentialDigest(accountID)
         let verification = try? providerStore.accounts().first { $0.id == accountID }?.verification
         let saved = verification?.state
@@ -188,7 +195,7 @@ extension AccountManager {
                 .init(log: eventLog, account: accountID, probe: probe)
             ) {
                 let fetched = try await ProviderPaths.$managerPaths.withValue(paths) {
-                    try await fetchProviderUsage(accountID: accountID, interactive: interactive)
+                    try await fetchProviderUsage(accountID: accountID, interactive: interactive, claudeRefresh: claudeRefresh)
                 }
                 var usage = fetched.usage.sanitized()
                 try await retainProviderUsage(account: .init(id: accountID, providerID: fetched.providerID), usage: usage,
@@ -335,7 +342,7 @@ extension AccountManager {
         }
     }
 
-    private func fetchProviderUsage(accountID: UUID, interactive: Bool) async throws
+    private func fetchProviderUsage(accountID: UUID, interactive: Bool, claudeRefresh: ClaudeUsageRefresh) async throws
         -> (providerID: ProviderID, usage: ProviderUsage) {
         if try providerStore.contains(accountID) {
             let spec = try providerStore.spec(forAccount: accountID)
@@ -348,7 +355,7 @@ extension AccountManager {
         }
         guard let account = try loadRegistry().accounts.first(where: { $0.id == accountID }) else {
             if try claudeProfiles.accounts().contains(where: { $0.id == accountID }) {
-                return (.claudeCode, try await claudeProfiles.usage(accountID: accountID))
+                return (.claudeCode, try await claudeProfiles.usage(accountID: accountID, refresh: claudeRefresh))
             }
             throw AIManagerError.accountNotFound
         }
@@ -634,6 +641,33 @@ extension AccountManager {
         paths.applicationSupport.appending(path: "usage-reads", directoryHint: .isDirectory)
     }
 
+    public func pruneUsageReads(now: Date = Date()) {
+        let root = usageReadsURL
+        let rootType = try? fileManager.attributesOfItem(atPath: root.path)[.type] as? FileAttributeType
+        guard rootType == .typeDirectory,
+              let entries = try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        else { return }
+        let cutoff = now.addingTimeInterval(-7 * 24 * 60 * 60)
+        for entry in entries {
+            guard let attributes = try? fileManager.attributesOfItem(atPath: entry.path),
+                  let modified = attributes[.modificationDate] as? Date, modified <= cutoff,
+                  let directoryLock = lockUsageReadDirectory(entry) else { continue }
+            defer { try? directoryLock.close() }
+            removeUsageRead(at: entry)
+        }
+    }
+
+    // Lock the directory itself so taking a lease does not change its modification date.
+    private func lockUsageReadDirectory(_ url: URL) -> FileHandle? {
+        let descriptor = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            return nil
+        }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
     private func prepareUsageRead(accountID: UUID) throws -> UsageReadLease {
         try ensureNoRecovery()
         let registry = try loadRegistry()
@@ -675,6 +709,9 @@ extension AccountManager {
         do {
             try CoreSupport.privateDirectory(usageReadsURL, fileManager: fileManager)
             try CoreSupport.privateDirectory(root, fileManager: fileManager)
+            guard let directoryLock = lockUsageReadDirectory(root) else {
+                throw AIManagerError.operationFailed("Could not lock the temporary usage read folder.")
+            }
             try CoreSupport.privateDirectory(home, fileManager: fileManager)
             let auth = home.appending(path: "auth.json")
             try CoreSupport.atomicWrite(authData, to: auth, fileManager: fileManager)
@@ -687,11 +724,12 @@ extension AccountManager {
                 sourceCredentialDigest: sourceCredentialDigest,
                 usesLiveCredential: usesLiveCredential,
                 root: root,
+                directoryLock: directoryLock,
                 source: .init(codexHome: home, authFile: auth),
                 executable: executable
             )
         } catch {
-            try? fileManager.removeItem(at: root)
+            removeUsageRead(at: root)
             throw error
         }
     }
@@ -750,9 +788,14 @@ extension AccountManager {
         }
     }
 
-    private func removeUsageRead(_ lease: UsageReadLease) {
-        guard CoreSupport.isContained(lease.root, by: usageReadsURL) else { return }
-        try? fileManager.removeItem(at: lease.root)
+    private func removeUsageRead(at root: URL) {
+        guard CoreSupport.isContained(root, by: usageReadsURL) else { return }
+        do {
+            try fileManager.removeItem(at: root)
+        } catch CocoaError.fileNoSuchFile {
+        } catch {
+            eventLog.record(.warn, area: "usage", event: "temporary_home_cleanup_failed", provider: "codex", dedupe: true)
+        }
     }
 
     func credentialFingerprintIfPresent(_ credential: URL) throws -> String? {

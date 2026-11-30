@@ -57,12 +57,14 @@ extension AccountViewModel {
     ) async {
         async let codex: Void = refreshDueCodexUsage(enabled: sources.contains(.codex), onCadence: onCadence)
         if sources.contains(.provider) {
-            await refreshDroidConversations()
+            if onCadence, (try? await manager?.droidConversationBindingIsDue()) == true {
+                await refreshDroidConversations()
+            }
             let due = usageAccountIDs(for: .provider).filter {
                 ProviderUsagePolicy.isDue(providerUsage[$0], onCadence: onCadence)
             }
             Task { await self.refreshSideChecks() }
-            await runProviderUsage(due)
+            await runProviderUsage(due, automatic: true)
         }
         await codex
     }
@@ -360,12 +362,12 @@ extension AccountViewModel {
     }
 
     /// Manual refresh bypasses cache age and failure cooldowns.
-    func refreshAnyUsage(accountIDs: [UUID]) async {
+    func refreshAnyUsage(accountIDs: [UUID], automatic: Bool = false) async {
         let requested = Set(accountIDs)
         for id in usageAccountIDs(for: .codex) where requested.contains(id) {
             await refreshCodexUsage(accountID: id)
         }
-        await runProviderUsage(accountIDs)
+        await runProviderUsage(accountIDs, automatic: automatic)
     }
 
     /// Used by the Allow access buttons: the focused Droid card, the Accounts table row, and the menu bar row.
@@ -376,12 +378,13 @@ extension AccountViewModel {
         await runProviderUsage([accountID], interactive: true)
     }
 
-    private func runProviderUsage(_ requested: [UUID], interactive: Bool = false) async {
+    private func runProviderUsage(_ requested: [UUID], automatic: Bool = false, interactive: Bool = false) async {
         let requested = Set(requested)
         let ids = usageAccountIDs(for: .provider).filter {
             requested.contains($0) && providerUsage[$0]?.isRefreshing != true
         }
         guard !ids.isEmpty, paths.isolationRoot == nil, let manager else { return }
+        let claudeIDs = Set(status?.accounts.filter { $0.identity.providerID == .claudeCode }.map(\.id) ?? [])
         for id in ids {
             var state = providerUsage[id] ?? ProviderUsageState()
             state.isRefreshing = true
@@ -389,8 +392,14 @@ extension AccountViewModel {
         }
         await withTaskGroup(of: (UUID, Result<ProviderUsage, Error>).self) { group in
             var pending = ids[...]
-            func launch(_ id: UUID) {
-                group.addTask { await Self.fetchProviderUsage(manager, id, interactive: interactive) }
+            @MainActor func launch(_ id: UUID) {
+                let claudeRefresh: ClaudeUsageRefresh? = claudeIDs.contains(id)
+                    ? (automatic ? .automatic(cached: providerUsage[id]?.usage, surfacesVisible: usageSurfacesVisible)
+                                 : .manual)
+                    : nil
+                group.addTask {
+                    await Self.fetchProviderUsage(manager, id, interactive: interactive, claudeRefresh: claudeRefresh)
+                }
             }
             for _ in 0..<min(ProviderUsagePolicy.maxConcurrent, ids.count) {
                 if let id = pending.popFirst() { launch(id) }
@@ -404,9 +413,15 @@ extension AccountViewModel {
     }
 
     nonisolated private static func fetchProviderUsage(
-        _ manager: AccountManager, _ id: UUID, interactive: Bool = false
+        _ manager: AccountManager, _ id: UUID, interactive: Bool, claudeRefresh: ClaudeUsageRefresh?
     ) async -> (UUID, Result<ProviderUsage, Error>) {
         do {
+            // The Claude reader bounds the probe itself. Queue time is separate from its run time.
+            if let claudeRefresh {
+                let usage = try await manager.readProviderUsage(accountID: id, interactive: interactive,
+                                                                claudeRefresh: claudeRefresh)
+                return (id, .success(usage))
+            }
             let usage = try await ProviderUsageCache.withTimeout(ProviderUsagePolicy.fetchTimeout) {
                 try await manager.readProviderUsage(accountID: id, interactive: interactive)
             }

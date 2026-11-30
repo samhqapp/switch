@@ -76,22 +76,130 @@ extension AccountManager {
     }
 
     func pendingOperations() throws -> [RecoveryOperation] {
-        guard fileManager.fileExists(atPath: transactionsURL.path) else { return [] }
+        guard CoreSupport.entryExists(transactionsURL) else { return [] }
+        try requireRecoveryDirectory(paths.applicationSupport)
+        try requireRecoveryDirectory(transactionsURL)
         return try fileManager.contentsOfDirectory(at: transactionsURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
             .filter { $0.pathExtension == "json" }
-            .map {
-                var operation = try decoder.decode(RecoveryOperation.self, from: Data(contentsOf: $0))
+            .compactMap { url in
+                guard var operation = try readJournal(at: url) else { return nil }
+                if operation.phase == .completed || operation.phase == .rolledBack {
+                    retireJournal(at: url)
+                    return nil
+                }
                 let itemRoot = operationItemsURL(operation.id)
                 if fileManager.fileExists(atPath: itemRoot.path) {
-                    let items = try fileManager.contentsOfDirectory(at: itemRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-                        .filter { $0.pathExtension == "json" }
-                        .sorted { $0.lastPathComponent < $1.lastPathComponent }
-                        .map { try decoder.decode(RecoveryItem.self, from: Data(contentsOf: $0)) }
-                    operation.touchedItems = (operation.touchedItems ?? []) + items
+                    do {
+                        let items = try fileManager.contentsOfDirectory(at: itemRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+                            .filter { $0.pathExtension == "json" }
+                            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                            .map { try decoder.decode(RecoveryItem.self, from: Data(contentsOf: $0)) }
+                        operation.touchedItems = (operation.touchedItems ?? []) + items
+                    } catch {
+                        guard let current = try readJournal(at: url),
+                              current.phase != .completed, current.phase != .rolledBack else { return nil }
+                        throw error
+                    }
                 }
                 return operation
             }
-            .filter { ![.completed, .rolledBack].contains($0.phase) }
+    }
+
+    private var retainedJournals: URL { transactionsURL.appending(path: "retained-backups", directoryHint: .isDirectory) }
+
+    private func readJournal(at url: URL) throws -> RecoveryOperation? {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil } // A writer retired this header after the directory was listed.
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw AIManagerError.unsafePath(url.path) }
+        let operation = try decoder.decode(RecoveryOperation.self, from: file.readToEnd() ?? Data())
+        guard url.lastPathComponent == "\(operation.id.uuidString).json" else { throw AIManagerError.unsafePath(url.path) }
+        return operation
+    }
+
+    private func requireRecoveryDirectory(_ url: URL) throws {
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isDirectory == true, values.isSymbolicLink == false else { throw AIManagerError.unsafePath(url.path) }
+    }
+
+    private func backupDirectoryID(_ id: UUID) -> String? {
+        let root = paths.applicationSupport.appending(path: "backups")
+        guard (try? requireRecoveryDirectory(root)) != nil else { return nil }
+        let backup = root.appending(path: id.uuidString)
+        var info = stat()
+        guard lstat(backup.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              !CoreSupport.entryExists(backup.appending(path: "recovery-conflict")),
+              !CoreSupport.entryExists(backup.appending(path: "interrupted-staging")) else { return nil }
+        return "\(info.st_dev)-\(info.st_ino)-\(info.st_birthtimespec.tv_sec)-\(info.st_birthtimespec.tv_nsec)"
+    }
+
+    private func retireJournal(at header: URL) {
+        do {
+            try lock.withLock {
+                try requireRecoveryDirectory(paths.applicationSupport)
+                try requireRecoveryDirectory(transactionsURL)
+                guard let operation = try readJournal(at: header),
+                      operation.phase == .completed || operation.phase == .rolledBack else { return }
+                let items = operationItemsURL(operation.id)
+                if CoreSupport.entryExists(items) { try fileManager.removeItem(at: items) }
+                if operation.phase == .completed, operation.retainedBackupDirectoryID != nil {
+                    try CoreSupport.privateDirectory(retainedJournals, fileManager: fileManager)
+                    try fileManager.moveItem(at: header, to: retainedJournals.appending(path: header.lastPathComponent))
+                } else {
+                    // Older terminal journals do not distinguish conflict copies explicitly kept by the user.
+                    try fileManager.removeItem(at: header)
+                }
+            }
+        } catch {
+            eventLog.record(.warn, area: "recovery", event: "journal_retirement_deferred", message: EventLog.errorName(error), dedupe: true)
+        }
+    }
+
+    func pruneRecoveryBackupsIfDue() {
+        guard nextRecoveryBackupPrune <= Date(), CoreSupport.entryExists(retainedJournals) else { return }
+        do {
+            try lock.withLock {
+                try requireRecoveryDirectory(paths.applicationSupport)
+                try requireRecoveryDirectory(transactionsURL)
+                // A pending journal can refer to another operation's files. Defer the entire pass.
+                guard try !fileManager.contentsOfDirectory(atPath: transactionsURL.path).contains(where: { $0.hasSuffix(".json") }) else { return }
+                nextRecoveryBackupPrune = Date().addingTimeInterval(24 * 60 * 60)
+                try pruneRecoveryBackups()
+            }
+        } catch {
+            eventLog.record(.warn, area: "recovery", event: "backup_prune_failed", message: EventLog.errorName(error))
+        }
+    }
+
+    private func pruneRecoveryBackups() throws {
+        try requireRecoveryDirectory(retainedJournals)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        let receipts = try fileManager.contentsOfDirectory(at: retainedJournals, includingPropertiesForKeys: Array(keys))
+        var candidates: [(receipt: URL, operation: RecoveryOperation, identity: String, date: Date)] = []
+        for receipt in receipts {
+            let values = try receipt.resourceValues(forKeys: keys)
+            guard values.isRegularFile == true, values.isSymbolicLink == false,
+                  let date = values.contentModificationDate, receipt.pathExtension == "json" else { continue }
+            guard let operation = try readJournal(at: receipt),
+                  operation.phase == .completed, isInternalBackup(operation),
+                  let identity = operation.retainedBackupDirectoryID else { continue }
+            if identity == backupDirectoryID(operation.id) {
+                candidates.append((receipt, operation, identity, date))
+            } else if !CoreSupport.entryExists(operation.backup) {
+                try fileManager.removeItem(at: receipt)
+            }
+        }
+        let cutoff = Date().addingTimeInterval(-14 * 24 * 60 * 60)
+        for candidate in candidates.sorted(by: { ($0.date, $0.receipt.path) > ($1.date, $1.receipt.path) }).dropFirst(5)
+            where candidate.date < cutoff {
+            guard candidate.identity == backupDirectoryID(candidate.operation.id) else { continue }
+            try fileManager.removeItem(at: candidate.operation.backup)
+            try fileManager.removeItem(at: candidate.receipt)
+        }
     }
 
     func ensureNoRecovery() throws {
@@ -124,13 +232,28 @@ extension AccountManager {
         }
         var header = operation
         header.touchedItems = nil
-        try CoreSupport.atomicWrite(try encoder.encode(header), to: transactionsURL.appending(path: "\(operation.id.uuidString).json"), fileManager: fileManager)
+        let url = transactionsURL.appending(path: "\(operation.id.uuidString).json")
+        try CoreSupport.atomicWrite(try encoder.encode(header), to: url, fileManager: fileManager)
+        if operation.phase == .completed || operation.phase == .rolledBack {
+            retireJournal(at: url)
+        }
+    }
+
+    private func isInternalBackup(_ operation: RecoveryOperation) -> Bool {
+        let internalKinds = ["switch", "switch-droid", "switch-grok", "import-droid", "account-login-refresh", "usage-credential-refresh"]
+        let expected = paths.applicationSupport.appending(path: "backups/\(operation.id.uuidString)")
+        return internalKinds.contains(operation.kind) && operation.backup.isFileURL && operation.backup.path == expected.path
     }
 
     func finishOperation(_ operation: inout RecoveryOperation) throws {
+        if operation.phase != .conflicted, isInternalBackup(operation) {
+            operation.retainedBackupDirectoryID = backupDirectoryID(operation.id)
+        } else {
+            operation.retainedBackupDirectoryID = nil
+        }
         operation.phase = .completed
         try saveOperation(operation)
-        try? fileManager.removeItem(at: operationItemsURL(operation.id))
+        pruneRecoveryBackupsIfDue()
     }
 
     private func affectedRecoveryHomes(_ operation: RecoveryOperation) throws -> [URL] {
@@ -239,6 +362,8 @@ extension AccountManager {
                     && CoreSupport.isContained(backup.deletingLastPathComponent(), by: operation.backup)
                 guard isBackupEntry else { throw AIManagerError.unsafePath(backup.path) }
             }
+            if ["import-droid", "switch-droid"].contains(operation.kind),
+               try isDroidBindingRecoveryTarget(target.destination) { continue }
             let matches = candidates.filter { CoreSupport.isContained(target.destination, by: $0) }
             guard !matches.isEmpty else { throw AIManagerError.unsafePath(target.destination.path) }
             if operation.kind != "delete-account" {
@@ -332,7 +457,6 @@ extension AccountManager {
             if CoreSupport.entryExists(staging) { try fileManager.removeItem(at: staging) }
             operation.phase = .rolledBack
             try saveOperation(operation)
-            try? fileManager.removeItem(at: operationItemsURL(operation.id))
             return .init(
                 operationID: operation.id,
                 outcome: .rolledBack,
@@ -789,7 +913,6 @@ extension AccountManager {
         if fileManager.fileExists(atPath: staging.path) { try fileManager.removeItem(at: staging) }
         operation.phase = .rolledBack
         try saveOperation(operation)
-        try? fileManager.removeItem(at: operationItemsURL(operation.id))
         return .init(operationID: operation.id, outcome: .rolledBack, message: "The incomplete operation was rolled back.")
     }
 
@@ -904,7 +1027,6 @@ extension AccountManager {
             try? fileManager.removeItem(at: operation.backup)
             operation.phase = .rolledBack
             try saveOperation(operation)
-            try? fileManager.removeItem(at: operationItemsURL(operation.id))
             return .init(
                 operationID: operation.id,
                 outcome: .rolledBack,
@@ -974,7 +1096,6 @@ extension AccountManager {
         }
         operation.phase = .rolledBack
         try saveOperation(operation)
-        try? fileManager.removeItem(at: operationItemsURL(operation.id))
         return .init(
             operationID: operation.id,
             outcome: .rolledBack,
