@@ -1070,7 +1070,7 @@ struct ProductionAccountViewModelCheck {
         try Data().write(to: writer)
         model.droidConfirmation = { _, _ in true }
         await model.switchDefault(to: personal.id)
-        try expect(model.notice?.contains("pending") == true, "A busy Droid switch did not report its queued conversation update")
+        try expect(model.notice == "Account switched. Droid chats move to it later, on their own.", "A busy Droid switch did not report its queued conversation update")
         try FileManager.default.removeItem(at: writer)
         let waiting = try Data(contentsOf: source)
         let previousProbes = probes.value
