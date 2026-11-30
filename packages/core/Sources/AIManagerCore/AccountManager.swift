@@ -499,11 +499,17 @@ public actor AccountManager {
                     throw AIManagerError.sourceChanged
                 }
             }
+            let before = registry.accounts[index]
             if let email = authoritativeEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
                !email.isEmpty {
                 registry.accounts[index].identity.email = String(email.prefix(320))
             }
             registry.accounts[index].verification = result
+            // A check that only moves `checkedAt` does not rewrite accounts.json, so the app's
+            // status stays equal and nothing republishes.
+            var unchanged = registry.accounts[index]
+            unchanged.verification.checkedAt = before.verification.checkedAt
+            guard unchanged != before else { return }
             try saveRegistry(registry)
         }
     }

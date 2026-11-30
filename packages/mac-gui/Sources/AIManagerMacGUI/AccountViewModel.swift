@@ -120,7 +120,11 @@ final class AccountViewModel: ObservableObject {
     @Published var usageRefreshAccountID: UUID?
     @Published var usageError: String?
     @Published var providerUsage: [UUID: ProviderUsageState] = [:] {
-        didSet { rebuildAccountPresentations() }
+        // One account's refresh rebuilds only that account's windows, not every account's.
+        didSet {
+            let changed = Set(providerUsage.keys).union(oldValue.keys).filter { providerUsage[$0] != oldValue[$0] }
+            if !changed.isEmpty { rebuildAccountPresentations(only: changed) }
+        }
     }
     @Published private(set) var accountWindows: [UUID: [UsageWindow]] = [:]
     private var presentationPreferences = Set<AnyCancellable>()
@@ -274,11 +278,12 @@ final class AccountViewModel: ObservableObject {
         })
     }
 
-    private func rebuildAccountPresentations() {
-        presentationHiddenRows = hiddenPresentationRows()
-        let next = Dictionary(uniqueKeysWithValues: (status?.accounts ?? []).map {
-            ($0.id, makeAccountWindows(for: $0))
-        })
+    private func rebuildAccountPresentations(only ids: Set<UUID>? = nil) {
+        if ids == nil { presentationHiddenRows = hiddenPresentationRows() }
+        var next = ids == nil ? [:] : accountWindows
+        for account in status?.accounts ?? [] where ids?.contains(account.id) ?? true {
+            next[account.id] = makeAccountWindows(for: account)
+        }
         if next != accountWindows { accountWindows = next }
     }
 

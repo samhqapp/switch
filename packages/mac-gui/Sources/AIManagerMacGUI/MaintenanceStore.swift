@@ -106,10 +106,30 @@ final class MaintenanceStore: ObservableObject {
       if sourceID == nil || !sources.contains(where: { $0.id == sourceID }) { sourceID = sources.first?.id }
     }
     #endif
-    observer = model.$status.receive(on: RunLoop.main).sink { [weak self] _ in
-      self?.refreshSources()
-      Task { await self?.syncProfiles() }
-    }
+    // Only the account fields the sources read: a usage check that rewrites verification does
+    // not stat every tool home again. The stats run off the main thread.
+    observer = model.$status
+      .map { $0?.accounts.map { [$0.id.uuidString, $0.identity.providerID.rawValue, $0.identity.email ?? "", $0.home.path] } }
+      .removeDuplicates()
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        Task {
+          await self?.reloadSources()
+          await self?.syncProfiles()
+        }
+      }
+  }
+
+  private var sourcesGeneration = 0
+  private func reloadSources() async {
+    #if AI_MANAGER_PREVIEW
+    if demo != nil { refreshSources(); return }
+    #endif
+    sourcesGeneration += 1
+    let generation = sourcesGeneration
+    let paths = paths, accounts = model?.status?.accounts ?? []
+    let next = await Task.detached { CleanupSources.make(paths: paths, accounts: accounts) }.value
+    if generation == sourcesGeneration { sources = next }
   }
 
   deinit { scheduler?.cancel() }

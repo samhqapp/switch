@@ -49,6 +49,25 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertTrue(status.accounts.isEmpty)
     }
 
+    func testRepeatedCheckWithSameResultDoesNotRewriteRegistry() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let account = try await importAccount("one", manager: manager)
+        let registry = paths.applicationSupport.appending(path: "accounts.json")
+        let ok = VerificationResult(state: .verifiedWithCodex, checkedAt: Date(timeIntervalSince1970: 1), detail: "ok")
+        try await manager.recordAccountCheck(ok, accountID: account.id, expected: nil)
+        let written = try Data(contentsOf: registry)
+
+        var later = ok
+        later.checkedAt = Date(timeIntervalSince1970: 2)
+        try await manager.recordAccountCheck(later, accountID: account.id, expected: nil)
+        XCTAssertEqual(try Data(contentsOf: registry), written)
+
+        let failed = VerificationResult(state: .needsSignIn, checkedAt: Date(timeIntervalSince1970: 3), detail: "expired")
+        try await manager.recordAccountCheck(failed, accountID: account.id, expected: nil)
+        let status = try await manager.status()
+        XCTAssertEqual(status.accounts.first?.verification.state, .needsSignIn)
+    }
+
     func testDefaultDeletionRequiresExplicitReplacement() async throws {
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let first = try await importAccount("first", manager: manager)
