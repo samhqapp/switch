@@ -391,4 +391,54 @@ final class RunningCLIProcessTests: XCTestCase {
         XCTAssertEqual(outcome, .leftRunning)
         XCTAssertNotNil(RunningCLIs.commandLine(pid: cli.pid))
     }
+
+    func testAutoSwitchWatcherCancellationAndReplacedTranscript() async throws {
+        let transcript = root.appending(path: "synthetic.jsonl")
+        let working = #"{"type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        try working.write(to: transcript, atomically: true, encoding: .utf8)
+        let pid = try launchFakeCodex(holding: transcript)
+        let cli = RunningCLI(pid: pid, tool: .codex, command: try XCTUnwrap(RunningCLIs.commandLine(pid: pid)),
+                             sessionID: sessionID, cwd: root.path, transcript: transcript, flags: [])
+        let options = CLIRestartOptions(deadline: 10)
+        let first = try XCTUnwrap(child)
+        defer { if first.isRunning { first.terminate() } }
+        let otherTranscript = root.appending(path: "other.jsonl")
+        try working.write(to: otherTranscript, atomically: true, encoding: .utf8)
+        let otherPID = try launchFakeCodex(holding: otherTranscript)
+        let paths = CodexWriterProbe.discoveryPaths(pids: [pid, otherPID])
+            .mapValues { $0.map { $0.resolvingSymlinksInPath().path } }
+        XCTAssertTrue(paths[pid, default: []].contains(transcript.resolvingSymlinksInPath().path))
+        XCTAssertFalse(paths[pid, default: []].contains(otherTranscript.resolvingSymlinksInPath().path))
+        XCTAssertTrue(paths[otherPID, default: []].contains(otherTranscript.resolvingSymlinksInPath().path))
+        var other = cli
+        other.pid = otherPID
+        other.command = try XCTUnwrap(RunningCLIs.commandLine(pid: otherPID))
+        other.transcript = otherTranscript
+        let exiting = Task {
+            await RunningCLIs.restart(other, options: options) { _ in XCTFail("exited session launched"); return false }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        child?.terminate()
+        let exitedResult = await exiting.value
+        XCTAssertEqual(exitedResult, .exited, "process exit must wake the watcher before the fallback")
+
+        let cancelled = Task {
+            await RunningCLIs.restart(cli, options: options) { _ in XCTFail("cancelled restart launched"); return false }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let cancelledAt = Date()
+        cancelled.cancel()
+        let cancelledResult = await cancelled.value
+        XCTAssertEqual(cancelledResult, .leftRunning)
+        XCTAssertLessThan(Date().timeIntervalSince(cancelledAt), 3)
+        XCTAssertEqual(RunningCLIs.commandLine(pid: pid), cli.command)
+
+        let restart = Task { await RunningCLIs.restart(cli, options: options) { _ in true } }
+        try await Task.sleep(for: .milliseconds(300))
+        try working.write(to: transcript, atomically: true, encoding: .utf8)
+        try await Task.sleep(for: .seconds(1))
+        try append([#"{"type":"event_msg","payload":{"type":"task_complete"}}"#], to: transcript)
+        let result = await restart.value
+        XCTAssertEqual(result, .relaunched, "the replacement must wake the watcher before the 30-second fallback")
+    }
 }
