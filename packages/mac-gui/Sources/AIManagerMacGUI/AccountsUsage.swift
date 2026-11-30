@@ -197,8 +197,14 @@ struct UsageActivityCalendar: View {
   static let periodKey = "usageTokenPeriod"
   let rows: [CodexDailyUsageSnapshot]
   @ObservedObject var model: AccountViewModel
-  /// The provider's token history for the split bar (the card's `ClaudeActivityPanel.ledger` pick).
-  var split: (summary: ClaudeActivitySummary, shared: Bool)? = nil
+  /// This account's own token history for the split bar (`accountSplit`), so it counts what the heatmap counts.
+  var split: ClaudeActivitySummary? = nil
+
+  /// The account's own token_usage summary when some day in it has a split. Nil hides the bar: the
+  /// all-accounts split already shows in the activity card below.
+  static func accountSplit(_ activity: [String: ClaudeActivitySummary], accountID: UUID) -> ClaudeActivitySummary? {
+    activity[accountID.uuidString.lowercased()].flatMap { $0.history.values.contains { TokenKind.isSplit($0.counts) } ? $0 : nil }
+  }
   @AppStorage(UsageActivityCalendar.periodKey) private var storedPeriod = CodexTokenPeriod.yearly.rawValue
   @State private var selectedDate: Date?
   @State private var projects: [CodexProjectDailyActivity] = []
@@ -213,7 +219,7 @@ struct UsageActivityCalendar: View {
     case .monthly: "Last 30 days"
     case .yearly: "Last 365 days"
     }
-    return "\(name) by type" + (split?.shared == true ? " (all accounts)" : "")
+    return "\(name) by type"
   }
 
   var body: some View {
@@ -254,7 +260,7 @@ struct UsageActivityCalendar: View {
           }
         }
       }
-      if let range, let counts = split?.summary.counts(from: range.lowerBound, through: range.upperBound),
+      if let range, let counts = split?.counts(from: range.lowerBound, through: range.upperBound),
          TokenKind.isSplit(counts) {
         TokenSplitBar(title: splitTitle, counts: counts)
       }

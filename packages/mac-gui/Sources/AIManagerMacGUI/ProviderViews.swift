@@ -381,7 +381,7 @@ struct ProviderUsagePanel: View {
     if !daily.isEmpty {
       AIMSection("Daily activity", accessory: { TokenPeriodPicker() }) {
         UsageActivityCalendar(rows: daily, model: model,
-          split: ClaudeActivityPanel.ledger(model.tokenActivity, provider: providerID, accountID: account.id))
+          split: UsageActivityCalendar.accountSplit(model.tokenActivity, accountID: account.id))
       }
     }
   }

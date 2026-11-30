@@ -60,6 +60,19 @@ final class TokenActivityTests: XCTestCase {
     XCTAssertEqual(TokenKind.segments(.init(total: 50), total: 50).count, 1, "A total-only day lost its gray bar")
   }
 
+  func testDailyActivitySplitUsesOnlyThisAccountAndHidesWithoutASplit() throws {
+    let mine = UUID(), totalOnly = UUID()
+    let activity = ClaudeActivity.summarize(ledger: [
+      point(UsageHistory.sharedAccount("codex"), "2026-10-10", 9_000, split(9_000, 0, 0, 0)),
+      point(mine.uuidString.lowercased(), "2026-10-10", 30, split(10, 10, 10, 0)),
+      point(totalOnly.uuidString.lowercased(), "2026-10-10", 40, .init(total: 40)),
+    ], now: now)
+    let own = try XCTUnwrap(UsageActivityCalendar.accountSplit(activity, accountID: mine))
+    XCTAssertEqual(own.counts(from: now, through: now), split(10, 10, 10, 0), "The bar counted another account's rows")
+    XCTAssertNil(UsageActivityCalendar.accountSplit(activity, accountID: totalOnly), "A total-only account showed a bar")
+    XCTAssertNil(UsageActivityCalendar.accountSplit(activity, accountID: UUID()), "An account with no rows fell back to all accounts")
+  }
+
   func testCardPicksTheSharedGroupBeforeTheAccount() {
     let id = UUID()
     let one = ClaudeActivity.summarize(days: [], now: now, chartID: "a")
