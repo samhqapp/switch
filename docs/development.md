@@ -171,7 +171,7 @@ into `~/Applications`. It installs the CLI under
 `~/.local/bin`.
 The installer does not need sudo, change shell profiles, or touch account data.
 Run `bash scripts/check-installer.sh` for isolated installation and failure checks.
-It currently installs the public Mac app 3.10.0 and CLI 3.9.1. Publish
+It currently installs the public Mac app 3.11.0 and CLI 3.9.1. Publish
 `Switch-cli-v<version>-darwin-arm64.tar.gz` and `checksums.txt` under the
 `cli-v<version>` release. Keep the app ZIP and its checksum under `v<version>`.
 Update the script's pinned versions only after publishing matching assets.
