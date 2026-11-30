@@ -18,4 +18,22 @@ final class UsageRefreshScheduleTests: XCTestCase {
         XCTAssertEqual(schedule.takeDue(at: minute(59)), [.codex, .provider])
         XCTAssertEqual(schedule.nextFire, minute(60))
     }
+
+    @MainActor
+    func testBackgroundCodexRefreshOnlyForAccountsThatDriveWork() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "UsageRefreshScheduleTests-\(UUID())"))
+        let shown = UUID(), hidden = UUID()
+        MenuBarServicePreferences.toggleAccountVisibility(hidden, defaults: defaults)
+        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(shown, provider: .codex, defaults: defaults))
+        XCTAssertFalse(AccountViewModel.usageDrivesBackgroundWork(hidden, provider: .codex, defaults: defaults))
+        defaults.set(true, forKey: AutoSwitchPreferences.enabledKey)
+        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(hidden, provider: .codex, defaults: defaults))
+
+        let now = Date(timeIntervalSince1970: 50_000)
+        let background = AccountViewModel.backgroundUsageRefreshInterval
+        XCTAssertFalse(AccountViewModel.automaticUsageRefreshIsDue(
+            fetchedAt: now.addingTimeInterval(-6 * 60), failedAt: nil, interval: background, now: now))
+        XCTAssertTrue(AccountViewModel.automaticUsageRefreshIsDue(
+            fetchedAt: now.addingTimeInterval(-background), failedAt: nil, interval: background, now: now))
+    }
 }

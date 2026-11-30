@@ -35,12 +35,29 @@ final class AccountViewModel: ObservableObject {
         fetchedAt: Date?,
         failedAt: Date?,
         onCadence: Bool = false,
+        interval: TimeInterval = AccountManager.usageRefreshInterval,
         now: Date = Date()
     ) -> Bool {
         if let failedAt, now.timeIntervalSince(failedAt) < 5 * 60 { return false }
         if onCadence { return true }
         guard let fetchedAt else { return true }
-        return now.timeIntervalSince(fetchedAt) >= usageRefreshInterval
+        return now.timeIntervalSince(fetchedAt) >= interval
+    }
+
+    /// With no usage window or popover open, Codex reads run at this slower pace.
+    static let backgroundUsageRefreshInterval: TimeInterval = 10 * 60
+
+    /// True when an account's usage feeds something that runs with every window closed: the tray
+    /// label, quota alerts or auto-switch. Other accounts wait until a usage surface opens.
+    static func usageDrivesBackgroundWork(
+        _ accountID: UUID, provider: ProviderID, defaults: UserDefaults = .standard
+    ) -> Bool {
+        if AutoSwitchPreferences.isEnabled(defaults) || QuotaNotificationSettings.load(defaults).anyEnabled {
+            return true
+        }
+        return MenuBarServicePreferences.showsInTray(provider, defaults: defaults)
+            && !MenuBarServicePreferences.hiddenAccounts(defaults: defaults).contains(accountID)
+            && MenuBarUsagePreferences.showsUsage(for: accountID, defaults: defaults)
     }
 
     #if AI_MANAGER_PREVIEW

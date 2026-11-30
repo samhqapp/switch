@@ -43,13 +43,15 @@ extension AccountViewModel {
         return shouldRefreshCodexUsage(accountID: id, onCadence: false)
     }
 
-    private func shouldRefreshCodexUsage(accountID: UUID, onCadence: Bool) -> Bool {
+    private func shouldRefreshCodexUsage(
+        accountID: UUID, onCadence: Bool, interval: TimeInterval = AccountManager.usageRefreshInterval
+    ) -> Bool {
         guard paths.isolationRoot == nil else { return false }
         guard let cached = cachedUsage(for: accountID) else { return true }
         return Self.automaticUsageRefreshIsDue(
             fetchedAt: cached.snapshot == nil ? nil : cached.fetchedAt,
             failedAt: cached.failure == nil ? nil : cached.lastAttemptAt,
-            onCadence: onCadence)
+            onCadence: onCadence, interval: interval)
     }
 
     func refreshAutomaticUsage(
@@ -71,8 +73,15 @@ extension AccountViewModel {
 
     private func refreshDueCodexUsage(enabled: Bool, onCadence: Bool) async {
         guard enabled, usageRefreshAccountID == nil else { return }
+        // Each Codex read starts a 71 MB app-server, so with no usage surface open only accounts
+        // that feed the tray, alerts or auto-switch refresh, and at the slower background pace.
+        let background = onCadence && !usageSurfacesVisible()
         let due = usageAccountIDs(for: .codex).filter {
-            shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
+            background
+                ? Self.usageDrivesBackgroundWork($0, provider: .codex)
+                    && shouldRefreshCodexUsage(
+                        accountID: $0, onCadence: false, interval: Self.backgroundUsageRefreshInterval)
+                : shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
         }
         for id in due { await refreshCodexUsage(accountID: id) }
     }
@@ -434,10 +443,12 @@ extension AccountViewModel {
         await refreshAnyUsage(accountIDs: status?.accounts.map(\.id) ?? [])
     }
 
-    /// Manual refresh bypasses cache age and failure cooldowns.
+    /// Manual refresh bypasses cache age and failure cooldowns; an automatic one (popover open)
+    /// reads only Codex accounts whose cached usage is due.
     func refreshAnyUsage(accountIDs: [UUID], automatic: Bool = false) async {
         let requested = Set(accountIDs)
-        for id in usageAccountIDs(for: .codex) where requested.contains(id) {
+        for id in usageAccountIDs(for: .codex) where requested.contains(id)
+            && (!automatic || shouldRefreshCodexUsage(accountID: id, onCadence: false)) {
             await refreshCodexUsage(accountID: id)
         }
         await runProviderUsage(accountIDs, automatic: automatic)
