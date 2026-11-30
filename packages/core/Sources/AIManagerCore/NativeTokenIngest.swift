@@ -22,9 +22,6 @@ extension UsageHistory {
                 }
             } catch { failed.append(ProviderID.claudeCode.rawValue) }
         }
-        if let stats = sources.claudeStats {
-            do { try await NativeTokenIngest.claudeStats(stats, into: ledger, now: now) } catch { failed.append(ProviderID.claudeCode.rawValue) }
-        }
         if let root = sources.droidSessions {
             let live = sources.droidMissions.flatMap { DroidMissionOwners.load($0).activeSince }
                 .map { (account: $0.account.uuidString.lowercased(), since: $0.since) }
@@ -285,7 +282,9 @@ enum NativeTokenIngest {
                old.stamp == stamp {
                 origins[id] = (file, old)
             } else {
-                origins[id] = (file, DroidOrigin(stamp: stamp, org: DroidUsage.organization(log: log), born: meta?.creationDate))
+                // The pool frees each 64 KB header read now, not after the whole walk.
+                let org = autoreleasepool { DroidUsage.organization(log: log) }
+                origins[id] = (file, DroidOrigin(stamp: stamp, org: org, born: meta?.creationDate))
             }
         }
         var owners: [String: String] = [:]
@@ -294,6 +293,15 @@ enum NativeTokenIngest {
             if orgs.count == 1, let org = orgs.first { owners[org] = live.account }
         }
         var rates: ModelRateTable?
+        var updates: [TokenUsageSourceUpdate] = []
+        // One transaction per 500 sessions: a first scan of thousands of sessions is one write each otherwise.
+        func flush() async {
+            do {
+                guard try await ledger.replaceTokenUsage(provider: provider, updates: updates, observedAt: now)
+                else { throw AIManagerError.sourceChanged }
+            } catch { failure = error }
+            updates.removeAll(keepingCapacity: true)
+        }
         for (id, entry) in origins {
             do {
             let file = entry.file, source = "native:session:" + id
@@ -302,62 +310,21 @@ enum NativeTokenIngest {
                 version: version, boundary: account.map { entry.origin.stamp + ":" + $0 } ?? entry.origin.stamp,
                 state: try data(entry.origin))
             guard known[source] != cursor else { continue }
-            var rows: [TokenUsageRow] = []
-            if let session = try DroidUsage.ledgerSession(file.url, modified: file.modified) {
-                if rates == nil { rates = ModelRateTable(await pricing?() ?? [:]) }
+            if rates == nil { rates = ModelRateTable(await pricing?() ?? [:]) }
+            let rows: [TokenUsageRow] = try autoreleasepool {
+                guard let session = try DroidUsage.ledgerSession(file.url, modified: file.modified) else { return [] }
                 let day = ClaudeCostScanner.utcDayName(Int(floor(file.modified.timeIntervalSince1970 / 86_400)))
-                rows = [.init(day: day, model: session.model, project: session.project, counts: session.reported,
+                return [.init(day: day, model: session.model, project: session.project, counts: session.reported,
                     costUSD: DroidUsage.cost(session, table: &rates!), coverage: coverage(session.reported, "session-last-active"),
                     sessionID: session.id, start: file.modified)]
             }
             try file.check()
-            let update = TokenUsageSourceUpdate(accountID: account, source: source, rows: rows, cursor: cursor, previous: known[source])
-            guard try await ledger.replaceTokenUsage(provider: provider, updates: [update], observedAt: now)
-            else { throw AIManagerError.sourceChanged }
+            updates.append(TokenUsageSourceUpdate(accountID: account, source: source, rows: rows, cursor: cursor, previous: known[source]))
+            if updates.count >= 500 { await flush() }
             } catch { failure = error }
         }
+        if !updates.isEmpty { await flush() }
         if let failure { throw failure }
-    }
-
-    static let statsPrefix = "native:stats-cache:"
-
-    /// Claude Code's `stats-cache.json` keeps per-model daily totals (`dailyModelTokens`) after its logs
-    /// are deleted. A day no Claude log row covers gets those totals, total only and shared. Once a log
-    /// covers the day, the backfill for it is removed.
-    static func claudeStats(_ url: URL, into ledger: CodexUsageStatisticsCache, now: Date) async throws {
-        let provider = ProviderID.claudeCode.rawValue
-        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
-              let modified = values.contentModificationDate else { return }
-        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-        let start = ClaudeCostScanner.utcDayName(Int(floor(since(now).timeIntervalSince1970 / 86_400)))
-        var days: [String: [String: Int64]] = [:]
-        for entry in object?["dailyModelTokens"] as? [[String: Any]] ?? [] {
-            guard let day = entry["date"] as? String, day.count == 10, day >= start,
-                  let models = entry["tokensByModel"] as? [String: Any] else { continue }
-            for (model, value) in models {
-                if let number = value as? NSNumber, !JSON.isBoolean(number), number.int64Value > 0 {
-                    days[day, default: [:]][model, default: 0] += number.int64Value
-                }
-            }
-        }
-        let known = try await ledger.tokenCursors(provider: provider, includingState: false)
-        let covered = try await ledger.tokenSourceDays(provider: provider)
-            .filter { !$0.key.hasPrefix(statsPrefix) }.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-        var updates: [TokenUsageSourceUpdate] = []
-        for (day, models) in days {
-            let source = statsPrefix + day, previous = known[source]
-            let rows = covered.contains(day) ? [] : models.sorted { $0.key < $1.key }.map { model, tokens in
-                TokenUsageRow(day: day, model: model, counts: .init(total: tokens), coverage: coverage(.init(total: tokens), "stats-cache"))
-            }
-            let digest = CoreSupport.digest(try data(rows.map { [$0.model ?? "", String($0.counts.total ?? 0)] }))
-            let cursor = TokenUsageCursor(size: rows.reduce(0) { $0 + ($1.counts.total ?? 0) }, modified: modified, offset: 0,
-                                          version: version, boundary: digest)
-            if previous == nil && rows.isEmpty { continue }
-            guard previous?.boundary != cursor.boundary else { continue }
-            updates.append(.init(accountID: nil, source: source, rows: rows, cursor: cursor, previous: previous))
-        }
-        guard try await ledger.replaceTokenUsage(provider: provider, updates: updates, observedAt: now)
-        else { throw AIManagerError.sourceChanged }
     }
 
     private struct GrokState: Codable {

@@ -3,7 +3,8 @@ import Foundation
 
 /// Codex keeps a `threads` row in `state_5.sqlite` after its rollout file is deleted. Its `tokens_used`
 /// is the thread's final cumulative total, so a thread whose rollout is gone and that the ledger never
-/// counted gets one total-only row on its last active UTC day. Read only; no message text is read.
+/// counted gets one row on its last active UTC day, on the account whose `creator_account_id` matches.
+/// Rows of a deleted rollout the ledger did count move to that account too. Read only; no message text is read.
 enum CodexThreadBackfill {
     static let prefix = "codex-thread:"
     private static let version = 1
@@ -66,13 +67,17 @@ enum CodexThreadBackfill {
         let threads = try threads(in: database, since: since)
         let known = try await ledger.tokenCursors(provider: "codex", includingState: false)
         let counted = try await ledger.tokenSourceDays(provider: "codex")
+        let splits = try await ledger.tokenSplits(provider: "codex")
         var updates: [TokenUsageSourceUpdate] = []
+        var moved: [String: String] = [:]
         for thread in threads {
             let source = prefix + thread.id
-            let covered = counted["codex:" + thread.id] != nil
-                || (!thread.rollout.isEmpty && FileManager.default.fileExists(atPath: thread.rollout))
+            let logged = counted["codex:" + thread.id] != nil
+            let present = !thread.rollout.isEmpty && FileManager.default.fileExists(atPath: thread.rollout)
             let previous = known[source]
-            if covered {
+            // Rows the log scanner wrote before the rollout was deleted move to the thread's creator.
+            if logged, !present, let account = owner(thread, accounts: accounts) { moved["codex:" + thread.id] = account }
+            if logged || present {
                 // A rollout that came back, or rows the log scanner wrote, own the thread now.
                 let cursor = TokenUsageCursor(size: 0, modified: thread.updated, offset: 0, version: version, boundary: "covered")
                 if let previous, previous != cursor {
@@ -86,12 +91,24 @@ enum CodexThreadBackfill {
             guard previous != cursor else { continue }
             let day = ClaudeCostScanner.utcDayName(Int(floor(thread.updated.timeIntervalSince1970 / 86_400)))
             let project = thread.cwd.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0).standardizedFileURL.path : nil }
-            let counts = TokenUsageCounts(total: thread.tokens)
+            let counts = thread.model.flatMap { splits[$0] }.map { split(thread.tokens, by: $0) } ?? .init(total: thread.tokens)
             let row = TokenUsageRow(day: day, model: thread.model, project: project, counts: counts,
-                                    coverage: NativeTokenIngest.coverage(counts, "thread-total"), sessionID: "codex:" + thread.id)
+                                    coverage: counts.input == nil ? "partial-thread-total" : "estimated-thread-ratio",
+                                    sessionID: "codex:" + thread.id)
             updates.append(.init(accountID: account, source: source, rows: [row], cursor: cursor, previous: previous))
         }
         guard try await ledger.replaceTokenUsage(provider: "codex", updates: updates, observedAt: now)
         else { throw AIManagerError.sourceChanged }
+        try await ledger.assignTokenSources(provider: "codex", moved)
+    }
+
+    /// The thread keeps only its total, so its four types are estimated from the owner's own rollouts of
+    /// the same model. The total stays exact; a model with no split rollout stays total only (gray).
+    static func split(_ tokens: Int64, by ratio: TokenUsageCounts) -> TokenUsageCounts {
+        guard let total = ratio.total, total > 0, let input = ratio.input, let read = ratio.cacheRead,
+              let write = ratio.cacheWrite else { return .init(total: tokens) }
+        func share(_ part: Int64) -> Int64 { Int64((Double(tokens) * Double(part) / Double(total)).rounded(.down)) }
+        let (i, r, w) = (share(input), share(read), share(write))
+        return .init(input: i, output: tokens - i - r - w, cacheRead: r, cacheWrite: w, total: tokens)
     }
 }

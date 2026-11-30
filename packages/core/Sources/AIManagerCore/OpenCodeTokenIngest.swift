@@ -3,7 +3,7 @@ import Foundation
 
 /// OpenCode keeps every assistant message, with its token counts, in `opencode*.db` (OpenCode 1 in `message`,
 /// OpenCode 2 also in `session_message` under the same id). Each message is counted once, on its UTC day,
-/// shared: OpenCode records no account. Read only; no message text is read.
+/// shared: OpenCode records no account. Read only; only the counts and model id are kept.
 public enum OpenCodeTokenIngest {
     static let provider = "opencode"
     private static let version = 1
@@ -29,39 +29,76 @@ public enum OpenCodeTokenIngest {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 2_000)
         var found: [String: Message] = [:]
-        for (table, assistant) in [("message", "json_extract(data,'$.role') = 'assistant'"), ("session_message", "type = 'assistant'")] {
+        // OpenCode 2 assistant rows hold the whole reply (up to megabytes), with `model` near the start and
+        // `tokens` near the end. Reading 1 KB from each end, instead of parsing the row, keeps memory low.
+        for (table, assistant, head, tail) in [
+            ("message", "json_extract(data,'$.role') = 'assistant'", "data", "data"),
+            ("session_message", "type = 'assistant'", "substr(data,1,1024)", "substr(data,-1024)"),
+        ] {
             var q: OpaquePointer?
-            let sql = """
-                SELECT id, session_id, time_created, COALESCE(json_extract(data,'$.modelID'), json_extract(data,'$.model.modelID')),
-                       json_extract(data,'$.tokens.input'), json_extract(data,'$.tokens.output'),
-                       json_extract(data,'$.tokens.reasoning'), json_extract(data,'$.tokens.cache.read'),
-                       json_extract(data,'$.tokens.cache.write')
-                FROM \(table) WHERE json_valid(data) AND \(assistant)
-                """
+            let sql = "SELECT id, session_id, time_created, \(head), \(tail) FROM \(table) WHERE \(assistant)"
             // OpenCode 1 has no session_message table.
             guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK else { sqlite3_finalize(q); continue }
             defer { sqlite3_finalize(q) }
-            func count(_ column: Int32) -> Int64? {
-                sqlite3_column_type(q, column) == SQLITE_NULL ? nil : max(0, sqlite3_column_int64(q, column))
-            }
             while true {
                 let step = sqlite3_step(q)
                 if step == SQLITE_DONE { break }
                 guard step == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
                 guard let id = sqlite3_column_text(q, 0).map({ String(cString: $0) }), found[id] == nil else { continue }
                 let ms = sqlite3_column_double(q, 2)
-                guard ms > 0 else { continue }
-                let output = count(5).map { $0 + (count(6) ?? 0) }
-                let parts = [count(4), output, count(7), count(8)]
+                guard ms > 0, let start = sqlite3_column_text(q, 3).map({ String(cString: $0) }),
+                      let end = sqlite3_column_text(q, 4).map({ String(cString: $0) }),
+                      let tokens = object("tokens", in: end, last: true) else { continue }
+                func count(_ value: Any?) -> Int64? {
+                    (value as? NSNumber).flatMap { JSON.isBoolean($0) ? nil : max(0, $0.int64Value) }
+                }
+                let cache = tokens["cache"] as? [String: Any]
+                let output = count(tokens["output"]).map { $0 + (count(tokens["reasoning"]) ?? 0) }
+                let parts = [count(tokens["input"]), output, count(cache?["read"]), count(cache?["write"])]
                 guard parts.contains(where: { ($0 ?? 0) > 0 }) else { continue }
+                // OpenCode 2: `"model":{"id":…}`; OpenCode 1: `"modelID":…`.
+                let model = object("model", in: start, last: false)?["id"] as? String ?? text("modelID", in: start)
                 let counts = TokenUsageCounts(input: parts[0], output: parts[1], cacheRead: parts[2], cacheWrite: parts[3],
                                               total: parts.reduce(0) { $0 + ($1 ?? 0) })
                 found[id] = Message(id: id, date: Date(timeIntervalSince1970: ms / 1000),
                                     session: sqlite3_column_text(q, 1).map { String(cString: $0) },
-                                    model: sqlite3_column_text(q, 3).map { String(cString: $0) }, counts: counts)
+                                    model: model, counts: counts)
             }
         }
         return found.values.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    /// The JSON object under `"key":{` in a slice of a row, found by matching braces outside strings.
+    static func object(_ key: String, in text: String, last: Bool) -> [String: Any]? {
+        guard let found = text.range(of: "\"\(key)\":{", options: last ? .backwards : []) else { return nil }
+        let utf8 = text.utf8
+        var depth = 0, quoted = false, escaped = false
+        var index = utf8.index(before: found.upperBound)
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            if quoted {
+                if escaped { escaped = false } else if byte == 0x5C { escaped = true } else if byte == 0x22 { quoted = false }
+            } else if byte == 0x22 {
+                quoted = true
+            } else if byte == 0x7B {
+                depth += 1
+            } else if byte == 0x7D {
+                depth -= 1
+                if depth == 0 {
+                    let slice = utf8[utf8.index(before: found.upperBound)...index]
+                    return (try? JSONSerialization.jsonObject(with: Data(slice))) as? [String: Any]
+                }
+            }
+            index = utf8.index(after: index)
+        }
+        return nil
+    }
+
+    /// The string under `"key":"` in a slice of a row (OpenCode 1 `modelID`).
+    private static func text(_ key: String, in text: String) -> String? {
+        guard let start = text.range(of: "\"\(key)\":\"")?.upperBound,
+              let end = text[start...].firstIndex(of: "\"") else { return nil }
+        return String(text[start..<end])
     }
 
     /// One source per database. It is reread only when the database or its write-ahead log changes.

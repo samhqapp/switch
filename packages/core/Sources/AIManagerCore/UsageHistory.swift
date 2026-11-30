@@ -388,8 +388,6 @@ public struct UsageHistorySources: Sendable {
     /// Claude profile id -> its config folder. A log is attributed to a profile only when its real
     /// path lies inside that folder, which is not the case for profiles that link to shared history.
     public var claudeHomes: [String: URL]
-    /// Claude Code `stats-cache.json`: daily totals for days whose logs are gone.
-    public var claudeStats: URL?
     /// Grok Build `sessions` folder.
     public var grokSessions: URL?
     /// Grok Build `logs/unified.jsonl`, whose sign-in lines name the user, and user id -> saved account id.

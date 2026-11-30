@@ -48,9 +48,7 @@ public enum UsageHistorySourceList {
             sources.claude = claudeScanner ?? ClaudeCostScanner(
                 rootProvider: { ClaudeCostScanner.defaultRoots(environment: environment, home: paths.userHome) },
                 cacheURL: ClaudeCostScanner.cacheURL(in: support), pricing: rates)
-            sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
-            sources.claudeStats = paths.userHome.appending(path: ".claude/stats-cache.json")
-        }
+            sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)        }
         let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]
         sources.charts = accounts.filter { !scanned.contains($0.identity.providerID) }.flatMap { account in
             (providerUsage[account.id]?.charts ?? []).map {

@@ -87,40 +87,24 @@ final class HistoryGapsTests: XCTestCase {
             verification: .init(state: .verifiedLocally, checkedAt: now, detail: ""), credentialDigest: "d")
         let store = try ledger()
         try await seed(store, provider: "codex", source: "codex:d", day: day, tokens: 900)
+        // A rollout of the same model, split 60/10/30/0, that is not in the threads table.
+        let split = TokenUsageRow(day: day, model: "gpt-6", counts: .init(input: 60, output: 10, cacheRead: 30, cacheWrite: 0, total: 100))
+        let saved = try await store.replaceTokenUsage(provider: "codex", updates: [.init(accountID: nil, source: "codex:z",
+            rows: [split], cursor: .init(size: 1, modified: now, offset: 0), previous: nil)], observedAt: now)
+        XCTAssertTrue(saved)
         for _ in 0..<2 {
             try await CodexThreadBackfill.ingest(home: home, accounts: [owner], ledger: store, now: now)
             // a: its creator's account; b and e (another user on the same workspace): shared; c: its log
-            // still exists; d: the log scanner already counted it.
+            // still exists; d: counted before its log was deleted, so its rows move to the creator.
             let result = try await totals(store, "codex")
-            XCTAssertEqual(result, [account: 100, "shared:codex": 900 + 50 + 30])
+            XCTAssertEqual(result, [account: 100 + 900, "shared:codex": 100 + 50 + 30])
         }
+        let a = try await store.historyRows(from: day, through: day).first { $0.session == "codex:a" }
+        XCTAssertEqual(a?.point.counts, .init(input: 60, output: 10, cacheRead: 30, cacheWrite: 0, total: 100))
         try write("{}\n", sessions.appending(path: "a.jsonl"))
         try await CodexThreadBackfill.ingest(home: home, accounts: [owner], ledger: store, now: now)
         let restored = try await totals(store, "codex")
-        XCTAssertEqual(restored, ["shared:codex": 980])
-    }
-
-    // MARK: Claude Code
-
-    func testClaudeStatsCacheFillsOnlyDaysNoLogCovers() async throws {
-        let stats = root.appending(path: "claude/stats-cache.json")
-        try write(#"{"version":2,"dailyModelTokens":[{"date":"2026-03-08","tokensByModel":{"opus":400}},"# +
-                  #"{"date":"2026-03-09","tokensByModel":{"opus":300,"sonnet":20}}]}"#, stats)
-        let store = try ledger()
-        try await seed(store, provider: "claude-code", source: "native:file:/logs/a.jsonl", day: "2026-03-08", tokens: 210)
-        try await NativeTokenIngest.claudeStats(stats, into: store, now: now)
-        try await NativeTokenIngest.claudeStats(stats, into: store, now: now)
-        let rows = try await store.historyRows(from: "2026-03-09", through: "2026-03-09").filter { $0.quarter == nil }
-        XCTAssertEqual(rows.map(\.point.model).sorted { ($0 ?? "") < ($1 ?? "") }, ["opus", "sonnet"])
-        XCTAssertEqual(rows.map(\.point.accountID), ["shared:claude-code", "shared:claude-code"])
-        XCTAssertNil(rows.first?.point.counts?.input)
-        let before = try await totals(store, "claude-code")
-        XCTAssertEqual(before, ["shared:claude-code": 210 + 320])
-        // A log for the day turns up: the log wins and the backfill goes.
-        try await seed(store, provider: "claude-code", source: "native:file:/logs/b.jsonl", day: "2026-03-09", tokens: 150)
-        try await NativeTokenIngest.claudeStats(stats, into: store, now: now)
-        let after = try await totals(store, "claude-code")
-        XCTAssertEqual(after, ["shared:claude-code": 210 + 150])
+        XCTAssertEqual(restored, [account: 900, "shared:codex": 180])
     }
 
     // MARK: Droid
@@ -163,14 +147,18 @@ final class HistoryGapsTests: XCTestCase {
         XCTAssertEqual(sqlite3_open(folder.appending(path: "opencode.db").path, &db), SQLITE_OK)
         let ms = Int64(now.timeIntervalSince1970 * 1000) - 60_000
         let tokens = #"{"total":175,"input":100,"output":10,"reasoning":5,"cache":{"read":60,"write":0}}"#
+        // OpenCode 2 rows carry the whole reply between `model` and `tokens`; this one is 4 KB of filler
+        // that also quotes a "tokens" key, so only the row's own last `tokens` object may count.
+        let filler = String(repeating: "x", count: 4_000) + #"\"tokens\":{\"input\":999}"#
         XCTAssertEqual(sqlite3_exec(db, """
             CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER,
               time_updated INTEGER, data TEXT);
             INSERT INTO message VALUES('m1','s',\(ms),\(ms),'{"role":"assistant","modelID":"qwen","providerID":"qwen_cloud","tokens":\(tokens)}');
             INSERT INTO message VALUES('u1','s',\(ms),\(ms),'{"role":"user","tokens":\(tokens)}');
-            INSERT INTO session_message VALUES('m1','s','assistant',1,\(ms),\(ms),'{"model":{"modelID":"qwen"},"tokens":\(tokens)}');
-            INSERT INTO session_message VALUES('m2','s','assistant',2,\(ms),\(ms),'{"model":{"modelID":"qwen"},"tokens":{"input":7,"output":3}}');
+            INSERT INTO session_message VALUES('m1','s','assistant',1,\(ms),\(ms),'{"model":{"id":"qwen"},"tokens":\(tokens)}');
+            INSERT INTO session_message VALUES('m2','s','assistant',2,\(ms),\(ms),
+              '{"model":{"providerID":"qwen_cloud","id":"qwen-2"},"text":"\(filler)","tokens":{"input":7,"output":3},"cost":0}');
             """, nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let store = try ledger()
@@ -180,6 +168,7 @@ final class HistoryGapsTests: XCTestCase {
             XCTAssertEqual(rows.reduce(0) { $0 + $1.tokens }, 175 + 10)
             XCTAssertEqual(rows.first { $0.tokens == 175 }?.counts, .init(input: 100, output: 15, cacheRead: 60, cacheWrite: 0, total: 175))
             XCTAssertEqual(Set(rows.map(\.accountID)), ["shared:opencode"])
+            XCTAssertEqual(Set(rows.map(\.model)), ["qwen", "qwen-2"])
         }
     }
 

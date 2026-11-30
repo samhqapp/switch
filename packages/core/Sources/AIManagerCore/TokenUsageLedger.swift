@@ -231,6 +231,47 @@ extension CodexUsageStatisticsCache {
         }
     }
 
+    /// Model ("" when unknown) -> summed day rows of the native sources that report all four token types.
+    public func tokenSplits(provider: String) throws -> [String: TokenUsageCounts] {
+        guard let activityDatabaseURL else { return [:] }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(db, """
+                SELECT model, sum(input), sum(output), sum(cache_read), sum(cache_write) FROM token_usage
+                WHERE provider=? AND quarter=-1 AND lane='native' AND input IS NOT NULL AND output IS NOT NULL
+                  AND cache_read IS NOT NULL AND cache_write IS NOT NULL AND coverage NOT LIKE 'estimated%' GROUP BY model
+                """)
+            defer { sqlite3_finalize(q) }
+            Self.bind(provider, to: q, at: 1)
+            var result: [String: TokenUsageCounts] = [:]
+            try Self.readRows(db, q) {
+                let parts = (1...4).map { sqlite3_column_int64(q, Int32($0)) }
+                result[Self.text(q, column: 0) ?? ""] = .init(input: parts[0], output: parts[1], cacheRead: parts[2],
+                                                              cacheWrite: parts[3], total: parts.reduce(0, +))
+            }
+            return result
+        }
+    }
+
+    /// Moves shared native sources (source -> account id) to their account. Rows already on an account stay.
+    public func assignTokenSources(provider: String, _ owners: [String: String]) throws {
+        guard let activityDatabaseURL, !owners.isEmpty else { return }
+        let shared = try Self.accountKey(nil, provider: provider)
+        try Self.withDatabase(at: activityDatabaseURL) { db in
+            try Self.transaction(db) {
+                let q = try Self.prepare(db, "UPDATE token_usage SET account=? WHERE provider=? AND source=? AND lane='native' AND account=?")
+                defer { sqlite3_finalize(q) }
+                for (source, account) in owners {
+                    sqlite3_reset(q)
+                    Self.bind(try Self.accountKey(account, provider: provider), to: q, at: 1)
+                    Self.bind(provider, to: q, at: 2)
+                    Self.bind(source, to: q, at: 3)
+                    Self.bind(shared, to: q, at: 4)
+                    guard sqlite3_step(q) == SQLITE_DONE else { throw Self.databaseError(db, "Could not assign token source") }
+                }
+            }
+        }
+    }
+
     static func saveCursor(_ db: OpaquePointer, provider: String, source: String, cursor: TokenUsageCursor) throws {
         guard !source.isEmpty, !source.utf8.contains(0), source.utf8.count <= 16_384, cursor.size >= 0,
             (0...cursor.size).contains(cursor.offset), cursor.version > 0, cursor.version <= Int32.max,
