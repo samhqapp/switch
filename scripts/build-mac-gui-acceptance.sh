@@ -40,9 +40,9 @@ esac
 source_snapshot="$output_path/source-snapshot"
 mkdir -p "$source_snapshot"
 for source in "$repo_root"/packages/mac-gui/Sources/AIManagerMacGUI/*.swift; do
-  # CrashReports.swift (IndieCrumb) and Permissions.swift (SamPermissions) are called only from AIManagerApp.swift.
+  # CrashReports.swift (IndieCrumb), Permissions.swift (SamPermissions) and Updates.swift (Sparkle) are called only from AIManagerApp.swift.
   case "$(basename "$source")" in
-    AIManagerApp.swift|CrashReports.swift|Permissions.swift) ;;
+    AIManagerApp.swift|CrashReports.swift|Permissions.swift|Updates.swift) ;;
     *)
       cp "$source" "$source_snapshot/$(basename "$source")"
       mac_gui_sources+=("$source_snapshot/$(basename "$source")")

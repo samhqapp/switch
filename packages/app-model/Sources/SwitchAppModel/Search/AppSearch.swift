@@ -31,6 +31,8 @@ public enum SettingsSearch {
             keywords: "hotkey keyboard key global"),
       Entry(id: "version", section: "General", title: c.version, help: c.versionHelp,
             keywords: "update upgrade release build about"),
+      Entry(id: "auto-update", section: "General", title: c.autoUpdate, help: c.autoUpdateHelp,
+            keywords: "update upgrade install download automatic"),
       Entry(id: "appearance", section: "Appearance", title: "Appearance",
             help: "Choose the window and \(tray) appearance.", keywords: "theme dark light mode system"),
       Entry(id: "percent", section: "Appearance", title: "Usage percentage",
@@ -175,6 +177,8 @@ public enum SettingsCopy {
   public static let menuShortcutHelp = "Open or close the menu popover from anywhere. Off until you record one."
   public static let version = "Version"
   public static let versionHelp = "The installed version of Switch."
+  public static let autoUpdate = "Automatically download and install updates"
+  public static let autoUpdateHelp = "When off, Switch asks before it downloads a new version."
   public static let refreshOnOpen = "Refresh when the menu opens"
   public static let refreshOnOpenHelp = "Check usage each time the popover opens."
   public static let onePerService = "One account per service"

@@ -187,6 +187,14 @@ if (( adhoc )); then
 else
   scripts/make-dmg.sh "$app_path" "$dmg" --public
 fi
+if (( !adhoc && !xcode )); then
+  # The DMG is also the Sparkle update, so it is signed, notarized and stapled itself.
+  codesign --force --timestamp --sign "$AI_MANAGER_SIGNING_IDENTITY" "$dmg"
+  dmg_result="$(xcrun notarytool submit "$dmg" "${notary_args[@]}" --wait --output-format json)"
+  printf '%s\n' "$dmg_result" | jq -e '.status == "Accepted"' >/dev/null || fail "Apple rejected the disk image"
+  xcrun stapler staple "$dmg"
+  xcrun stapler validate -q "$dmg"
+fi
 (cd "$release_dir" && shasum -a 256 "$(basename "$archive")" "$(basename "$dmg")" > "$(basename "$checksum")")
 (cd "$release_dir" && shasum -a 256 -c "$(basename "$checksum")")
 
@@ -243,15 +251,25 @@ done
 printf 'Published %s\nArchive: %s\nDisk image: %s\nChecksum: %s\n' \
   "$(gh release view "$tag" --repo "$repo" --json url --jq .url)" "$archive" "$dmg" "$checksum"
 
-# The website and the app update check read this version from api.samhq.app (samhq_backend/releases.json);
-# the helper writes it with the Homebrew cask, pushes both, and waits until api.samhq.app serves the version.
+# The website and Sparkle read this version from api.samhq.app (samhq_backend/releases.json and appcasts/switch.xml).
+# The helper uploads the DMG to github.com/samhqapp/releases, writes the EdDSA-signed appcast item, releases.json and
+# the Homebrew cask, pushes them, and waits until api.samhq.app serves the version.
 backend="$repo_root/../samhq_backend"
 if (( !preview )) && [[ -f "$backend/releases.json" ]]; then
-  # The update check compares major*1000000 + minor*1000 + patch (UpdateCheck.buildNumber), not CFBundleVersion.
-  IFS=. read -r major minor patch <<< "$version"
-  build_number=$((major * 1000000 + minor * 1000 + patch))
-  zsh "$backend/scripts/publish-release.zsh" --no-upload \
-    --url "$(gh release view "$tag" --repo "$repo" --json url --jq .url)" \
-    --sha256 "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" \
-    switch "$version" "$build_number" switch
+  build_number="$(plutil -extract CFBundleVersion raw -o - "$app_path/Contents/Info.plist")"
+  if (( !adhoc && !xcode )); then
+    # publish-release wants <Name>-<version>.dmg; the bytes match the GitHub asset, so the cask sha256 stays right.
+    sparkle_dmg="$build_path/Switch-$version.dmg"
+    cp "$dmg" "$sparkle_dmg"
+    SIGN_UPDATE="$build_path/artifacts/sparkle/Sparkle/bin/sign_update" \
+      zsh "$backend/scripts/publish-release.zsh" switch "$version" "$build_number" "$sparkle_dmg" switch
+    rm -f "$sparkle_dmg"
+  else
+    # No notarized DMG in these modes, so no Sparkle item: only releases.json and the cask.
+    printf '%s\n' 'Sparkle: this mode has no notarized DMG, so the appcast is not updated.' >&2
+    zsh "$backend/scripts/publish-release.zsh" --no-upload \
+      --url "$(gh release view "$tag" --repo "$repo" --json url --jq .url)" \
+      --sha256 "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" \
+      switch "$version" "$build_number" switch
+  fi
 fi

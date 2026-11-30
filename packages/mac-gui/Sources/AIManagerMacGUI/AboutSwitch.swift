@@ -60,14 +60,11 @@ enum SwitchAbout {
 
   static var name: String { AIManagerBrand.bundleDisplayName() }
   static var icon: NSImage { NSApp.applicationIconImage ?? NSImage() }
-  static var versionLine: String {
-    let version = UpdateChecker.installedVersion
-    return version.isEmpty ? "Version unknown" : "Version \(version)"
+  static var installedVersion: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
   }
-
-  static func updateLine(_ updates: UpdateChecker) -> String {
-    guard let available = updates.available else { return versionLine }
-    return "\(versionLine)  ·  Version \(available.version) is available"
+  static var versionLine: String {
+    installedVersion.isEmpty ? "Version unknown" : "Version \(installedVersion)"
   }
 
   /// The icon's two most colorful points, for the color field and glow.
@@ -135,19 +132,14 @@ enum SwitchAbout {
 // MARK: - About window: the color field (free app)
 
 private struct SwitchAboutWindow: View {
-  @ObservedObject private var updates = UpdateChecker.shared
-
   var body: some View {
     VStack(spacing: 0) {
       AboutColorField()
       Text(SwitchAbout.name).aimText(.title)
       Text(SwitchAbout.tagline).aimText(.secondary).multilineTextAlignment(.center)
         .padding(.horizontal, AboutMetrics.windowGutter).padding(.top, AboutMetrics.taglineTop + 1)
-      Text(SwitchAbout.updateLine(updates)).aimText(.secondary).padding(.top, AboutMetrics.versionTop + 2)
+      Text(SwitchAbout.versionLine).aimText(.secondary).padding(.top, AboutMetrics.versionTop + 2)
       HStack(spacing: AIMTheme.rowSpacing) {
-        if updates.available != nil {
-          AIMButton(title: "Download update", tone: .primary, action: updates.openDownload)
-        }
         AIMButton(title: "Website") { SwitchAbout.open(SwitchAbout.website.url) }
         AIMButton(title: "License") { SwitchAbout.open(SwitchAbout.license.url) }
       }
@@ -235,7 +227,6 @@ private struct AboutIcon: View {
 
 /// The last part of Settings: icon hero, Links, Credits, the About window Animation switch, copyright.
 struct SwitchAboutSettings: View {
-  @ObservedObject private var updates = UpdateChecker.shared
   @AppStorage(SwitchAbout.animationKey) private var animates = true
 
   var body: some View {
@@ -263,11 +254,8 @@ struct SwitchAboutSettings: View {
       AboutIcon(size: AboutMetrics.heroIcon, shadow: AboutMetrics.heroIconShadow)
       Text(SwitchAbout.name).aimText(.title).padding(.top, AboutMetrics.heroTitleTop)
       Text(SwitchAbout.tagline).aimText(.secondary).padding(.top, AboutMetrics.taglineTop)
-      Text(SwitchAbout.updateLine(updates)).aimText(.secondary).padding(.top, AboutMetrics.versionTop)
+      Text(SwitchAbout.versionLine).aimText(.secondary).padding(.top, AboutMetrics.versionTop)
       HStack(spacing: AIMTheme.rowSpacing) {
-        if updates.available != nil {
-          AIMButton(title: "Download update", tone: .primary, action: updates.openDownload)
-        }
         AIMButton(title: "What's New") { SwitchAbout.open(SwitchAbout.releaseNotes.url) }
       }
       .padding(.top, AboutMetrics.buttonsTop)
