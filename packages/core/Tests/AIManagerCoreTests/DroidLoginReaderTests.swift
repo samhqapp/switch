@@ -159,10 +159,13 @@ final class DroidLoginReaderTests: XCTestCase {
         // The active account follows Droid's newly refreshed live token; the other uses its saved copy.
         try CoreSupport.atomicWrite(Data(fixture.utf8), to: live, fileManager: fm)
         let before = try Data(contentsOf: live)
+        // Import also checks, without a prompt, whether the queued chat move must wait for a sign-in.
+        XCTAssertFalse(keys.interactions.contains(true), "Import must never ask for the keychain.")
+        let imported = keys.interactions.count
         let usage = try await manager.readProviderUsage(accountID: second.id, interactive: true)
         XCTAssertEqual(usage.windows.first?.usedPercent, 25)
         _ = try await manager.readProviderUsage(accountID: first.id)
-        XCTAssertEqual(keys.interactions, [true, false])
+        XCTAssertEqual(Array(keys.interactions.dropFirst(imported)), [true, false])
         // One sealed value: JSON key order (and so the bytes) can differ between two encryptions.
         let expired = try encrypted(expiry: 100)
         try CoreSupport.atomicWrite(expired, to: live, fileManager: fm)
@@ -171,7 +174,7 @@ final class DroidLoginReaderTests: XCTestCase {
         catch { XCTAssertEqual((error as? ProviderError)?.needsSignIn, true) }
         try await manager.setDroidUsageAPIKey(accountID: second.id, apiKey: "synthetic-api-key")
         _ = try await manager.readProviderUsage(accountID: second.id)
-        XCTAssertEqual(keys.interactions, [true, false, false])
+        XCTAssertEqual(Array(keys.interactions.dropFirst(imported)), [true, false, false])
         XCTAssertTrue(try Data(contentsOf: first.credentialFile.appending(path: "auth.v2.loginkeychain")) == before)
         XCTAssertTrue(try Data(contentsOf: live) == expired)
         XCTAssertFalse(CoreSupport.entryExists(paths.droidHome.appending(path: "auth.v2.key")))
