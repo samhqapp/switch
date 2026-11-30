@@ -34,6 +34,9 @@ struct ClaudeActivitySummary: Equatable, Sendable {
     })
   }
 
+  /// Use in the last 30 days. The ledger keeps a year for the Daily activity split; the activity card needs this.
+  var usedThisMonth: Bool { rows.last.map { $0.tokens > 0 || ($0.costUSD ?? 0) > 0 } ?? false }
+
   /// The history entry under a chart point (chart dates are the day names read as UTC).
   func day(_ point: UsagePoint) -> ActivityDay? {
     point.date.flatMap { history[Self.dayName($0)] }
@@ -147,12 +150,10 @@ enum ClaudeActivity {
   static func summarize(ledger points: [UsageHistoryPoint], now: Date) -> [String: ClaudeActivitySummary] {
     let used = points.filter { !scannedProviders.contains($0.service) && $0.accountID != nil }
     return Dictionary(grouping: used) { $0.accountID! }.compactMapValues { days in
-      let summary = summarize(days: days.map {
+      guard days.contains(where: { $0.tokens > 0 || ($0.costUSD ?? 0) > 0 }) else { return nil }
+      return summarize(days: days.map {
         ActivityDay(date: $0.day, tokens: $0.tokens, counts: $0.counts ?? .init(total: $0.tokens), costUSD: $0.costUSD)
       }, now: now, calendar: utc, chartID: "ledger-daily")
-      // The ledger reads a year for the Daily activity split; the card shows only with use in the last 30 days.
-      guard let month = summary.rows.last, month.tokens > 0 || (month.costUSD ?? 0) > 0 else { return nil }
-      return summary
     }
   }
 

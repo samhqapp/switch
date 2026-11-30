@@ -221,8 +221,8 @@ struct ClaudeActivityPanel: View {
   static func ledger(
     _ activity: [String: ClaudeActivitySummary], provider: ProviderID, accountID: UUID?
   ) -> (summary: ClaudeActivitySummary, shared: Bool)? {
-    if let summary = activity[UsageHistory.sharedAccount(provider.rawValue)] { return (summary, true) }
-    return accountID.flatMap { activity[$0.uuidString.lowercased()] }.map { ($0, false) }
+    if let summary = activity[UsageHistory.sharedAccount(provider.rawValue)], summary.usedThisMonth { return (summary, true) }
+    return accountID.flatMap { activity[$0.uuidString.lowercased()] }.flatMap { $0.usedThisMonth ? ($0, false) : nil }
   }
 
   var body: some View {

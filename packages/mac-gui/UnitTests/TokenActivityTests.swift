@@ -61,12 +61,19 @@ final class TokenActivityTests: XCTestCase {
   }
 
   func testDailyActivitySplitUsesOnlyThisAccountAndHidesWithoutASplit() throws {
-    let mine = UUID(), totalOnly = UUID()
+    let mine = UUID(), totalOnly = UUID(), idle = UUID()
     let activity = ClaudeActivity.summarize(ledger: [
       point(UsageHistory.sharedAccount("codex"), "2026-10-10", 9_000, split(9_000, 0, 0, 0)),
       point(mine.uuidString.lowercased(), "2026-10-10", 30, split(10, 10, 10, 0)),
       point(totalOnly.uuidString.lowercased(), "2026-10-10", 40, .init(total: 40)),
+      point(idle.uuidString.lowercased(), "2026-03-02", 9, split(5, 4, 0, 0), service: "openai"),
     ], now: now)
+    // Idle for 30 days: no activity card, but the Yearly split still shows the year.
+    XCTAssertNil(ClaudeActivityPanel.ledger(activity, provider: ProviderID(rawValue: "openai"), accountID: idle))
+    let year = try XCTUnwrap(UsageActivityCalendar.accountSplit(activity, accountID: idle))
+    let yearStart = ClaudeActivity.utc.date(byAdding: .day, value: -364, to: now)!
+    XCTAssertEqual(year.counts(from: yearStart, through: now), split(5, 4, 0, 0), "Yearly split lost an idle account")
+    XCTAssertNil(year.counts(from: ClaudeActivity.utc.date(byAdding: .day, value: -6, to: now)!, through: now))
     let own = try XCTUnwrap(UsageActivityCalendar.accountSplit(activity, accountID: mine))
     XCTAssertEqual(own.counts(from: now, through: now), split(10, 10, 10, 0), "The bar counted another account's rows")
     XCTAssertNil(UsageActivityCalendar.accountSplit(activity, accountID: totalOnly), "A total-only account showed a bar")
@@ -75,7 +82,9 @@ final class TokenActivityTests: XCTestCase {
 
   func testCardPicksTheSharedGroupBeforeTheAccount() {
     let id = UUID()
-    let one = ClaudeActivity.summarize(days: [], now: now, chartID: "a")
+    let one = ClaudeActivity.summarize(days: [
+      ActivityDay(date: "2026-10-10", tokens: 1, counts: split(1, 0, 0, 0), costUSD: nil),
+    ], now: now, calendar: ClaudeActivity.utc, chartID: "a")
     var two = one
     two.computedAt = now.addingTimeInterval(1)
     let both = [UsageHistory.sharedAccount("codex"): one, id.uuidString.lowercased(): two]
