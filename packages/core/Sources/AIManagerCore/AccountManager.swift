@@ -245,7 +245,7 @@ public actor AccountManager {
         }
         pruneRecoveryBackupsIfDue()
         try await pruneRetiredLoginSessions()
-        if try pendingOperations().isEmpty { importLiveLogins(forceDroidBinding: true) }
+        if try pendingOperations().isEmpty { importLiveLogins() }
         var current = try status()
         if current.pendingRecovery.isEmpty, current.accounts.isEmpty {
             let live = provider.inspect(home: paths.defaultHome)

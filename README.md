@@ -103,7 +103,7 @@ Switch changes the selected tool's login while preserving its local settings and
 | Codex CLI | Replaces its auth file. Running sessions may need to reopen to use the new account. |
 | Grok Build | Replaces its auth file, which the CLI reloads before its next API call. |
 | Claude Code | Uses a separate account profile with shared local conversations and settings. The default applies to launches through Switch; optional terminal integration also covers plain `claude` commands. |
-| Droid / Factory | Replaces auth files and updates eligible local conversation headers for the selected organization. Original session IDs and message bodies remain intact. Active writers defer this step until a safe retry. |
+| Droid / Factory | Replaces auth files and queues eligible local conversation updates when the login changes. Original session IDs and message bodies remain intact. If Droid is busy or an update fails, Switch waits at least 5 minutes before retrying. The delay doubles after each failure, up to 6 hours. |
 | File-backed integrations, including Gemini CLI, Cursor, Kimi Code, and Kiro | Change only the selected tool's supported auth files or entries. Support differs by client; Cursor editor switching does not switch Cursor CLI. Quit the affected app before switching. |
 | API-key and session providers | Save credentials and check usage. Selecting a default does not generally change a coding tool's login. |
 

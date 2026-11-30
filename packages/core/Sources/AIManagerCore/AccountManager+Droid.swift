@@ -5,6 +5,10 @@ import Darwin
 extension AccountManager {
     private struct DroidBindingState: Codable {
         var completedLoginDigest: String?
+        var pendingAccountID: UUID?
+        var pendingLoginDigest: String?
+        var retryAt: Date?
+        var retryDelay: Int?
     }
 
     /// Droid hides its identity: import when no Droid account is saved, or when the doctor mask
@@ -14,10 +18,21 @@ extension AccountManager {
         guard (try? droidProvider.requireLogin(files)) != nil else { return nil }
         let live = Self.loginDigest(files)
         guard live != droidProbe else { return nil }
-        let saved = try loadRegistry().accounts.filter { $0.identity.providerID == .droid }
-        guard !removed.contains(Self.droidKey(live)),
-              !saved.contains(where: { (try? droidProvider.files(in: $0.credentialFile)).map(Self.loginDigest) == live })
-        else { droidProbe = live; return nil }
+        guard !removed.contains(Self.droidKey(live)) else { droidProbe = live; return nil }
+        var registry = try loadRegistry()
+        let saved = registry.accounts.filter { $0.identity.providerID == .droid }
+        let matches = saved.filter { (try? droidProvider.files(in: $0.credentialFile)).map(Self.loginDigest) == live }
+        if !matches.isEmpty {
+            let previous = registry.defaultAccountID(for: .droid)
+            if matches.count == 1, let account = matches.first, previous != account.id {
+                registry.setDefaultAccountID(account.id, for: .droid)
+                try saveRegistry(registry)
+                try markDroidBindingPending(for: account.id, login: live)
+                recordDroidMissionSwitch(from: previous, to: account.id)
+            }
+            droidProbe = live
+            return nil
+        }
         let hint = droidIdentityHint(home: paths.droidHome)
         if let hint, removed.contains(Self.droidKey(hint)) { droidProbe = live; return nil }
         if !saved.isEmpty, hint == nil || droidMaskTwin(of: files, hint: hint, in: saved) != nil {
@@ -64,7 +79,7 @@ extension AccountManager {
                 return account
             }
         }
-        if !automatic { _ = try? lock.withLock { try refreshDroidBinding(force: false) } }
+        if !automatic { _ = try? lock.withLock { try refreshDroidBinding() } }
         return named(account)
     }
 
@@ -189,7 +204,7 @@ extension AccountManager {
         // Terminal owns the process. Retire metadata without killing it or deleting an open home.
         try retireLoginSession(session.id)
         if try loadRegistry().defaultAccountID(for: .droid) == account.id {
-            _ = try? lock.withLock { try refreshDroidBinding(force: false) }
+            _ = try? lock.withLock { try refreshDroidBinding() }
         }
         return .init(session: session, state: .completed, account: account,
                      message: "Droid account saved. Choose Switch to use this login for new requests. \(account.verification.detail)")
@@ -226,7 +241,6 @@ extension AccountManager {
            let existing = droidMaskTwin(of: files, hint: hint, in: registry.accounts) {
             throw DroidAccountError.duplicateIdentity(name: try savedLabel(existing.id) ?? existing.identity.accountID ?? "Droid", hint: hint)
         }
-        if adoptLive || refreshLive { try markDroidBindingPending() }
         let id = targetID ?? UUID(), operationID = UUID()
         let staged = paths.applicationSupport.appending(path: "staging/\(operationID.uuidString)/droid-auth")
         try CoreSupport.privateDirectory(staged, fileManager: fileManager)
@@ -238,10 +252,10 @@ extension AccountManager {
             existing.verification.detail = detail
             registry.accounts[index] = existing
             try fileManager.removeItem(at: staged.deletingLastPathComponent())
-            if adoptLive {
-                registry.setDefaultAccountID(existing.id, for: .droid)
-            }
+            let changesDefault = adoptLive && registry.defaultAccountID(for: .droid) != existing.id
+            if changesDefault { registry.setDefaultAccountID(existing.id, for: .droid) }
             try saveRegistry(registry)
+            if changesDefault { try markDroidBindingPending(for: existing.id, login: Self.loginDigest(files)) }
             return existing
         }
         let saved = credentialFile(for: id, providerID: .droid)
@@ -252,6 +266,9 @@ extension AccountManager {
             registryAccountID: id, previousDefaultAccountID: registry.defaultAccountID(for: .droid),
             registryCredentialDigest: digest, previousAccount: previous, setsDefaultAccount: adoptLive)
         try saveOperation(operation)
+        if adoptLive || refreshLive {
+            try stageDroidBinding(for: id, login: Self.loginDigest(files), operation: &operation)
+        }
         try replaceRecoverably(source: staged, destination: saved, operation: &operation, backupName: "account-home")
         try faultInjector(.afterCredentialPublication)
         if refreshLive { try publishDroidFiles(from: staged, files: files, operation: &operation) }
@@ -278,8 +295,16 @@ extension AccountManager {
         var result = try droidProvider.withWriteLock(home: paths.droidHome) {
             try performDroidSwitch(to: accountID)
         }
-        do { result.droidSessionBinding = try refreshDroidBinding(force: false) }
-        catch {
+        do {
+            result.droidSessionBinding = try refreshDroidBinding()
+            if droidBindingJournalExists {
+                var report = result.droidSessionBinding ?? .init(warnings: ["An interrupted conversation update is pending."])
+                report.pending = true
+                result.droidSessionBinding = report
+            } else if result.droidSessionBinding == nil, try readDroidBindingState().pendingAccountID == accountID {
+                result.droidSessionBinding = .init(pending: true, warnings: ["The next conversation update is scheduled."])
+            }
+        } catch {
             result.droidSessionBinding = .init(failedCount: 1, pending: true,
                 warnings: ["Conversation updates remain pending. \(error.localizedDescription)"])
         }
@@ -288,7 +313,22 @@ extension AccountManager {
 
     /// Retries deferred conversation work without starting discovery or reading the Keychain.
     public func refreshDroidConversationBinding() async throws -> DroidSessionBindingReport? {
-        try await lock.withAsyncLock { try refreshDroidBinding(force: false) }
+        try await lock.withAsyncLock { try refreshDroidBinding() }
+    }
+
+    /// The usage timer checks this small private file before taking the operation lock or inspecting a login.
+    public func droidConversationBindingIsDue() throws -> Bool {
+        try droidBindingIsDue(readDroidBindingState(), at: Date())
+    }
+
+    private var droidBindingDirectory: URL { paths.applicationSupport.appending(path: "droid-session-binding") }
+    private var droidBindingJournalExists: Bool { CoreSupport.entryExists(droidBindingDirectory.appending(path: "pending.json")) }
+
+    private func droidBindingIsDue(_ state: DroidBindingState, at now: Date) -> Bool {
+        if let retryAt = state.retryAt, retryAt > now { return false }
+        if state.pendingAccountID != nil { return true }
+        // Older versions wrote {} even with no work. Only an actual journal needs crash recovery.
+        return droidBindingJournalExists
     }
 
     private var droidBindingStateURL: URL {
@@ -311,10 +351,15 @@ extension AccountManager {
         let data = try handle.read(upToCount: 1025) ?? Data()
         guard data.count <= 1024 else { throw AIManagerError.sourceChanged }
         let state = try decoder.decode(DroidBindingState.self, from: data)
-        if let digest = state.completedLoginDigest {
+        for digest in [state.completedLoginDigest, state.pendingLoginDigest].compactMap({ $0 }) {
             guard digest.utf8.count == 64, digest.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
                 throw AIManagerError.invalidSource("Droid conversation state has an invalid login fingerprint.")
             }
+        }
+        guard (state.pendingAccountID == nil) == (state.pendingLoginDigest == nil),
+              (state.retryDelay == nil) == (state.retryAt == nil),
+              state.retryDelay.map({ state.completedLoginDigest == nil && (300...21600).contains($0) }) ?? true else {
+            throw AIManagerError.invalidSource("Droid conversation state has an invalid pending update.")
         }
         return state
     }
@@ -324,35 +369,76 @@ extension AccountManager {
         try CoreSupport.atomicWrite(encoder.encode(state), to: droidBindingStateURL, fileManager: fileManager)
     }
 
-    private func markDroidBindingPending() throws {
-        try saveDroidBindingState(.init(completedLoginDigest: nil))
+    private func markDroidBindingPending(for accountID: UUID, login: String) throws {
+        try saveDroidBindingState(.init(pendingAccountID: accountID, pendingLoginDigest: login))
+        droidProbe = nil
     }
 
-    func refreshDroidBinding(force: Bool) throws -> DroidSessionBindingReport? {
+    private func stageDroidBinding(for accountID: UUID, login: String, operation: inout RecoveryOperation) throws {
+        _ = try readDroidBindingState()
+        let source = paths.applicationSupport.appending(path: "staging/\(operation.id.uuidString)/droid-binding.json")
+        let state = DroidBindingState(pendingAccountID: accountID, pendingLoginDigest: login)
+        try CoreSupport.atomicWrite(encoder.encode(state), to: source, fileManager: fileManager)
+        try replaceRecoverably(source: source, destination: droidBindingStateURL, operation: &operation, backupName: "droid-binding.json")
+        droidProbe = nil
+    }
+
+    func isDroidBindingRecoveryTarget(_ url: URL) throws -> Bool {
+        guard url.path == droidBindingStateURL.path else { return false }
+        _ = try readDroidBindingState()
+        return true
+    }
+
+    func refreshDroidBinding() throws -> DroidSessionBindingReport? {
+        var state = try readDroidBindingState()
+        let now = Date()
+        guard droidBindingIsDue(state, at: now) else { return nil }
         try ensureNoRecovery()
-        let files = try droidProvider.files(in: paths.droidHome)
-        guard !files.isEmpty else { return nil }
-        try droidProvider.requireLogin(files)
-        let loginDigest = Self.loginDigest(files)
-        let state = try readDroidBindingState()
-        guard force || state.completedLoginDigest != loginDigest else { return nil }
-        try markDroidBindingPending()
-        var registry = try loadRegistry()
-        let matches = registry.accounts.filter { account in
-            account.identity.providerID == .droid
-                && (try? droidProvider.files(in: account.credentialFile)).map(Self.loginDigest) == loginDigest
+        if let accountID = state.pendingAccountID, try loadRegistry().defaultAccountID(for: .droid) != accountID {
+            try saveDroidBindingState(.init())
+            return nil
         }
-        let previousDefault = registry.defaultAccountID(for: .droid)
-        if !matches.contains(where: { $0.id == previousDefault }), matches.count == 1 {
-            registry.setDefaultAccountID(matches[0].id, for: .droid)
-            try saveRegistry(registry)
-            recordDroidMissionSwitch(from: previousDefault, to: matches[0].id)
+        // Reserve the retry before starting. A stopped process observes the same delay after restart.
+        let delay = state.retryDelay.map { min(6 * 60 * 60, $0 * 2) } ?? 5 * 60
+        state.completedLoginDigest = nil
+        state.retryDelay = delay
+        state.retryAt = now.addingTimeInterval(TimeInterval(delay))
+        try saveDroidBindingState(state)
+        let deadline = Date().addingTimeInterval(60)
+        var failureEvent = "batch_failed"
+        func deferRetry(_ event: String) throws {
+            eventLog.record(.warn, area: "droid_binding", event: event, provider: "droid", dedupe: true)
+            state.retryAt = Date().addingTimeInterval(TimeInterval(delay))
+            try saveDroidBindingState(state)
+        }
+        func beforeWrite() throws {
+            guard Date() < deadline else {
+                failureEvent = "deadline"
+                throw AIManagerError.operationFailed("Conversation updates reached their time limit. A retry is scheduled.")
+            }
+            try guardDroidProcesses(allowRunning: false)
         }
         do {
             try guardDroidProcesses(allowRunning: false)
-            let deadline = Date().addingTimeInterval(60)
+            guard let expected = state.pendingLoginDigest else {
+                try DroidSessionBinding.recoverPending(home: paths.droidHome, state: droidBindingDirectory, beforeWrite: beforeWrite)
+                try saveDroidBindingState(.init())
+                return .init()
+            }
+            let files = try droidProvider.files(in: paths.droidHome)
+            guard !files.isEmpty else {
+                try deferRetry("missing_login")
+                return .init(pending: true, warnings: ["Waiting for the queued login."])
+            }
+            try droidProvider.requireLogin(files)
+            let loginDigest = Self.loginDigest(files)
+            guard loginDigest == expected else {
+                try saveDroidBindingState(.init())
+                eventLog.record(.warn, area: "droid_binding", event: "login_changed", provider: "droid", dedupe: true)
+                return .init(pending: droidBindingJournalExists, warnings: ["The login changed after this conversation update was queued."])
+            }
             var report = try DroidSessionBinding.rebind(home: paths.droidHome,
-                state: paths.applicationSupport.appending(path: "droid-session-binding"),
+                state: droidBindingDirectory,
                 initialize: { id, cwd, title in
                     try guardDroidProcesses(allowRunning: false)
                     if let droidSessionInitializer {
@@ -365,26 +451,30 @@ extension AccountManager {
                         try DroidSessionRPC.initialize(executable: executable, home: paths.droidHome,
                             sessionID: id, cwd: cwd, title: title, settingsFile: settings)
                     }
-                }, beforeWrite: {
-                    guard Date() < deadline else {
-                        throw AIManagerError.operationFailed("Conversation updates reached their time limit. They will retry automatically on the next refresh.")
-                    }
-                    try guardDroidProcesses(allowRunning: false)
-                }, beforePublish: {
+                }, beforeWrite: beforeWrite, beforePublish: {
                     guard try Self.loginDigest(droidProvider.files(in: paths.droidHome)) == loginDigest else {
                         throw AIManagerError.sourceChanged
                     }
                 })
-            if report.failedCount == 0, try Self.loginDigest(droidProvider.files(in: paths.droidHome)) == loginDigest {
+            if report.failedCount == 0, !droidBindingJournalExists,
+               try Self.loginDigest(droidProvider.files(in: paths.droidHome)) == loginDigest {
                 try saveDroidBindingState(.init(completedLoginDigest: loginDigest))
-            } else { report.pending = true }
+            } else {
+                try deferRetry(report.failedCount > 0 ? "file_failed" : "completion_deferred")
+                report.pending = true
+            }
             return report
         } catch let error as DroidAccountError {
             if case .running = error {
+                try deferRetry("writer_active")
                 return .init(pending: true, warnings: ["Conversations will update automatically after Droid and Factory stop using this home."])
             }
+            try deferRetry("account_error")
             throw error
         } catch {
+            if case AIManagerError.sourceChanged = error { failureEvent = "login_changed" }
+            if error is DroidSessionRPCError { failureEvent = "probe_failed" }
+            try deferRetry(failureEvent)
             return .init(failedCount: 1, pending: true,
                 warnings: ["Conversations were not updated. \(error.localizedDescription)"])
         }
@@ -426,6 +516,9 @@ extension AccountManager {
                                    operation: &operation, backupName: "outgoing-auth")
             registry.accounts[outgoingIndex].credentialDigest = try treeDigest(staged)
         }
+        if previousDefault != accountID {
+            try stageDroidBinding(for: accountID, login: Self.loginDigest(incoming), operation: &operation)
+        }
         try publishDroidFiles(from: requested.credentialFile, files: incoming, operation: &operation)
         registry.setDefaultAccountID(accountID, for: .droid)
         registry.accounts[index].lastUsedAt = Date()
@@ -441,7 +534,6 @@ extension AccountManager {
     }
 
     private func publishDroidFiles(from source: URL, files incoming: [String: Data], operation: inout RecoveryOperation) throws {
-        try markDroidBindingPending()
         for name in DroidProviderAdapter.authNames {
             let live = paths.droidHome.appending(path: name)
             if incoming[name] != nil {

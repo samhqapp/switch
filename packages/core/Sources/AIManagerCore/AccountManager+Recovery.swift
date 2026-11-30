@@ -362,6 +362,8 @@ extension AccountManager {
                     && CoreSupport.isContained(backup.deletingLastPathComponent(), by: operation.backup)
                 guard isBackupEntry else { throw AIManagerError.unsafePath(backup.path) }
             }
+            if ["import-droid", "switch-droid"].contains(operation.kind),
+               try isDroidBindingRecoveryTarget(target.destination) { continue }
             let matches = candidates.filter { CoreSupport.isContained(target.destination, by: $0) }
             guard !matches.isEmpty else { throw AIManagerError.unsafePath(target.destination.path) }
             if operation.kind != "delete-account" {

@@ -90,17 +90,16 @@ extension AccountManager {
     /// (the live files belong to it); no live file is written. Never throws: a failed import is retried on the next refresh.
     @discardableResult
     public func importLiveLogins() -> [AccountRecord] {
-        importLiveLogins(forceDroidBinding: false)
-    }
-
-    func importLiveLogins(forceDroidBinding: Bool) -> [AccountRecord] {
         let removed = Set(removedLogins())
         var added: [AccountRecord] = []
         let skipped: Set<ProviderID> = [.codex, .grokBuild, .claudeCode, .droid]
         for spec in providerSpecs where spec.style == .files && !skipped.contains(spec.id) {
             if let record = try? providerStore.autoImportLive(spec.id, removed: removed) { added.append(record) }
         }
-        if let record = try? importLiveDroidLogin(removed: removed) { added.append(record) }
+        if let record = try? lock.withLock({
+            try ensureNoRecovery()
+            return try importLiveDroidLogin(removed: removed)
+        }) { added.append(record) }
         for key in ZCodeCredentials.apiKeys(home: paths.userHome) {
             if let record = try? providerStore.autoImportSecret(
                 ProviderID(rawValue: "zai"), fields: ["apiKey": key.apiKey], name: key.accountName, removed: removed) {
@@ -114,7 +113,9 @@ extension AccountManager {
                ProviderID(rawValue: "zai"), fields: ["apiKey": login.key], name: "OpenCode z.ai coding plan", removed: removed) {
             added.append(record)
         }
-        _ = try? lock.withLock { try refreshDroidBinding(force: forceDroidBinding) }
+        if (try? droidConversationBindingIsDue()) == true {
+            _ = try? lock.withLock { try refreshDroidBinding() }
+        }
         return added
     }
 
