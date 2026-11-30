@@ -167,7 +167,8 @@ final class DroidLoginReaderTests: XCTestCase {
         let expired = try encrypted(expiry: 100)
         try CoreSupport.atomicWrite(expired, to: live, fileManager: fm)
         do { _ = try await manager.readProviderUsage(accountID: second.id); XCTFail("Expired login accepted") }
-        catch { XCTAssertEqual(error as? DroidLoginError, .expired) }
+        // An expired live login asks for a new sign-in, so old usage numbers are not kept silently.
+        catch { XCTAssertEqual((error as? ProviderError)?.needsSignIn, true) }
         try await manager.setDroidUsageAPIKey(accountID: second.id, apiKey: "synthetic-api-key")
         _ = try await manager.readProviderUsage(accountID: second.id)
         XCTAssertEqual(keys.interactions, [true, false, false])

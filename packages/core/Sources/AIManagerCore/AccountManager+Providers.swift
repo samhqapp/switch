@@ -363,7 +363,15 @@ extension AccountManager {
             } else {
                 let active = try loadRegistry().defaultAccountID(for: .droid) == accountID
                 let home = active ? paths.droidHome : account.credentialFile
-                let login = try droidLoginReader.read(files: droidProvider.files(in: home), interactive: interactive)
+                let login: DroidLoginReader.Login
+                do {
+                    login = try droidLoginReader.read(files: droidProvider.files(in: home), interactive: interactive)
+                } catch DroidLoginError.expired {
+                    // Only Droid may refresh its login. Report a sign-in, so the UI drops old numbers instead of
+                    // showing them for days when Factory has ended the session ("invalid_grant").
+                    throw ProviderError.unauthorized(
+                        "Droid's sign-in expired. Run Droid once; if it still fails, sign in to Droid again.")
+                }
                 credential = ProviderCredential(fields: ["apiKey": login.accessToken])
             }
             let factory = providerSpecs.first { $0.id.rawValue == "factory" } ?? ProviderCatalog.agentFactory
