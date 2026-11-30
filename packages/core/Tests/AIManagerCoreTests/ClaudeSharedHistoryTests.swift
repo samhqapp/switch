@@ -447,9 +447,6 @@ final class ClaudeSharedHistoryTests: XCTestCase {
     }
 
     func testShellFunctionUsesActiveDirectoryOnlyWhenItExists() throws {
-#if os(Windows)
-        throw XCTSkip("The shell function runs in a POSIX shell.")
-#endif
         let profiles = try makeProfiles()
         try profiles.installShellIntegration()
         let bin = root.appending(path: "bin")
@@ -653,9 +650,6 @@ final class ClaudeSharedHistoryTests: XCTestCase {
 
     /// The Claude Code usage probe needs a macOS pseudo terminal.
     private func requireMacProbe() throws {
-#if !os(macOS)
-        throw XCTSkip("The Claude Code usage probe needs a macOS pseudo terminal.")
-#endif
     }
 
     func testProfileUsageProbesOnceInsideTheRateLimitWindow() async throws {

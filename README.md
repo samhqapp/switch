@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/samhqapp/switch/releases/latest"><b>Download for Mac</b></a><!--, <a href="#windows"><b>Win</b></a>, <a href="#linux"><b>Linux</b></a>--> &nbsp;·&nbsp;
+  <a href="https://github.com/samhqapp/switch/releases/latest"><b>Download for Mac</b></a> &nbsp;·&nbsp;
   <a href="https://switch.samhq.app">Website</a> &nbsp;·&nbsp;
   <a href="#installation">Installation</a> &nbsp;·&nbsp;
   <a href="https://github.com/samhqapp/switch/issues">Report a problem</a>
@@ -23,8 +23,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/bento-dark.webp">
-    <img src="docs/readme/bento-light.webp" alt="Four tiles with a caption under each: Beautifully native, Limits at a glance, Also in the terminal, and Switches before you run out" width="880">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+    <img src="docs/screenshots/overview-light.png" alt="Switch overview on Mac" width="880">
   </picture>
 </p>
 
@@ -65,36 +65,6 @@ Then:
 
 </details>
 
-<!-- Mac only for now:
-<a id="windows"></a>
-<details>
-<summary><b>Windows</b></summary>
-
-<br>
-
-The Windows app is in testing and comes with Switch 3.10. [Watch releases](https://github.com/samhqapp/switch/releases) to get it.
-
-</details>
-
-<a id="linux"></a>
-<details>
-<summary><b>Linux</b> (x86_64 or arm64)</summary>
-
-<br>
-
-Run this in a terminal:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh
-```
-
-It installs the Switch CLI, a full terminal app, in `~/.local/bin`. Run it again to update.
-
-Then run `switch`, choose **Add Account**, and follow the sign-in steps for your tool.
-
-</details>
--->
-
 <details>
 <summary>Requirements and install locations</summary>
 
@@ -108,8 +78,6 @@ Install each coding tool separately. The Mac app goes in `~/Applications`, and t
 
 Overview, Accounts, Settings, History, Utilities, and the menu bar. Click one to see it full size.
 
-<!-- <sub>All three apps share one Swift core. The Linux and Windows apps are Qt ports and are still in progress. Every shot uses made-up sample data.</sub> -->
-
 **Mac**
 
 <p>
@@ -120,31 +88,6 @@ Overview, Accounts, Settings, History, Utilities, and the menu bar. Click one to
 <a href="docs/readme/shots/mac/utilities-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/utilities-dark.webp"><img src="docs/readme/shots/mac/utilities-light.webp" alt="Utilities on Mac" width="120"></picture></a>
 <a href="docs/readme/shots/mac/menubar-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/mac/menubar-dark.webp"><img src="docs/readme/shots/mac/menubar-light.webp" alt="Menu bar on Mac" width="120"></picture></a>
 </p>
-
-<!-- Mac only for now:
-**Linux**
-
-<p>
-<a href="docs/readme/shots/linux/overview-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/linux/overview-dark.webp"><img src="docs/readme/shots/linux/overview-light.webp" alt="Overview on Linux" width="120"></picture></a>
-<a href="docs/readme/shots/linux/accounts-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/linux/accounts-dark.webp"><img src="docs/readme/shots/linux/accounts-light.webp" alt="Accounts on Linux" width="120"></picture></a>
-<a href="docs/readme/shots/linux/settings-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/linux/settings-dark.webp"><img src="docs/readme/shots/linux/settings-light.webp" alt="Settings on Linux" width="120"></picture></a>
-<a href="docs/readme/shots/linux/history-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/linux/history-dark.webp"><img src="docs/readme/shots/linux/history-light.webp" alt="History on Linux" width="120"></picture></a>
-<a href="docs/readme/shots/linux/utilities-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/linux/utilities-dark.webp"><img src="docs/readme/shots/linux/utilities-light.webp" alt="Utilities on Linux" width="120"></picture></a>
-<a href="docs/readme/shots/linux/menubar-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/linux/menubar-dark.webp"><img src="docs/readme/shots/linux/menubar-light.webp" alt="Menu bar on Linux" width="120"></picture></a>
-</p>
-
-**Windows**
-
-<p>
-<a href="docs/readme/shots/windows/overview-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/overview-dark.webp"><img src="docs/readme/shots/windows/overview-light.webp" alt="Overview on Windows" width="120"></picture></a>
-<a href="docs/readme/shots/windows/accounts-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/accounts-dark.webp"><img src="docs/readme/shots/windows/accounts-light.webp" alt="Accounts on Windows" width="120"></picture></a>
-<a href="docs/readme/shots/windows/settings-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/settings-dark.webp"><img src="docs/readme/shots/windows/settings-light.webp" alt="Settings on Windows" width="120"></picture></a>
-<a href="docs/readme/shots/windows/history-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/history-dark.webp"><img src="docs/readme/shots/windows/history-light.webp" alt="History on Windows" width="120"></picture></a>
-<a href="docs/readme/shots/windows/utilities-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/utilities-dark.webp"><img src="docs/readme/shots/windows/utilities-light.webp" alt="Utilities on Windows" width="120"></picture></a>
-<a href="docs/readme/shots/windows/menubar-light.webp"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/shots/windows/menubar-dark.webp"><img src="docs/readme/shots/windows/menubar-light.webp" alt="Menu bar on Windows" width="120"></picture></a>
-</p>
-
--->
 
 ## Learn more
 

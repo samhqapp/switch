@@ -1,14 +1,6 @@
 import Foundation
-#if canImport(AppKit)
 import AppKit
-#endif
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public struct DroidProcess: Sendable, Equatable {
     public var pid: Int32
@@ -82,7 +74,7 @@ struct DroidProviderAdapter {
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = handle
             process.standardError = FileHandle.nullDevice
-            try ChildProcess.run(process)
+            try process.run()
             let deadline = Date().addingTimeInterval(10)
             while process.isRunning, Date() < deadline {
                 let size = (try? fileManager.attributesOfItem(atPath: output.path)[.size] as? NSNumber)?.intValue ?? 0
@@ -159,17 +151,12 @@ struct DroidProviderAdapter {
 
     static func processes() throws -> [DroidProcess] {
         // Read executable names only, never process environments or credential-bearing arguments.
-#if os(Windows)
-        // No /bin/ps: the Toolhelp snapshot names "droid.exe". An unreadable list blocks the switch, like a ps failure.
-        guard let processes = WindowsProcesses.snapshot() else { throw AIManagerError.writerStateUnknown }
-        return processes.filter { $0.name.lowercased() == "droid.exe" }.map { DroidProcess(pid: $0.pid) }
-#else
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-axo", "pid=,comm="]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        try ChildProcess.run(process)
+        try process.run()
         let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: deadline)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -182,11 +169,8 @@ struct DroidProviderAdapter {
                   URL(fileURLWithPath: String(parts[1])).lastPathComponent.lowercased() == "droid" else { return nil }
             return DroidProcess(pid: pid)
         }
-        #if canImport(AppKit)
         result += NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "com.electron.factory" }
             .map { DroidProcess(pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
-        #endif
         return result
-#endif
     }
 }

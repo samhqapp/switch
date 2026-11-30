@@ -1,10 +1,6 @@
 import XCTest
 @testable import AIManagerCore
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
 final class DroidLoginReaderTests: XCTestCase {
     private final class Keys: DroidLoginReader.KeyProvider, @unchecked Sendable {

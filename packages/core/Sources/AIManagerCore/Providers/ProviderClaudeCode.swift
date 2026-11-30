@@ -1,10 +1,5 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
-#if canImport(Darwin)
 import Darwin
-#endif
 
 // Claude Code usage. Claude Code owns the OAuth tokens (macOS Keychain, or `.credentials.json`
 // when the Keychain write fails), so Switch never refreshes them and never reads the Keychain:
@@ -92,21 +87,13 @@ enum ClaudeUsage {
         let found: String? = await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
-                #if os(Windows)
-                // No /usr/bin/env: look up claude (.exe, .cmd) on PATH; not found keeps the default version.
-                guard let found = executable ?? executableCandidates(named: "claude", environment: ProcessInfo.processInfo.environment)
-                    .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else { return continuation.resume(returning: nil) }
-                process.executableURL = found
-                process.arguments = ["--version"]
-                #else
                 process.executableURL = executable ?? URL(fileURLWithPath: "/usr/bin/env")
                 process.arguments = executable == nil ? ["claude", "--version"] : ["--version"]
-                #endif
                 let output = Pipe()
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
                 process.standardInput = FileHandle.nullDevice
-                guard (try? ChildProcess.run(process)) != nil else { return continuation.resume(returning: nil) }
+                guard (try? process.run()) != nil else { return continuation.resume(returning: nil) }
                 let deadline = Date().addingTimeInterval(3)
                 while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
                 if process.isRunning {
@@ -386,7 +373,6 @@ enum ClaudeUsage {
             .trimmingCharacters(in: .whitespaces)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        // Parsed by hand: DateFormatter with a named zone traps in Linux Foundation.
         // Accepts "5am", "5:30 pm", "17:00", "Oct 11 1:30am", and "Dec 2, 2026, 5am".
         let pattern = #"^(?:([A-Za-z]{3})\s+(\d{1,2})(?:,?\s+(\d{4}))?,?\s+)?(\d{1,2})(?::(\d{2}))?\s*([AaPp][Mm])?$"#
         guard let match = try? NSRegularExpression(pattern: pattern)
@@ -460,7 +446,6 @@ enum ClaudeUsageProbe {
     private static func attempt(configDir: URL, executable: URL, environment: [String: String]?,
                                 workingDirectory: URL?, timeout: TimeInterval) async throws
         -> (usage: ProviderUsage, complete: Bool) {
-#if canImport(Darwin)
         let fileManager = FileManager.default
         let directory = workingDirectory
             ?? fileManager.temporaryDirectory.appending(path: "switch-claude-probe", directoryHint: .isDirectory)
@@ -489,7 +474,7 @@ enum ClaudeUsageProbe {
         process.standardInput = terminal
         process.standardOutput = terminal
         process.standardError = terminal
-        do { try ChildProcess.run(process) } catch {
+        do { try process.run() } catch {
             close(primary)
             close(secondary)
             throw ProviderError.unavailable("Claude Code could not be started.")
@@ -610,9 +595,6 @@ enum ClaudeUsageProbe {
             if !complete, process.isRunning { throw ProviderError.unavailable("Claude Code did not show usage in time.") }
             throw error
         }
-#else
-        throw ProviderError.unsupported("The Claude Code usage probe needs macOS.")
-#endif
     }
 
     /// Claude Code stores a probe session under `projects/<folder path with dashes>`; with shared

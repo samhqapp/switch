@@ -1,12 +1,6 @@
 import Foundation
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
-#if canImport(Security)
 import Security
-#endif
 
 public enum DroidLoginError: LocalizedError, Equatable, Sendable {
     case needsKeychainAccess
@@ -32,7 +26,6 @@ public struct DroidLoginReader: Sendable {
         public init() {}
 
         public func key(interactive: Bool) throws -> Data {
-            #if canImport(Security)
             var query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: "Factory CLI",
@@ -45,9 +38,6 @@ public struct DroidLoginReader: Sendable {
             guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
                   let encoded = result as? Data else { throw DroidLoginError.needsKeychainAccess }
             return try DroidLoginReader.decodeKey(encoded)
-            #else
-            throw DroidLoginError.needsKeychainAccess
-            #endif
         }
     }
 

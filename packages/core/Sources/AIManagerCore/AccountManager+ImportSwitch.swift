@@ -1,10 +1,6 @@
 import Foundation
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
 extension AccountManager {
     public func discover(explicit: URL? = nil) async -> [DiscoveredSource] {

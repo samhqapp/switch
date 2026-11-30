@@ -1,12 +1,6 @@
 import CSQLite
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 /// Account store for every generic `ProviderSpec`. Mirrors `ClaudeCodeProfiles`: its own index,
 /// lock, default per provider, and pending sign-ins. `AccountManager.status()` merges it in.
@@ -29,7 +23,6 @@ struct ProviderAccountStore {
     private let paths: ManagerPaths
     private let fileManager: FileManager
     private let environment: [String: String]
-    private let os: ProviderOS
     private let specs: [ProviderSpec]
     private let lock: OperationLock
     private let encoder: JSONEncoder
@@ -37,11 +30,10 @@ struct ProviderAccountStore {
 
     init(paths: ManagerPaths, fileManager: FileManager = .default,
          environment: [String: String] = ProcessInfo.processInfo.environment,
-         specs: [ProviderSpec] = ProviderCatalog.all, os: ProviderOS = .current) throws {
+         specs: [ProviderSpec] = ProviderCatalog.all) throws {
         self.paths = paths
         self.fileManager = fileManager
         self.environment = environment
-        self.os = os
         self.specs = specs
         self.lock = try OperationLock(
             at: paths.applicationSupport.appending(path: "provider-accounts/accounts.lock"),
@@ -358,7 +350,6 @@ struct ProviderAccountStore {
     /// Prepares a private temp home and the command to run. The GUI opens it in Terminal.
     func startLogin(_ providerID: ProviderID, accountID: UUID? = nil) throws -> AccountLoginStart {
         guard let spec = spec(providerID), spec.style == .files,
-              spec.supportedOS.contains(os),
               let login = spec.login, let command = login.first else {
             throw AIManagerError.unsupportedSource("Provider \(providerID.rawValue) has no sign-in command.")
         }
@@ -368,14 +359,10 @@ struct ProviderAccountStore {
         try pruneStaleLogins()
         let session = AccountLoginSession(id: UUID(), providerID: providerID, createdAt: Date(), accountID: accountID)
         let home = loginHome(session.id)
-        let stagedEnvironment = ProviderPaths(home: home, env: environment.merging(spec.loginEnv) { _, new in new }, os: os)
-        var launch = ProviderPaths(home: home, env: stagedEnvironment.stagedEnvironment(), os: os)
+        let stagedEnvironment = ProviderPaths(home: home, env: environment.merging(spec.loginEnv) { _, new in new })
+        var launch = ProviderPaths(home: home, env: stagedEnvironment.stagedEnvironment())
         try lock.withLock {
             try CoreSupport.privateDirectory(home, fileManager: fileManager)
-            if os == .Windows {
-                try CoreSupport.privateDirectory(launch.roaming, fileManager: fileManager)
-                try CoreSupport.privateDirectory(launch.local, fileManager: fileManager)
-            }
             for file in spec.files {
                 guard let name = file.homeEnv else { continue }
                 guard CoreSupport.safeRelativePath(file.path) else { throw AIManagerError.unsafePath(file.path) }
@@ -392,7 +379,7 @@ struct ProviderAccountStore {
                 }
                 let directory: URL
                 if file.root == .gcloud {
-                    directory = ProviderPaths(home: home, env: [:], os: os).root(.gcloud)
+                    directory = ProviderPaths(home: home, env: [:]).root(.gcloud)
                 } else {
                     directory = parent.isEmpty ? home : home.appending(path: parent, directoryHint: .isDirectory)
                 }
@@ -624,15 +611,12 @@ struct ProviderAccountStore {
     }
 
     private func syncPaths(_ entries: [URL]) throws {
-        // WindowsFiles flushes private files and publishes them with MOVEFILE_WRITE_THROUGH.
-#if !os(Windows)
         for url in entries {
             let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
             guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
             defer { close(fd) }
             guard fsync(fd) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         }
-#endif
     }
 
     private func loadIndex() throws -> Index {
@@ -763,7 +747,7 @@ struct ProviderAccountStore {
     /// `home` is a temp sign-in home that mirrors the user home layout; nil means the real one.
     private func liveURL(_ file: LiveFile, home: URL?) throws -> URL {
         guard CoreSupport.safeRelativePath(file.path) else { throw AIManagerError.unsafePath(file.path) }
-        let resolver = ProviderPaths(home: home ?? paths.userHome, env: home == nil ? environment : [:], os: os)
+        let resolver = ProviderPaths(home: home ?? paths.userHome, env: home == nil ? environment : [:])
         let url: URL
         if let root = file.root {
             let subpath = file.rootSubpath ?? (file.path as NSString).lastPathComponent
@@ -868,7 +852,7 @@ struct ProviderAccountStore {
     private func validateFileRemoval(_ url: URL, file: LiveFile, home: URL?) throws {
         var root = home ?? paths.userHome
         if home == nil {
-            let resolver = ProviderPaths(home: paths.userHome, env: environment, os: os)
+            let resolver = ProviderPaths(home: paths.userHome, env: environment)
             if let providerRoot = file.root { root = resolver.root(providerRoot) }
             else if let name = file.homeEnv, let configured = resolver.override(name) { root = configured }
         }
@@ -898,13 +882,6 @@ struct ProviderAccountStore {
 
     /// Temp file in the same directory, then rename. Existing parent directories keep their mode.
     private func replaceFile(_ url: URL, with data: Data, mode: Int) throws {
-#if os(Windows)
-        // Owner-only whatever `mode` says; missing folders are created owner-only, existing ones keep their access.
-        let target = CoreSupport.canonical(url)
-        let directory = target.deletingLastPathComponent()
-        try CoreSupport.privateDirectory(directory, fileManager: fileManager, preserveExistingACL: true)
-        try WindowsFiles.writePrivate(data, to: target)
-#else
         let target = CoreSupport.canonical(url)
         let directory = target.deletingLastPathComponent()
         var createdParents: [URL] = []
@@ -927,7 +904,6 @@ struct ProviderAccountStore {
             try? fileManager.removeItem(at: temporary)
             throw error
         }
-#endif
     }
 
     // MARK: SQLite rows
@@ -979,9 +955,6 @@ struct ProviderAccountStore {
     }
 
     private func writeRows(_ url: URL, file: LiveFile, data: Data) throws {
-        if os != .macOS, file.root == .cursor || file.root == .kiro {
-            throw AIManagerError.unsupportedSource("Change accounts in the provider app. Switch can read this database on \(os.rawValue) but cannot safely change its login.")
-        }
         let url = url.resolvingSymlinksInPath()
         guard let table = file.sqliteTable, Self.isIdentifier(table) else {
             throw AIManagerError.unsafePath(file.path)

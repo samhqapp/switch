@@ -1,11 +1,5 @@
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public enum CleanupTool: String, Codable, CaseIterable, Sendable {
     case codex, claude, grok, droid, gemini, copilot, opencode
@@ -229,26 +223,16 @@ struct CleanupScanner {
 
     /// A running process starts from, or has an argument inside, this path.
     private func inUse(_ path: String) -> Bool {
-        #if os(Windows)
-        let ignoringCase = true // Windows paths ignore letter case: "C:/Users/A/.codex" is "c:/users/a/.codex".
-        #else
-        let ignoringCase = false
-        #endif
-        return processes.values.contains { Self.line($0, uses: path, ignoringCase: ignoringCase) }
+        return processes.values.contains { Self.line($0, uses: path) }
     }
 
     /// A process line starts from, or has an argument inside, `path`.
-    static func line(_ line: String, uses path: String, ignoringCase: Bool) -> Bool {
-        let (line, path) = ignoringCase ? (line.lowercased(), path.lowercased()) : (line, path)
+    static func line(_ line: String, uses path: String) -> Bool {
         return line == path || line.hasPrefix(path + "/") || line.contains(path + "/") || line.contains(path + " ") || line.hasSuffix(path)
     }
 
     static func modified(_ info: stat) -> Double {
-        #if canImport(Darwin)
         return Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-        #else
-        return Double(info.st_mtim.tv_sec) + Double(info.st_mtim.tv_nsec) / 1e9
-        #endif
     }
 
     /// `progress` gets the categories, items, and bytes found so far after each category.
@@ -270,7 +254,6 @@ struct CleanupScanner {
         let oldVersions = "Older copies of the tool. The current version stays."
         let imagesTitle = "Pasted images in old conversations"
         let imagesDetail = "Removes pasted screenshots from old chats. The text stays and chats still open."
-        let mac = ProviderOS.current == .macOS
         switch source.tool {
         case .codex:
             let sessions = try codexSessions()
@@ -287,7 +270,7 @@ struct CleanupScanner {
             add("logs", "Logs and temp files", logs, preselected: true, try children(["log", ".tmp"]))
             add("caches", "Caches", caches, preselected: true,
                 try children(["cache", "shell_snapshots"])
-                + (mac ? whole(["Library/Caches/com.openai.codex", "Library/Caches/Codex"], root: 1) : []))
+                + whole(["Library/Caches/com.openai.codex", "Library/Caches/Codex"], root: 1))
             add("versions", "Old app versions", oldVersions, preselected: true, ageBased: false,
                 try oldReleases("packages/standalone/releases", current: "packages/standalone/current", label: "Standalone")
                 + oldReleases("packages/app-server-daemon/releases", current: "packages/app-server-daemon/current", label: "App server"))
@@ -306,18 +289,16 @@ struct CleanupScanner {
             add("caches", "Caches", caches, preselected: true,
                 try children(["cache", "paste-cache", "image-cache", "session-env", "shell-snapshots"])
                 + children(profileDirectories(["cache", "paste-cache", "image-cache", "session-env", "shell-snapshots"]), root: 1)
-                + (mac ? whole(["Library/Caches/claude-cli-nodejs", "Library/Caches/com.anthropic.claudefordesktop"], root: 1) : []))
+                + whole(["Library/Caches/claude-cli-nodejs", "Library/Caches/com.anthropic.claudefordesktop"], root: 1))
             add("backups", "Old config backups", "Copies of the settings file. The five newest stay.", preselected: true,
                 try children(["backups"], keepNewest: 5) + children(profileDirectories(["backups"]), root: 1, keepNewest: 5))
             add("file-history", "File history", "Copies of files from before each edit. Removing them turns off rewind for old chats.",
                 risk: .caution, try children(["file-history"]))
             add("versions", "Old app versions", oldVersions, preselected: true, ageBased: false,
                 try oldReleases(".local/share/claude/versions", current: ".local/bin/claude", label: "Claude Code", root: 1)
-                + (mac ? oldReleases("Library/Application Support/Claude/claude-code", current: nil, label: "Claude app", root: 1) : []))
-            if mac {
-                add("claude-vm", "Claude app VM", "Runs Claude Code inside the Claude app. The app downloads it again when needed.",
-                    ageBased: false, try claudeVM())
-            }
+                + oldReleases("Library/Application Support/Claude/claude-code", current: nil, label: "Claude app", root: 1))
+            add("claude-vm", "Claude app VM", "Runs Claude Code inside the Claude app. The app downloads it again when needed.",
+                ageBased: false, try claudeVM())
             add("history", "Prompt history", "The prompts you typed. Removing it clears the up-arrow history.",
                 risk: .caution, whole(["history.jsonl"]))
         case .grok:
@@ -342,7 +323,7 @@ struct CleanupScanner {
                 risk: .caution, try folderSessions("session-state", encoded: false))
             add("logs", "Logs", logs, preselected: true, try children(["logs"]))
             add("caches", "Caches", caches, preselected: true,
-                try children(["plugin-data"]) + (mac ? whole(["Library/Caches/copilot"], root: 1) : []))
+                try children(["plugin-data"]) + whole(["Library/Caches/copilot"], root: 1))
         case .opencode:
             let providerPaths = ProviderPaths(home: source.userHome, env: ProcessInfo.processInfo.environment)
             let cache = CoreSupport.canonical(providerPaths.xdg("XDG_CACHE_HOME", fallback: ".cache").appending(path: "opencode"))
@@ -772,19 +753,11 @@ enum ToolWriterProbe {
     private static func openPaths(tool: CleanupTool) -> (paths: [URL], unknown: Bool) {
         var unknown = false
         var paths: [URL] = []
-        #if os(Windows)
-        // No pgrep: the Toolhelp snapshot names each program ("codex.exe"). No snapshot leaves the state unknown.
-        guard let running = WindowsProcesses.snapshot() else { return ([], true) }
-        #endif
         for name in processNames(tool) {
-            #if os(Windows)
-            let pids = running.filter { programMatches($0.name, name) }.map(\.pid)
-            #else
             guard let (status, data) = run("/usr/bin/pgrep", ["-x", name]) else { unknown = true; continue }
             if status == 1 { continue }
             guard status == 0, let text = String(data: data, encoding: .utf8) else { unknown = true; continue }
             let pids = text.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
-            #endif
             for pid in pids {
                 do { paths += try CodexWriterProbe.openPaths(pid: pid) }
                 catch {
@@ -796,12 +769,6 @@ enum ToolWriterProbe {
         return (paths, unknown)
     }
 
-    /// A Windows program file name ("Codex.EXE") names the tool `name` ("codex"), like `pgrep -x`.
-    static func programMatches(_ program: String, _ name: String) -> Bool {
-        let lower = program.lowercased()
-        return lower == name || lower == name + ".exe"
-    }
-
     fileprivate static func run(_ executable: String, _ arguments: [String]) -> (Int32, Data)? {
         let process = Process()
         let pipe = Pipe()
@@ -809,7 +776,7 @@ enum ToolWriterProbe {
         process.arguments = arguments
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        do { try ChildProcess.run(process) } catch { return nil }
+        do { try process.run() } catch { return nil }
         let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
         process.waitUntilExit()
         return (process.terminationStatus, data)
@@ -819,10 +786,6 @@ enum ToolWriterProbe {
 /// What is running now: each program's real path (links resolved) and each full command line.
 enum RunningProcesses {
     static func snapshot() -> [String] {
-        #if os(Windows)
-        // No ps: each readable process's command line, from the process itself.
-        return WindowsProcesses.list().flatMap { lines(argv: $0.argv) }
-        #else
         var lines: [String] = []
         if let (status, data) = ToolWriterProbe.run("/bin/ps", ["-axww", "-o", "comm="]), status == 0 {
             for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
@@ -835,13 +798,5 @@ enum RunningProcesses {
             lines += String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
         }
         return lines
-        #endif
-    }
-
-    /// A Windows command line as the program and the whole line, with "\" as "/" so the "/" path checks match.
-    static func lines(argv: [String]) -> [String] {
-        let slashed = argv.map { $0.replacingOccurrences(of: "\\", with: "/") }
-        guard let program = slashed.first else { return [] }
-        return [program, slashed.joined(separator: " ")]
     }
 }

@@ -1,18 +1,8 @@
 import Foundation
 import XCTest
 @testable import AIManagerCore
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 final class DroidAccountTests: XCTestCase {
     private var root: URL!
@@ -205,12 +195,7 @@ final class DroidAccountTests: XCTestCase {
     func testLiveHomeImportPrefersBundledDroidButStagingKeepsResolved() async throws {
         try doctor("s***@gmail.com")
         let bundled = root.appending(path: "bundled-droid")
-#if os(Windows)
-        // TestCLI's runnable launcher; the script itself (what the invocation file records) is not an executable.
-        paths.droidBundledExecutable = root.appending(path: "bundled-droid.cmd")
-#else
         paths.droidBundledExecutable = bundled
-#endif
         let manager = try manager()
         let account = try await manager.importDroidAccount(name: "Personal")
         func executable() throws -> String { String(try String(contentsOf: root.appending(path: "doctor-invocation"), encoding: .utf8).split(separator: "\n")[2]) }
@@ -709,7 +694,6 @@ final class DroidAccountTests: XCTestCase {
 
         XCTAssertEqual(try Data(contentsOf: outside), outsideBytes)
         XCTAssertEqual(try Data(contentsOf: live), before)
-#if !os(Windows) // Windows has no FIFOs
         try fm.removeItem(at: state)
         XCTAssertEqual(mkfifo(state.path, mode_t(0o600)), 0)
         do { _ = try await manager.refreshDroidConversationBinding(); XCTFail("Expected a FIFO state file to fail without waiting for a writer") }
@@ -717,7 +701,6 @@ final class DroidAccountTests: XCTestCase {
             guard case .unsafePath = error else { return XCTFail("Unexpected error: \(error)") }
         }
         XCTAssertEqual(try Data(contentsOf: live), before)
-#endif
     }
 
     func testConversationStateFailureAfterAuthCommitStillReportsTheSelectedAccount() async throws {

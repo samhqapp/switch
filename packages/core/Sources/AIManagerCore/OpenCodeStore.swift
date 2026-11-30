@@ -1,12 +1,6 @@
 import CSQLite
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 /// OpenCode's JSON store and its SQLite successors share session identities.
 enum OpenCodeStore {

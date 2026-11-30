@@ -10,13 +10,8 @@ cat > "$work/cli/ai-manager" <<'SH'
 echo "Switch ${FIXTURE_VERSION:-3.9.1}"
 SH
 chmod +x "$work/cli/ai-manager"
-printf 'license\n' > "$work/cli/SWIFT-LICENSE.txt"
-# Mac only for now (owner, 2026-11-30)
-# for platform in darwin-arm64 linux-x86_64 linux-aarch64; do
-for platform in darwin-arm64; do
-  printf 'bundled runtime %s\n' "$platform" > "$work/cli/libswiftCore.so"
-  tar -czf "$work/assets/Switch-cli-v3.9.1-$platform.tar.gz" -C "$work/cli" ai-manager libswiftCore.so SWIFT-LICENSE.txt
-done
+printf 'license\n' > "$work/cli/LICENSE"
+tar -czf "$work/assets/Switch-cli-v3.9.1-darwin-arm64.tar.gz" -C "$work/cli" ai-manager LICENSE
 printf 'fixture app\n' > "$work/app/Switch.app/Contents/Info.plist"
 (cd "$work/app" && zip -qr "$work/assets/Switch-v3.10.0-mac-arm64.zip" Switch.app)
 (cd "$work/assets" && shasum -a 256 Switch-cli-*.tar.gz > checksums.txt && shasum -a 256 Switch-v3.10.0-mac-arm64.zip > checksums-v3.10.0.txt)
@@ -36,11 +31,6 @@ cat > "$work/mock/uname" <<'SH'
 #!/bin/sh
 case "$1" in -s) echo "$OS";; -m) echo "$ARCH";; esac
 SH
-# cat > "$work/mock/getconf" <<'SH'
-# #!/bin/sh
-# [ "${FAIL_GETCONF:-0}" = 0 ] || exit 1
-# echo "glibc ${GLIBC:-2.39}"
-# SH
 cat > "$work/mock/sw_vers" <<'SH'
 #!/bin/sh
 echo 14.0
@@ -80,10 +70,6 @@ reject() { if run; then printf 'Unexpected installer success\n' >&2; exit 1; fi;
 
 run
 test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
-# test "$(cat "$HOME/.local/share/switch/cli/3.9.1/libswiftCore.so")" = 'bundled runtime linux-x86_64'
-# export GLIBC=2.38
-# run
-# unset GLIBC
 printf '#!/bin/sh\necho stale\n' > "$work/mock/switch"
 chmod +x "$work/mock/switch"
 export PATH="$PATH:$HOME/.local/bin"
@@ -99,15 +85,6 @@ unset BAD_CHECKSUM
 export FIXTURE_VERSION=0.0.0
 reject
 unset FIXTURE_VERSION
-# export GLIBC=2.37
-# reject
-# unset GLIBC
-# export GLIBC=invalid
-# reject
-# unset GLIBC
-# export FAIL_GETCONF=1
-# reject
-# unset FAIL_GETCONF
 export FAIL_DOWNLOAD=1
 reject
 unset FAIL_DOWNLOAD
@@ -121,36 +98,10 @@ reject
 test ! -e "$HOME/.local"
 unset BAD_CHECKSUM
 
-# for arch in aarch64 arm64; do
-#   export HOME="$work/linux-$arch-home" OS=Linux ARCH="$arch"
-#   export GLIBC=2.38
-#   mkdir -p "$HOME"
-#   run
-#   test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
-#   test "$(cat "$HOME/.local/share/switch/cli/3.9.1/libswiftCore.so")" = 'bundled runtime linux-aarch64'
-#   run
-#   export BAD_CHECKSUM=1
-#   reject
-#   unset BAD_CHECKSUM
-#   export FIXTURE_VERSION=0.0.0
-#   reject
-#   unset FIXTURE_VERSION
-#   export GLIBC=2.37
-#   reject
-#   unset GLIBC
-#   export GLIBC=invalid
-#   reject
-#   unset GLIBC
-#   export FAIL_GETCONF=1
-#   reject
-#   unset FAIL_GETCONF
-#   test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
-# done
-
 export OS=Linux
 for ARCH in x86_64 aarch64 arm64 riscv64; do
   reject
-  grep -Fxq 'Switch: Switch supports Apple Silicon Macs only for now.' "$work/output"
+  grep -Fxq 'Switch: Switch supports Apple silicon Macs only.' "$work/output"
   test ! -e "$HOME/.local"
 done
 

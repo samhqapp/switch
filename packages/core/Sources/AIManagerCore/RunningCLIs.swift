@@ -200,18 +200,8 @@ public enum RunningCLIs {
     }
 
     static func interactiveTool(argv: [String]) -> CLITool? {
-#if os(Windows)
-        // "C:\nodejs\node.exe" "C:\npm\node_modules\@openai\codex\bin\codex.js": compare names without the extension.
-        let args = argv.map { $0.replacingOccurrences(of: "\\", with: "/") }
-        func base(_ path: String) -> String {
-            let name = URL(fileURLWithPath: path).lastPathComponent
-            let lowered = name.lowercased()
-            return [".exe", ".cmd", ".js"].first(where: lowered.hasSuffix).map { String(name.dropLast($0.count)) } ?? name
-        }
-#else
         let args = argv
         func base(_ path: String) -> String { URL(fileURLWithPath: path).lastPathComponent }
-#endif
         guard let first = args.first else { return nil }
         var program = first
         var rest = Array(args.dropFirst())
@@ -262,11 +252,6 @@ public enum RunningCLIs {
 
     /// Each process id with its command line and arguments; with `requireTTY`, only processes that have a terminal.
     private static func processes(requireTTY: Bool) -> [(pid: Int32, command: String, argv: [String])] {
-#if os(Windows)
-        // shortcut: Windows has no tty to read, so `requireTTY` keeps every process; the tool and session checks
-        // that follow still drop helpers and print-and-exit runs.
-        return WindowsProcesses.list().map { ($0.pid, $0.argv.joined(separator: " "), $0.argv) }
-#else
         run("/bin/ps", ["-axww", "-o", "pid=,tty=,command="]).split(separator: "\n").compactMap { row in
             let parts = row.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
             guard parts.count == 3, let pid = Int32(parts[0]) else { return nil }
@@ -274,7 +259,6 @@ public enum RunningCLIs {
             let command = String(parts[2]).trimmingCharacters(in: .whitespaces)
             return (pid, command, command.split(separator: " ").map(String.init))
         }
-#endif
     }
 
     /// Codex keeps its rollout open; its first line holds the session id and cwd.
@@ -382,33 +366,6 @@ public enum RunningCLIs {
 
     /// The exact argv and environment of a process of this user; nil when unreadable.
     static func procArgs(pid: Int32) -> (argv: [String], env: [String])? {
-        #if os(Linux)
-        guard pid > 0 else { return nil }
-        let directory = URL(fileURLWithPath: "/proc/\(pid)")
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: directory.path),
-              (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else { return nil }
-        func strings(_ name: String) -> [String]? {
-            guard let handle = try? FileHandle(forReadingFrom: directory.appending(path: name)) else { return nil }
-            defer { try? handle.close() }
-            var bytes = Data()
-            do {
-                while let part = try handle.read(upToCount: 65_536), !part.isEmpty {
-                    bytes.append(part)
-                    guard bytes.count <= 2_097_152 else { return nil }
-                }
-            } catch { return nil }
-            if bytes.isEmpty { return [] }
-            guard bytes.last == 0 else { return nil }
-            return bytes.dropLast().split(separator: 0, omittingEmptySubsequences: false)
-                .map { String(decoding: $0, as: UTF8.self) }
-        }
-        guard let argv = strings("cmdline"), !argv.isEmpty, let env = strings("environ") else { return nil }
-        return (argv, env)
-        #elseif os(Windows)
-        guard let argv = WindowsProcesses.arguments(pid: pid), !argv.isEmpty,
-              let env = WindowsProcesses.environment(pid: pid) else { return nil }
-        return (argv, env)
-        #else
         var limit: Int32 = 0
         var limitSize = MemoryLayout<Int32>.size
         var maxMib: [Int32] = [CTL_KERN, KERN_ARGMAX]
@@ -418,7 +375,6 @@ public enum RunningCLIs {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
         return parseProcArgs(Array(buffer[..<size]))
-        #endif
     }
 
     // MARK: Waiting, stopping, reopening
@@ -469,14 +425,10 @@ public enum RunningCLIs {
 
     /// The command line of a live process; nil when it is gone or a zombie.
     static func commandLine(pid: Int32) -> String? {
-#if os(Windows)
-        return WindowsProcesses.arguments(pid: pid)?.joined(separator: " ")
-#else
         let text = run("/bin/ps", ["-ww", "-p", String(pid), "-o", "stat=,command="])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let space = text.firstIndex(of: " "), !text[..<space].hasPrefix("Z") else { return nil }
         return String(text[text.index(after: space)...]).trimmingCharacters(in: .whitespaces)
-#endif
     }
 
     private static func run(_ path: String, _ arguments: [String]) -> String {
@@ -486,7 +438,7 @@ public enum RunningCLIs {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        do { try ChildProcess.run(process) } catch { return "" }
+        do { try process.run() } catch { return "" }
         // End of output means the command exited. No waitUntilExit: its run loop can stall under load.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         return String(decoding: data, as: UTF8.self)

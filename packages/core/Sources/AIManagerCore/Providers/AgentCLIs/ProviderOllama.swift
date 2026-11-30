@@ -1,9 +1,5 @@
 import Foundation
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
 extension ProviderCatalog {
     private static let ollamaKey = LiveFile(".ollama/id_ed25519")

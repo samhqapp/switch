@@ -384,7 +384,7 @@ public actor ChatHistoryIndex {
     private struct ThreadMetadataSignature: Sendable, Equatable {
         let database: FileSignature?
         let writeAheadLog: FileSignature?
-        /// SQLite's file change counter: two writes inside one clock tick (about 16 ms on Windows) keep the size
+        /// SQLite's file change counter: two writes inside one clock tick keep the size
         /// and the modification time, but each committed write moves this counter.
         let changeCounter: Data?
     }

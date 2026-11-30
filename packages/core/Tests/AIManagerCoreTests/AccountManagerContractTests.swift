@@ -3,19 +3,9 @@ import Foundation
 import XCTest
 @testable import AIManagerCore
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
 final class AccountManagerContractTests: XCTestCase {
     private var root: URL!
@@ -559,7 +549,6 @@ final class AccountManagerContractTests: XCTestCase {
             writerCheck: { _ in .inactive },
             faultInjector: { point in
                 guard point == .afterProcessStart else { return }
-                // A typed mode: on Windows the CRT overlay also has `open`, and only the shim takes a `mode_t`.
                 let descriptor = open(lockPath, O_RDWR | O_CLOEXEC, mode_t(0))
                 guard descriptor >= 0 else {
                     throw AIManagerError.operationFailed("Could not inspect the launch lock.")

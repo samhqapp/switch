@@ -256,9 +256,9 @@ enum DemoData {
             project: "/Projects/Switch", minutesAgo: 8, messages: 10, tokens: 15_200,
             appSource: .app, model: "gpt-6.2-sol"),
         chatThread(
-            id: "demo-chat-linux", threadID: "019f4b6d-linux",
-            title: "Verify the Linux release matrix",
-            preview: "Both ARM64 and AMD64 passed in clean read-only containers.",
+            id: "demo-chat-release", threadID: "019f4b6d-release",
+            title: "Verify the Mac release build",
+            preview: "The Mac app and CLI passed their release checks.",
             project: "/Projects/Switch", minutesAgo: 74, messages: 3, appSource: .cli, model: "gpt-6.2-sol"),
         chatThread(
             id: "demo-chat-claude-history", threadID: "5b0e2c1a-history",
@@ -306,11 +306,11 @@ enum DemoData {
                 (.user, "Check scrolling over the message and code blocks too."),
                 (.assistant, "The source rows now stay aligned and the review step is ready."),
             ]
-        case "demo-chat-linux":
+        case "demo-chat-release":
             copy = [
-                (.user, "Run the core and CLI checks on both Linux architectures."),
-                (.assistant, "The read-only ARM64 container passed."),
-                (.assistant, "Both ARM64 and AMD64 passed in clean read-only containers."),
+                (.user, "Run the Mac release checks for the app and CLI."),
+                (.assistant, "The signed Mac app passed verification."),
+                (.assistant, "The Mac app and CLI passed their release checks."),
             ]
         case "demo-chat-claude-history":
             copy = [
@@ -438,7 +438,7 @@ enum DemoData {
     /// Codex ones have transcripts in the demo library, the rest were "removed".
     static func usageDay(_ day: String, points: [UsageHistoryPoint]) -> OverviewDayInput {
         let dayPoints = points.filter { $0.day == day }
-        let library = ["019f4b6d-accounts", "019f4b6d-linux"]
+        let library = ["019f4b6d-accounts", "019f4b6d-release"]
         let base = Double((OverviewDay.epoch(day) ?? 0) * 86_400)
         var codex = 0
         let sessions: [UsageDaySession] = dayPoints.filter { $0.project != nil && $0.tokens > 0 }.enumerated().map { index, point in

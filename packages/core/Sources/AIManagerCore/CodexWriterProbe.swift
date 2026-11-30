@@ -1,25 +1,10 @@
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 /// Uses Codex's lifetime arg0 lock, never process environments or credential contents.
 enum CodexWriterProbe {
     static func check(home: URL) -> WriterState {
-#if os(Windows)
-        // The native Codex program is "codex.exe" or, under npm, "codex-<target>.exe" started by node.
-        guard let processes = WindowsProcesses.snapshot() else { return .unknown }
-        let pids = processes.filter {
-            let name = $0.name.lowercased()
-            return name == "codex.exe" || (name.hasPrefix("codex-") && name.hasSuffix(".exe"))
-        }.map(\.pid)
-        return pids.isEmpty ? .inactive : check(home: home, pids: pids)
-#else
         do {
             let (status, data) = try output("/usr/bin/pgrep", ["-x", "codex"])
             if status == 1, data.isEmpty { return .inactive }
@@ -29,7 +14,6 @@ enum CodexWriterProbe {
             guard !pids.isEmpty, pids.count == tokens.count else { return .unknown }
             return check(home: home, pids: pids)
         } catch { return .unknown }
-#endif
     }
 
     static func check(home: URL, pids: [Int32]) -> WriterState {
@@ -84,7 +68,6 @@ enum CodexWriterProbe {
     }
 
     static func openPaths(pid: Int32) throws -> [URL] {
-#if canImport(Darwin)
         let (status, data) = try output("/usr/sbin/lsof", ["-n", "-P", "-a", "-p", String(pid), "-F0n"])
         guard status == 0 else { throw probeError() }
         return data.split(separator: 0).compactMap { field in
@@ -92,26 +75,6 @@ enum CodexWriterProbe {
                   isAbsolutePath(path) else { return nil }
             return URL(fileURLWithPath: path)
         }
-#elseif os(Windows)
-        return try WindowsProcesses.openPaths(pid: pid)
-#else
-        let root = URL(fileURLWithPath: "/proc/\(pid)/fd")
-        let entries = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-            + [URL(fileURLWithPath: "/proc/\(pid)/cwd")]
-        return try entries
-            .compactMap { entry in
-                do {
-                    let path = try FileManager.default.destinationOfSymbolicLink(atPath: entry.path)
-                    guard isAbsolutePath(path), !path.hasSuffix(" (deleted)") else { return nil }
-                    return URL(fileURLWithPath: path)
-                } catch {
-                    // Descriptors may close during enumeration. Permission failures are unknown.
-                    var info = stat()
-                    if lstat(entry.path, &info) != 0, errno == ENOENT { return nil }
-                    throw error
-                }
-            }
-#endif
     }
 
     private static func output(_ executable: String, _ arguments: [String]) throws -> (Int32, Data) {
@@ -121,7 +84,7 @@ enum CodexWriterProbe {
         process.arguments = arguments
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        try ChildProcess.run(process)
+        try process.run()
         var data = Data()
         do {
             while let chunk = try pipe.fileHandleForReading.read(upToCount: 64 * 1_024), !chunk.isEmpty {

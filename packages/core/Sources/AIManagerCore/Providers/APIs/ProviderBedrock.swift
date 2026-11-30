@@ -1,9 +1,5 @@
 import Foundation
-#if canImport(CryptoKit)
 import CryptoKit
-#else
-import Crypto
-#endif
 
 extension ProviderCatalog {
     // Cost Explorer is a global service served from us-east-1, so no region field is needed.

@@ -1,13 +1,7 @@
 import CSQLite
 import Foundation
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 public struct CodexUsageStatisticsCachePolicy: Sendable, Equatable {
     public let retention: TimeInterval

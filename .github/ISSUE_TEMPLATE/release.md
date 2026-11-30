@@ -14,22 +14,15 @@ Version: X.Y.Z  ·  Milestone: X.Y.Z
       `packages/core/Sources/AIManagerCore/BuildInfo.swift` (check with
       `git grep -n '<old version>'`; the app's `Info.plist` version comes from the release script)
 - [ ] Notes added to `docs/release-notes.md`
-<!-- Mac only for now (owner, 2026-11-30)
-- [ ] Swift core suite passes on oci1 (`flock /mnt/sdb/data/switch/build.lock`)
--->
 - [ ] Mac gates pass: `scripts/check-native.sh`, `scripts/check-mac-gui-contract.sh`,
       `scripts/check-mac-gui-production.sh`, `scripts/check-mac-gui-lint.sh`
-- [ ] CLI checks pass: `scripts/check-npm-tui.sh`, `scripts/check-installer.sh`<!-- Mac only for now (owner, 2026-11-30): `scripts/check-linux.sh` -->
+- [ ] CLI checks pass: `scripts/check-npm-tui.sh`, `scripts/check-installer.sh`
 - [ ] `scripts/check-release-readiness.sh` passes
 
 ## Ship
 
 - [ ] `scripts/release-macos.sh --notarized vX.Y.Z` (or `--xcode`): signed, notarized,
       tag, and GitHub Release with ZIP, DMG, and checksums
-<!-- Mac only for now (owner, 2026-11-30)
-- [ ] Linux CLI archives under `cli-vX.Y.Z` (each built on its own CPU architecture), when they ship
-- [ ] Windows package, when it ships
--->
 - [ ] npm: `scripts/prepare-npm-tui.sh`, publish `@smdl/switch@X.Y.Z`, then `npm view @smdl/switch version`
 - [ ] GitHub Release notes copied from `docs/release-notes.md`
 

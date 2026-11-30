@@ -1,13 +1,7 @@
 import Foundation
 import XCTest
 @testable import AIManagerCore
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 final class DroidSessionBindingTests: XCTestCase {
     private let fm = FileManager.default
@@ -27,11 +21,7 @@ final class DroidSessionBindingTests: XCTestCase {
         let before = try Data(contentsOf: path)
         try CoreSupport.privateDirectory(state, fileManager: fm)
         let journal = state.appending(path: "pending.json")
-#if os(Windows)
-        throw XCTSkip("Windows has no FIFOs.")
-#else
         XCTAssertEqual(mkfifo(journal.path, mode_t(0o600)), 0)
-#endif
 
         XCTAssertThrowsError(try bind())
 
@@ -75,23 +65,14 @@ final class DroidSessionBindingTests: XCTestCase {
         try settingsBytes.write(to: settings)
         let modified = Date(timeIntervalSince1970: 1_700_000_000)
         try fm.setAttributes([.posixPermissions: 0o640, .modificationDate: modified], ofItemAtPath: path.path)
-        #if os(macOS)
         let created = try fm.attributesOfItem(atPath: path.path)[.creationDate] as? Date
-        #endif
         XCTAssertEqual(try bind(), .init(updatedCount: 1))
         XCTAssertEqual(try Data(contentsOf: path), Data(String(decoding: before, as: UTF8.self)
             .replacingOccurrences(of: "\"source\"", with: "\"target\"").utf8))
         XCTAssertEqual(try Data(contentsOf: settings), settingsBytes)
-        #if os(Windows)
-        // Windows has no group bits to keep: the rewritten session is owner-only.
-        XCTAssertEqual(try XCTUnwrap(fm.attributesOfItem(atPath: path.path)[.posixPermissions] as? Int) & 0o077, 0)
-        #else
         XCTAssertEqual(try fm.attributesOfItem(atPath: path.path)[.posixPermissions] as? Int, 0o640)
-        #endif
         XCTAssertEqual(try fm.attributesOfItem(atPath: path.path)[.modificationDate] as? Date, modified)
-        #if os(macOS)
         XCTAssertEqual(try fm.attributesOfItem(atPath: path.path)[.creationDate] as? Date, created)
-        #endif
         XCTAssertEqual(try bind(), .init(unchangedCount: 1))
         XCTAssertEqual(try bind("source"), .init(updatedCount: 1))
         XCTAssertEqual(try Data(contentsOf: path), before)

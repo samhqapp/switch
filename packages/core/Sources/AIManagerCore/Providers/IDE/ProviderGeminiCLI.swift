@@ -137,17 +137,11 @@ enum GeminiCLIUsage {
             return client
         }
         var roots: [String] = []
-        if paths.os == .Windows {
-            roots.append(paths.windowsNPMPrefix.appending(path: "node_modules/@google/gemini-cli").path)
-        }
         let bins = executableCandidates(named: "gemini", environment: env)
             + ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin", "\(home)/.bun/bin", "\(home)/.local/bin"]
                 .map { URL(fileURLWithPath: $0).appendingPathComponent("gemini") }
         for candidate in bins where paths.allowsRead(candidate) {
             let bin = candidate.resolvingSymlinksInPath()
-            if paths.os == .Windows {
-                roots.append(candidate.deletingLastPathComponent().appending(path: "node_modules/@google/gemini-cli").path)
-            }
             if FileManager.default.fileExists(atPath: bin.path), let root = packageRoot(above: bin) { roots.append(root) }
         }
         for prefix in ["/opt/homebrew", "/usr/local", "\(home)/.npm-global"] {

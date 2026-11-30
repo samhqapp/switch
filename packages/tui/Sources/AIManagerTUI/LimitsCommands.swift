@@ -2,13 +2,7 @@ import Foundation
 import AIManagerCore
 import SwitchAppModel
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 // Non-interactive commands for generic provider accounts: usage, guard, add, import.
 // Usage values come only from the provider; a missing value stays missing.

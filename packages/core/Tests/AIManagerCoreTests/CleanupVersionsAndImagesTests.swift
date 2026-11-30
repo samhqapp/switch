@@ -1,8 +1,6 @@
 import Foundation
 import XCTest
-#if canImport(ImageIO)
 import ImageIO
-#endif
 @testable import AIManagerCore
 
 /// Cleanup: old app versions, the Claude app VM, pasted images, and the single Claude Code source.
@@ -74,7 +72,7 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
         // The running program is named by its link; the scan resolves it, so list the real path too.
         let runningReal = CoreSupport.canonical(user.appending(path: ".local/share/claude/versions/2.1.10")).path
         let versions = try XCTUnwrap(category(try scan(.claude, home: claude, processes: [running, runningReal]), "versions"))
-        let desktop = ProviderOS.current == .macOS ? ["Claude app 2.1.2", "Claude app 2.1.9"] : []
+        let desktop = ["Claude app 2.1.2", "Claude app 2.1.9"]
         XCTAssertEqual(versions.selectable.map(\.title).sorted(), ["Claude Code 2.1.11", "Claude Code 2.1.9"] + desktop)
         XCTAssertEqual(versions.protectedItems.map(\.title), ["Claude Code 2.1.10"])
     }
@@ -84,10 +82,6 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
         try CoreSupport.privateDirectory(claude, fileManager: files)
         try put(user, "Library/Application Support/Claude/claude-code-vm/2.1.246/disk", "vm", age: longAgo)
         let vm = category(try scan(.claude, home: claude), "claude-vm")
-        guard ProviderOS.current == .macOS else {
-            XCTAssertNil(vm)
-            return
-        }
         let idle = try XCTUnwrap(vm)
         XCTAssertFalse(idle.preselected)
         XCTAssertFalse(idle.ageBased)
@@ -171,12 +165,10 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
 
     func testTinyPictureIsAValidPNG() throws {
         let data = try XCTUnwrap(Data(base64Encoded: ImageStripper.tinyPNG))
-        #if canImport(ImageIO)
         let image = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
         let size = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any])
         XCTAssertEqual(size[kCGImagePropertyPixelWidth] as? Int, 1)
         XCTAssertEqual(size[kCGImagePropertyPixelHeight] as? Int, 1)
-        #endif
         XCTAssertEqual(Array(data.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
     }
 
@@ -188,9 +180,7 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
         let before = try Data(contentsOf: transcript)
         var written = stat()
         XCTAssertEqual(lstat(transcript.path, &written), 0)
-#if !os(Windows)
-        XCTAssertEqual(written.st_mode & 0o7777, 0o640) // Windows reports only owner-only (0o600) or shared (0o666)
-#endif
+        XCTAssertEqual(written.st_mode & 0o7777, 0o640)
         let found = try scan(.codex, home: codex)
         let images = try XCTUnwrap(category(found, "images"))
         XCTAssertFalse(images.preselected)

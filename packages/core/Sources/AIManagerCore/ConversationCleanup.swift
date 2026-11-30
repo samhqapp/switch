@@ -1,11 +1,5 @@
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 /// One removable thing: a transcript with its companions, a log, a cache folder, an old version.
 /// `root` 0 is the source home; 1 is the user home (for example `~/Library/Caches`).

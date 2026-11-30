@@ -223,15 +223,11 @@ public actor ClaudePricingSource {
     }
 
     private func store(_ data: Data) {
-#if os(Windows)
-        try? CoreSupport.atomicWrite(data, to: cacheURL, fileManager: .default)
-#else
         try? FileManager.default.createDirectory(
             at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
         guard (try? data.write(to: cacheURL, options: .atomic)) != nil else { return }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
-#endif
     }
 }
 

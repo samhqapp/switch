@@ -1,11 +1,5 @@
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 
 /// Swaps the inline base64 pictures of a transcript (`.jsonl`) for a 1x1 PNG. Only the picture bytes change,
 /// so every line still parses and the chat still resumes. Byte search, not JSON parsing: the rest of each
@@ -163,16 +157,7 @@ enum ImageStripper {
     static func rewrite(_ source: URL, to temporary: URL) throws -> Int64 {
         var info = stat()
         guard lstat(source.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw AIManagerError.sourceChanged }
-        #if os(Windows)
-        // An owner-only chat gets an owner-only copy before the first byte is written; any other chat's copy
-        // inherits the access of the folder it shares with the chat. No access change happens after a write.
-        let ownerOnly = info.st_mode & 0o077 == 0
-        if ownerOnly { try WindowsFiles.createEmptyPrivateFile(temporary) }
-        let created = ownerOnly
-            || FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        #else
         let created = FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        #endif
         guard created else { throw AIManagerError.operationFailed("Cleanup could not write next to the chat.") }
         do {
             let output = try FileHandle(forWritingTo: temporary)
@@ -180,19 +165,9 @@ enum ImageStripper {
             let saved = try run(source, output: output)
             afterWrite?(temporary)
             try output.synchronize()
-            #if os(Windows)
-            guard WindowsFiles.setTimes(output._handle, access: info.st_atim, modified: info.st_mtim) else {
-                throw AIManagerError.sourceChanged
-            }
-            #else
             guard fchmod(output.fileDescriptor, info.st_mode & 0o7777) == 0 else { throw AIManagerError.sourceChanged }
-            #if canImport(Darwin)
             var times = [info.st_atimespec, info.st_mtimespec]
-            #else
-            var times = [info.st_atim, info.st_mtim]
-            #endif
             guard futimens(output.fileDescriptor, &times) == 0 else { throw AIManagerError.sourceChanged }
-            #endif
             return saved
         } catch {
             try? FileManager.default.removeItem(at: temporary)

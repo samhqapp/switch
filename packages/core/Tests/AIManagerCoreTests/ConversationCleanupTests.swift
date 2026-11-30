@@ -53,48 +53,6 @@ final class ConversationCleanupTests: XCTestCase {
         XCTAssertEqual(items.count, 100)
     }
 
-    #if os(Linux) || os(Windows)
-    func testToolWriterProbeFindsRunningToolInItsHome() throws {
-        #if os(Windows)
-        let executable = root.appending(path: "grok.exe")
-        try files.copyItem(atPath: "C:/Windows/System32/PING.EXE", toPath: executable.path)
-        let arguments = ["-n", "30", "127.0.0.1"]
-        #else
-        let executable = root.appending(path: "grok")
-        try files.copyItem(atPath: "/bin/sleep", toPath: executable.path)
-        let arguments = ["30"]
-        #endif
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.currentDirectoryURL = home
-        process.standardOutput = FileHandle.nullDevice
-        try process.run()
-        defer {
-            if process.isRunning { process.terminate() }
-            process.waitUntilExit()
-        }
-        XCTAssertEqual(ToolWriterProbe.check(tool: .grok, home: home), .active)
-        // The live process list holds the program's full path, as ps does.
-        let program = executable.path.replacingOccurrences(of: "\\", with: "/")
-        XCTAssertTrue(RunningProcesses.snapshot().contains { $0.contains(program) }, "\(program) missing from the process list")
-    }
-    #endif
-
-    func testWindowsProgramNamesAndCommandLinesMatchThePosixChecks() {
-        XCTAssertTrue(ToolWriterProbe.programMatches("Codex.EXE", "codex"))
-        XCTAssertTrue(ToolWriterProbe.programMatches("agy", "agy"))
-        XCTAssertFalse(ToolWriterProbe.programMatches("codex-helper.exe", "codex"))
-        XCTAssertEqual(RunningProcesses.lines(argv: [#"C:\Users\a\.codex\bin\codex.exe"#, "--home", #"C:\Users\a\.codex"#]),
-                       ["C:/Users/a/.codex/bin/codex.exe", "C:/Users/a/.codex/bin/codex.exe --home C:/Users/a/.codex"])
-        XCTAssertEqual(RunningProcesses.lines(argv: []), [])
-        // A Windows home that differs only in letter case is still in use; POSIX paths keep their case.
-        let line = "C:/Users/A/.Codex/bin/codex.exe --home C:/Users/A/.Codex"
-        XCTAssertTrue(CleanupScanner.line(line, uses: "c:/users/a/.codex", ignoringCase: true))
-        XCTAssertFalse(CleanupScanner.line(line, uses: "c:/users/a/.codex", ignoringCase: false))
-        XCTAssertFalse(CleanupScanner.line(line, uses: "c:/users/a/.grok", ignoringCase: true))
-    }
-
     func testTrashReopenRestorePermanentRemovalAndRetainedActivity() async throws {
         let source = try transcript("sessions/2026/one.jsonl")
         let archived = try transcript("archived_sessions/two.jsonl")
@@ -263,7 +221,7 @@ final class ConversationCleanupTests: XCTestCase {
         XCTAssertFalse(grokItems.contains { $0.path.contains("sqlite") || $0.path.contains("auth") })
 
         let opencode = root.appending(path: "opencode")
-        // Empty: SQLite's Unix layer reads a 1-byte file as empty, but on Windows "x" is a damaged database.
+        // A one-byte file is treated as an empty SQLite database on macOS.
         try put(opencode, "opencode.db", "")
         try put(opencode, "auth.json")
         try put(opencode, "log/opencode.log")
@@ -349,14 +307,13 @@ final class ConversationCleanupTests: XCTestCase {
         }
         try CoreSupport.atomicWrite(Data("cache".utf8), to: user.appending(path: "Library/Caches/claude-cli-nodejs/c"), fileManager: files)
         let items = try scan(.claude, home: claude).categories.flatMap(\.selectable)
-        let mac = ProviderOS.current == .macOS
-        XCTAssertEqual(items.count, mac ? 2 : 1)
+        XCTAssertEqual(items.count, 2)
         let cleanup = ConversationCleanup(home: claude, userHome: user)
         let plan = try cleanup.review(items)
         let batch = try cleanup.moveToTrash(plan)
         XCTAssertFalse(CoreSupport.entryExists(claude.appending(path: "projects/-Tmp-app/s1.jsonl")))
         XCTAssertFalse(CoreSupport.entryExists(claude.appending(path: "projects/-Tmp-app/s1")))
-        XCTAssertEqual(CoreSupport.entryExists(user.appending(path: "Library/Caches/claude-cli-nodejs")), !mac)
+        XCTAssertFalse(CoreSupport.entryExists(user.appending(path: "Library/Caches/claude-cli-nodejs")))
         XCTAssertEqual(try cleanup.batches().first?.id, batch.id)
         try cleanup.restore(batch.id)
         XCTAssertTrue(CoreSupport.entryExists(claude.appending(path: "projects/-Tmp-app/s1/tool-results/r")))

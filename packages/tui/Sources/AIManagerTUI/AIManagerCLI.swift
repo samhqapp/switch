@@ -1,13 +1,7 @@
 import Foundation
 import AIManagerCore
 
-#if canImport(Darwin)
 import Darwin
-#elseif os(Windows)
-import CRT
-#else
-import Glibc
-#endif
 import SwitchAppModel
 
 private enum TerminalKey {
@@ -374,7 +368,7 @@ struct AIManagerCLI {
     }
 
     static func interactive(_ manager: AccountManager, paths: ManagerPaths) async throws {
-        let menu = TerminalMenu(paths: paths)
+        let menu = TerminalMenu()
         var pendingSessions = try await menu.loading("Loading accounts") {
             try await manager.refreshAccounts(includeDiscoveries: false).pendingLoginSessions
         }
@@ -1361,17 +1355,10 @@ private struct TerminalMenu {
     private let width = 72
     private let reset = "\u{1B}[0m"
 
-    init(paths: ManagerPaths, environment: [String: String] = ProcessInfo.processInfo.environment) {
-        #if os(macOS)
+    init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         let defaults = UserDefaults(suiteName: "com.mandalsuraj.ai-manager")
         let storedUsed = defaults?.bool(forKey: "showUsageAsUsed")
         func on(_ key: String) -> Bool { defaults?.bool(forKey: key) ?? false }
-        #else
-        // Linux and Windows keep the app's settings in the JSON settings store, not UserDefaults.
-        let store = JSONFileSettingsStore.open(paths: paths, environment: environment)
-        let storedUsed: Bool? = store.effective("showUsageAsUsed") == .bool(true)
-        func on(_ key: String) -> Bool { store.effective(key) == .bool(true) }
-        #endif
         // The terminal shows names the way the app does, so Privacy mode hides them here too.
         privacy = PrivacySettings(privacyMode: on("privacyMode"), hideEmails: on("hideEmailAddresses"),
                                   showDomains: on("showEmailDomains"))
@@ -1902,24 +1889,12 @@ private final class TerminalInput {
     private func readByte(timeoutMilliseconds: Int32? = nil) -> UInt8? {
         if let timeoutMilliseconds {
             var descriptor = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
-            #if canImport(Darwin)
             let ready = Darwin.poll(&descriptor, 1, timeoutMilliseconds)
-            #elseif os(Windows)
-            let ready = poll(&descriptor, 1, timeoutMilliseconds)
-            #else
-            let ready = Glibc.poll(&descriptor, 1, timeoutMilliseconds)
-            #endif
             guard ready > 0 else { return nil }
         }
         var byte: UInt8 = 0
         let count = withUnsafeMutableBytes(of: &byte) { buffer in
-            #if canImport(Darwin)
             Darwin.read(STDIN_FILENO, buffer.baseAddress, 1)
-            #elseif os(Windows)
-            read(STDIN_FILENO, buffer.baseAddress, 1)
-            #else
-            Glibc.read(STDIN_FILENO, buffer.baseAddress, 1)
-            #endif
         }
         return count == 1 ? byte : nil
     }

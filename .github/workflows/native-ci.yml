@@ -9,8 +9,6 @@ on:
       - Package.resolved
       - packages/**
       - packaging/**
-      # Mac only for now (owner, 2026-11-30)
-      # - scripts/check-linux.sh
       - scripts/build-native.sh
       - scripts/check-native.sh
       - scripts/check-mac-gui-demo.sh
@@ -33,39 +31,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Mac only for now (owner, 2026-11-30)
-  # linux:
-  #   name: Validate Linux core and CLI (${{ matrix.runner }})
-  #   runs-on: ${{ matrix.runner }}
-  #   strategy:
-  #     fail-fast: false
-  #     matrix:
-  #       runner: [ubuntu-24.04, ubuntu-24.04-arm]
-  #   timeout-minutes: 30
-  #   steps:
-  #     - name: Check out source
-  #       uses: actions/checkout@v7
-  #
-  #     - name: Build validation image
-  #       run: docker build --tag iia-directeur-linux-check --file packaging/linux/Dockerfile.validation .
-  #
-  #     - name: Run isolated Linux contracts
-  #       run: |
-  #         docker run --rm --read-only \
-  #           --tmpfs /tmp:rw,exec,nosuid,nodev,size=8g \
-  #           --tmpfs /home/validator:rw,exec,nosuid,nodev,size=1g \
-  #           --mount type=bind,src="$GITHUB_WORKSPACE",dst=/source,readonly \
-  #           iia-directeur-linux-check bash -ceu '
-  #             mkdir -p /tmp/src /tmp/home /tmp/build
-  #             git -c safe.directory=/source -C /source ls-files -z \
-  #               | tar -C /source --null --files-from=- --create --file=- \
-  #               | tar -C /tmp/src --extract --file=-
-  #             chown -R validator:validator /tmp/src /tmp/home /tmp/build /home/validator
-  #             exec runuser -u validator -- env \
-  #               HOME=/tmp/home TMPDIR=/tmp AI_MANAGER_BUILD_PATH=/tmp/build \
-  #               bash /tmp/src/scripts/check-linux.sh
-  #           '
-
   validate:
     name: Build and test native targets
     runs-on: macos-14
