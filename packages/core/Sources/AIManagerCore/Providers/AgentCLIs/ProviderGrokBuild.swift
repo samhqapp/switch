@@ -108,7 +108,8 @@ enum GrokBuildUsage {
             if let credits = await resets { usage.sections.append(credits) }
         }
         // The CLI's session logs belong to the signed-in account, so only a live credential may read them.
-        if live, let spend = localSpend(sessions: grokHome().appendingPathComponent("sessions")) {
+        if live, let ledger = ProviderPaths.ledger,
+           let spend = await localSpend(sessions: grokHome().appendingPathComponent("sessions"), ledger: ledger) {
             usage.sections += [spend.section].compactMap { $0 }
             usage.charts += [spend.chart].compactMap { $0 }
         }
@@ -218,36 +219,17 @@ enum GrokBuildUsage {
 
     /// Today, Yesterday and Last 30 days from completed turns in `sessions/**/updates.jsonl`. Grok records
     /// the cost of each turn (`costUsdTicks`, ten billion to the dollar), so nothing is priced here.
-    /// ponytail: re-reads every session log touched in the last 31 days on each refresh (files over
-    /// 200 MB are skipped); add an incremental cache if a refresh gets slow.
-    static func localSpend(sessions: URL, now: Date = Date(), calendar: Calendar = .current) -> MajorsSpend.Report? {
+    /// The logs are read through the token ledger's per-file cursors, so a refresh parses only appended turns.
+    static func localSpend(sessions: URL, ledger: CodexUsageStatisticsCache, now: Date = Date(),
+                           calendar: Calendar = .current) async -> MajorsSpend.Report? {
         guard ProviderPaths.current.allowsRead(sessions) else { return nil }
-        let since = calendar.date(byAdding: .day, value: -30, to: calendar.startOfDay(for: now)) ?? now
-        guard let walker = FileManager.default.enumerator(
-            at: sessions, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return nil }
-        var seen = Set<String>()
-        var entries: [MajorsSpend.Entry] = []
-        for case let url as URL in walker where url.lastPathComponent == "updates.jsonl" {
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-            guard (values?.contentModificationDate ?? .distantPast) >= since,
-                  (values?.fileSize ?? 0) < 200_000_000 else { continue }
-            // A copied transcript repeats an event; count it once per model.
-            entries += turns(in: url).filter { $0.date >= since && ($0.key.map { seen.insert($0).inserted } ?? true) }
+        // The history watcher may win a file's cursor at the same moment; its rows land in the same ledger.
+        try? await NativeTokenIngest.grok(sessions, into: ledger, now: now)
+        guard let rows = try? await ledger.nativeEvents(provider: ProviderID.grokBuild.rawValue, now: now) else { return nil }
+        let entries = rows.compactMap { row in
+            row.start.map { MajorsSpend.Entry(date: $0, cost: row.point.costUSD, tokens: Int(row.point.tokens), model: row.point.model) }
         }
         return MajorsSpend.report(entries, now: now, calendar: calendar, title: "Spend (\(PlatformText.thisComputer))")
-    }
-
-    /// Completed turns of one `updates.jsonl`, one entry per model, with the model and a key for
-    /// cross-file dedup. Reads the file once and keeps no message text.
-    static func turns(in url: URL) -> [MajorsSpend.Entry] {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
-        let marker = Data("turn_completed".utf8)
-        var entries: [MajorsSpend.Entry] = []
-        for line in data.split(separator: UInt8(ascii: "\n")) where line.range(of: marker) != nil {
-            guard let object = (try? JSONSerialization.jsonObject(with: line)).map(JSON.init) else { continue }
-            entries += turns(object).map(\.entry)
-        }
-        return entries
     }
 
     struct TokenTurn {

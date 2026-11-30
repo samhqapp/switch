@@ -121,7 +121,7 @@ enum CursorUsage {
         }
         let cookie = ["Cookie": session.cookie]
         async let stripe = try? HTTP.json("https://cursor.com/api/auth/stripe", headers: cookie)
-        async let spend = spendSection(cookie: cookie)
+        async let spend = spendSection(cookie: cookie, user: session.userID)
         async let status: JSON? = isMerged
             ? try? HTTP.json("https://cursor.com/api/dashboard/v2/usage-status?scope=user", headers: cookie) : nil
         // The summary names the seat's membership (GetPlanInfo can say Pro for a Team or Enterprise seat).
@@ -176,22 +176,52 @@ enum CursorUsage {
                                   tokenRows: rows, sharedTokenRows: shared)
     }
 
+    /// Events already fetched per Cursor user in this run, kept for the local day they were fetched on.
+    final class EventCache: @unchecked Sendable {
+        struct Entry {
+            var day: Date
+            var through: Date
+            var events: [LocalEvent]
+            var completeFrom: Date?
+            var malformed: Bool
+        }
+        private let lock = NSLock()
+        private var users: [String: Entry] = [:]
+        subscript(user: String) -> Entry? {
+            get { lock.lock(); defer { lock.unlock() }; return users[user] }
+            set { lock.lock(); users[user] = newValue; lock.unlock() }
+        }
+    }
+    static let fetchedEvents = EventCache()
+
+    /// One dashboard page (1-based) of events from `from` to now, or nil when the request fails.
+    typealias EventPage = @Sendable (_ from: Date, _ page: Int) async -> JSON?
+
     /// Today, Yesterday and Last 30 days from the usage events the Cursor dashboard lists, newest first.
-    /// ponytail: at most 5 pages of 1000 events; a period the pages do not reach is left out, not guessed.
-    /// Page further, or use Cursor's aggregate endpoint, if heavy users see missing days.
-    static func spendSection(cookie: [String: String], now: Date = Date()) async -> MajorsSpend.Report? {
+    /// The first read of a local day fetches 30 days, at most 5 pages of 1000 events; a period the pages do
+    /// not reach is left out, not guessed. Later refreshes that day fetch only the events since the last one.
+    /// shortcut: an event that appears more than an hour after its timestamp is missed until the next day's
+    /// full read; keep the events in the token ledger if Cursor starts recording events late.
+    static func spendSection(cookie: [String: String], user: String, now: Date = Date(),
+                             page: EventPage? = nil) async -> MajorsSpend.Report? {
         let calendar = Calendar.current
-        let start = calendar.date(byAdding: .day, value: -29, to: calendar.startOfDay(for: now)) ?? now
+        let today = calendar.startOfDay(for: now)
+        let start = calendar.date(byAdding: .day, value: -29, to: today) ?? now
+        let fetch: EventPage = page ?? { from, number in
+            let body: [String: Any] = ["startDate": String(Int(from.timeIntervalSince1970 * 1000)),
+                                       "endDate": String(Int(now.timeIntervalSince1970 * 1000)),
+                                       "page": number, "pageSize": 1000]
+            return try? await HTTP.json(
+                "https://cursor.com/api/dashboard/get-filtered-usage-events", method: "POST",
+                headers: cookie.merging(["Origin": "https://cursor.com"]) { $1 }, object: body)
+        }
+        let cached = fetchedEvents[user].flatMap { $0.day == today && $0.through <= now ? $0 : nil }
+        let from = cached.map { max(start, $0.through.addingTimeInterval(-3600)) } ?? start
         var all: [LocalEvent] = []
         var total = Int.max
         var received = 0, malformed = false
         for page in 0..<5 where received < total {
-            let body: [String: Any] = ["startDate": String(Int(start.timeIntervalSince1970 * 1000)),
-                                       "endDate": String(Int(now.timeIntervalSince1970 * 1000)),
-                                       "page": page + 1, "pageSize": 1000]
-            guard let json = try? await HTTP.json(
-                "https://cursor.com/api/dashboard/get-filtered-usage-events", method: "POST",
-                headers: cookie.merging(["Origin": "https://cursor.com"]) { $1 }, object: body) else { return nil }
+            guard let json = await fetch(from, page + 1) else { return nil }
             let batch = parseEvents(json)
             let size = json["usageEventsDisplay"].array.count
             received += size
@@ -201,9 +231,15 @@ enum CursorUsage {
             all += batch
             if size == 0 { break }
         }
-        let complete = received >= total
-        let oldest = all.map(\.date).min()
-        return eventReport(all, now: now, start: start, completeFrom: complete ? nil : oldest, partial: malformed)
+        var completeFrom = received >= total ? nil : all.map(\.date).min()
+        if let cached, completeFrom == nil {
+            // The new pages cover everything from `from` on, so they replace the cached overlap hour.
+            all = cached.events.filter { $0.date < from } + all
+            completeFrom = cached.completeFrom
+            malformed = malformed || cached.malformed
+        }
+        fetchedEvents[user] = .init(day: today, through: now, events: all, completeFrom: completeFrom, malformed: malformed)
+        return eventReport(all, now: now, start: start, completeFrom: completeFrom, partial: malformed)
     }
 
     // MARK: Identity

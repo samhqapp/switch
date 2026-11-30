@@ -15,14 +15,21 @@ struct StoredTokenUsage {
 }
 
 extension CodexUsageStatisticsCache {
+    /// One row per logged event of a local log provider over the last 32 UTC days; a copied event counts once.
+    func nativeEvents(provider: String, now: Date) throws -> [StoredTokenUsage] {
+        let today = Int(floor(now.timeIntervalSince1970 / 86_400))
+        return try historyRows(from: ClaudeCostScanner.utcDayName(today - 31), through: ClaudeCostScanner.utcDayName(today),
+                               provider: provider).filter { $0.lane == "native" }
+    }
+
     func historyRows(
         from start: String, through end: String, quarters: ClosedRange<Int64>? = nil,
-        sessionsOnly: Bool = false
+        sessionsOnly: Bool = false, provider: String? = nil
     ) throws -> [StoredTokenUsage] {
         guard let activityDatabaseURL, Self.validDay(start), Self.validDay(end), start <= end else { return [] }
         return try Self.withDatabase(at: activityDatabaseURL) { db in
             let grain = quarters == nil ? "u.quarter=-1" : "(u.quarter=-1 OR u.quarter BETWEEN ?3 AND ?4)"
-            let sessions = sessionsOnly ? "AND u.session!=''" : ""
+            let sessions = (sessionsOnly ? "AND u.session!=''" : "") + (provider == nil ? "" : " AND u.provider=?5")
             let q = try Self.prepare(
                 db,
                 """
@@ -38,6 +45,7 @@ extension CodexUsageStatisticsCache {
             defer { sqlite3_finalize(q) }
             Self.bind(start, to: q, at: 1)
             Self.bind(end, to: q, at: 2)
+            if let provider { Self.bind(provider, to: q, at: 5) }
             if let quarters {
                 sqlite3_bind_int64(q, 3, quarters.lowerBound)
                 sqlite3_bind_int64(q, 4, quarters.upperBound)

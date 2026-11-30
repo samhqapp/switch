@@ -6,7 +6,7 @@ extension ProviderCatalog {
         id: "pi", name: "Pi",
         usage: { _ in
             let paths = ProviderPaths.current
-            return try PiUsage.scan(now: Date(), directories: PiUsage.sessionDirectories(home: paths.home).filter(paths.allowsRead))
+            return try await PiUsage.scan(now: Date(), directories: PiUsage.sessionDirectories(home: paths.home).filter(paths.allowsRead))
         })
 }
 
@@ -168,32 +168,23 @@ enum PiUsage {
         return roots.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
-    /// Reads only logs changed in the last 31 days.
-    static func scan(now: Date, directory: URL) throws -> ProviderUsage {
-        try scan(now: now, directories: [directory])
-    }
-
-    static func scan(now: Date, directories: [URL] = sessionDirectories()) throws -> ProviderUsage {
+    /// Reads the logs through the token ledger's per-file cursors, so a refresh parses only appended lines.
+    /// The rows are already in the ledger, so the result carries none.
+    static func scan(now: Date, directories: [URL], ledger: CodexUsageStatisticsCache? = ProviderPaths.ledger) async throws
+        -> ProviderUsage {
         let existing = directories.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !existing.isEmpty else { throw ProviderError.unavailable("Pi has no session history on \(PlatformText.thisComputer).") }
-        let cutoff = now.addingTimeInterval(-31 * 86400)
-        var entries: [Entry] = []
-        for directory in existing {
-            guard let walker = FileManager.default.enumerator(
-                at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles]) else { continue }
-            for case let url as URL in walker where url.pathExtension == "jsonl" {
-                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
-                guard values?.isRegularFile == true, (values?.contentModificationDate ?? .distantPast) >= cutoff,
-                      let reader = try? JSONLReader(url: url) else { continue }
-                var parser = Parser(file: url)
-                while let line = try? reader.next() {
-                    if let entry = autoreleasepool(invoking: { parser.entry(in: line) }), entry.date >= cutoff {
-                        entries.append(entry)
-                    }
-                }
+        guard let ledger else { throw ProviderError.unavailable("Pi history is unavailable.") }
+        // The history watcher may win a file's cursor at the same moment; its rows land in the same ledger.
+        try? await PiTokenIngest.ingest(existing, into: ledger, now: now)
+        let entries = try await ledger.nativeEvents(provider: "pi", now: now).compactMap { row in
+            row.start.map {
+                Entry(date: $0, model: row.point.model, counts: row.point.counts ?? .init(total: row.point.tokens),
+                      recordedCost: row.point.costUSD, session: row.session, project: row.point.project)
             }
         }
-        return map(entries, now: now)
+        var usage = map(entries, now: now)
+        usage.tokenRows = []
+        return usage
     }
 }

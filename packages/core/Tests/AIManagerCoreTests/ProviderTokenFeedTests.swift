@@ -8,7 +8,30 @@ final class ProviderTokenFeedTests: XCTestCase {
 
     private func json(_ text: String) throws -> JSON { try JSON(data: Data(text.utf8)) }
 
-    func testCursorDeduplicatesAcrossPagesAndKeepsZeroWithoutAChart() throws {
+    /// Storing the same fetch again, later, replaces that day's rows and adds none.
+    private func assertRefetchIsIdempotent(_ provider: String, _ rows: [TokenUsageRow], shared: Bool = false,
+                                           file: StaticString = #filePath, line: UInt = #line) async throws {
+        XCTAssertFalse(rows.isEmpty, file: file, line: line)
+        let root = testTemporaryDirectory.appending(path: "ProviderTokenRefetch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try CodexUsageStatisticsCache(databaseURL: root.appending(path: "account.sqlite"),
+                                                  activityDatabaseURL: root.appending(path: "daily.sqlite"))
+        let account = shared ? nil : UUID()
+        func stored() async throws -> [UsageHistoryPoint] {
+            try await store.historyRows(from: "2026-06-01", through: "2026-07-31").map(\.point)
+                .sorted { ($0.day, $0.model ?? "", $0.project ?? "") < ($1.day, $1.model ?? "", $1.project ?? "") }
+        }
+        try await store.upsertTokenUsage(provider: provider, accountID: account, rows: rows, observedAt: now)
+        let first = try await stored()
+        XCTAssertEqual(first.count, rows.count, file: file, line: line)
+        try await store.upsertTokenUsage(provider: provider, accountID: account, rows: rows, observedAt: now.addingTimeInterval(300))
+        try await store.upsertTokenUsage(provider: provider, accountID: account, rows: rows, observedAt: now.addingTimeInterval(600))
+        let again = try await stored()
+        XCTAssertEqual(again.map(\.counts), first.map(\.counts), file: file, line: line)
+        XCTAssertEqual(again.map(\.tokens), first.map(\.tokens), file: file, line: line)
+    }
+
+    func testCursorDeduplicatesAcrossPagesAndKeepsZeroWithoutAChart() async throws {
         let page = try json(#"""
         {"usageEventsDisplay":[
           {"usageEventId":"1","timestamp":"2026-07-11T10:00:00Z","model":"a","tokenUsage":{"inputTokens":1}},
@@ -25,13 +48,43 @@ final class ProviderTokenFeedTests: XCTestCase {
             .init(day: day, model: "b", counts: .init(output: 0), coverage: "partial-utc")
         ])
         XCTAssertFalse(mapped.sharedTokenRows)
+        try await assertRefetchIsIdempotent("cursor", mapped.tokenRows)
         let zero = try XCTUnwrap(CursorUsage.eventReport([events[2]], now: now, start: events[0].date, shared: true))
         XCTAssertNil(zero.chart)
         XCTAssertEqual(zero.tokenRows.first?.counts, .init(output: 0))
         XCTAssertTrue(zero.sharedTokenRows)
     }
 
-    func testOllamaUsesOneGrainAndPreservesMissingCache() throws {
+    func testCursorRefreshFetchesOnlyEventsSinceTheLastFetch() async throws {
+        let user = "fixture-\(UUID().uuidString)"
+        let now = Date()
+        func event(_ id: String, _ date: Date, input: Int) -> [String: Any] {
+            ["usageEventId": id, "timestamp": String(Int(date.timeIntervalSince1970 * 1000)), "model": "m",
+             "tokenUsage": ["inputTokens": input]]
+        }
+        final class Server: @unchecked Sendable {
+            var events: [[String: Any]] = []
+            var asked: [Date] = []
+        }
+        let server = Server()
+        let page: CursorUsage.EventPage = { from, number in
+            server.asked.append(from)
+            let rows = number == 1 ? server.events : []
+            return JSON(["usageEventsDisplay": rows, "totalUsageEventsCount": rows.count])
+        }
+        server.events = [event("a", now.addingTimeInterval(-2 * 86_400), input: 5), event("b", now.addingTimeInterval(-60), input: 7)]
+        let first = await CursorUsage.spendSection(cookie: [:], user: user, now: now, page: page)
+        XCTAssertEqual(first?.tokenRows.reduce(0) { $0 + ($1.counts.input ?? 0) }, 12)
+
+        // The next refresh asks only from an hour before the last fetch; the server sends that hour again.
+        let later = now.addingTimeInterval(600)
+        server.events = [event("b", now.addingTimeInterval(-60), input: 7), event("c", later.addingTimeInterval(-30), input: 3)]
+        let second = await CursorUsage.spendSection(cookie: [:], user: user, now: later, page: page)
+        XCTAssertEqual(server.asked.last, now.addingTimeInterval(-3600))
+        XCTAssertEqual(second?.tokenRows.reduce(0) { $0 + ($1.counts.input ?? 0) }, 15)
+    }
+
+    func testOllamaUsesOneGrainAndPreservesMissingCache() async throws {
         let history = try json(#"""
         {"granularity":"day","buckets":[
           {"from":"2026-07-11T00:00:00Z","until":"2026-07-12T00:00:00Z","request_count":2,"input_tokens":12,"output_tokens":3,
@@ -47,6 +100,7 @@ final class ProviderTokenFeedTests: XCTestCase {
             .init(day: "2026-07-12", counts: .init(output: 1, total: 5, reportedInput: 4), coverage: "partial-utc")
         ])
         XCTAssertEqual(usage.charts.first?.total, 20)
+        try await assertRefetchIsIdempotent("ollama", usage.tokenRows)
         let fallback = try OllamaUsage.map(json(#"{"limits":{"session":{"usage":0}}}"#), account: nil, history: history, now: now)
         XCTAssertEqual(fallback.tokenRows, usage.tokenRows)
         let native = try json(#"""
@@ -72,7 +126,7 @@ final class ProviderTokenFeedTests: XCTestCase {
         ])
     }
 
-    func testAiandDeduplicatesPagesAndKeepsUnpricedRows() throws {
+    func testAiandDeduplicatesPagesAndKeepsUnpricedRows() async throws {
         let page = try json(#"""
         {"has_more":true,"data":[
           {"id":"1","created_at":"2026-07-12 01:00:00.123456+05","input_tokens":3,"output_tokens":0,"cached_tokens":0,"model":"a","cost":"2","currency":"jpy"},
@@ -86,12 +140,13 @@ final class ProviderTokenFeedTests: XCTestCase {
         ])
         XCTAssertEqual(usage.cost?.currency, "JPY")
         XCTAssertEqual(usage.cost?.used, 2)
+        try await assertRefetchIsIdempotent("aiand", usage.tokenRows)
         XCTAssertTrue(usage.charts.isEmpty)
         let unpriced = try AiandUsage.map([json(#"{"data":[{"created_at":"2026-07-11T10:00:00Z","total_tokens":0}],"has_more":false}"#)], now: now)
         XCTAssertEqual(unpriced.tokenRows, [.init(day: day, counts: .init(total: 0))])
     }
 
-    func testOpenAISeparatesCacheWritesAndSkipsRepeatedBuckets() throws {
+    func testOpenAISeparatesCacheWritesAndSkipsRepeatedBuckets() async throws {
         let start = Int(Fmt.iso("2026-07-11T00:00:00Z")!.timeIntervalSince1970)
         let bucket = JSON(["start_time": start, "end_time": start + 86_400, "results": [
             ["model":"a", "input_tokens":20, "output_tokens":3, "input_cached_tokens":5, "input_cache_write_tokens":4,
@@ -106,9 +161,10 @@ final class ProviderTokenFeedTests: XCTestCase {
             .init(day: day, model: "c", project: "p", counts: .init(input: 2, cacheWrite: 7, total: 25))
         ])
         XCTAssertEqual(usage.charts.first { $0.unit == "tokens" }?.total, 30)
+        try await assertRefetchIsIdempotent("openai", usage.tokenRows)
     }
 
-    func testOpenRouterAggregatesEndpointsOncePerCompletedDay() throws {
+    func testOpenRouterAggregatesEndpointsOncePerCompletedDay() async throws {
         let rows = try json(#"""
         [{"date":"2026-07-11","model":"a","endpoint_id":"1","prompt_tokens":10,"completion_tokens":2,"cached_tokens":4,"usage":0.5},
          {"date":"2026-07-11","model":"a","endpoint_id":"2","prompt_tokens":4,"completion_tokens":0,"cached_tokens":0,"usage":1},
@@ -123,12 +179,13 @@ final class ProviderTokenFeedTests: XCTestCase {
             .init(day: day, model: "replay", counts: .init(output: 1, cacheRead: 8, total: 4, reportedInput: 3))
         ])
         XCTAssertEqual(activity.chart?.total, 1.5)
+        try await assertRefetchIsIdempotent("openrouter", activity.rows)
         let distinct = try json(#"[{"date":"2026-07-11","model":"a","workspace_id":"one","prompt_tokens":10,"completion_tokens":2},{"date":"2026-07-11","model":"a","workspace_id":"two","prompt_tokens":10,"completion_tokens":2}]"#).array
         let workspaces = try XCTUnwrap(OpenRouterUsage.activitySection(rows: distinct, now: now))
         XCTAssertEqual(workspaces.rows.map(\.project), ["one", "two"])
     }
 
-    func testSub2ApiOnlyUsesDailyBucketsAndKeepsOlderCacheFieldsUnknown() throws {
+    func testSub2ApiOnlyUsesDailyBucketsAndKeepsOlderCacheFieldsUnknown() async throws {
         let usage = try Sub2ApiUsage.map(json(#"""
         {"daily_usage":[
           {"date":"2026-07-11","input_tokens":10,"output_tokens":2,"cache_read_tokens":0,"cache_write_tokens":1,"total_tokens":20},
@@ -141,6 +198,7 @@ final class ProviderTokenFeedTests: XCTestCase {
             .init(day: day, counts: .init(input: 10, output: 2, cacheRead: 0, cacheWrite: 1, total: 20), coverage: "provider-day"),
             .init(day: "2026-07-12", counts: .init(total: 7), coverage: "partial-provider-day")
         ])
+        try await assertRefetchIsIdempotent("sub2api", usage.tokenRows)
         XCTAssertTrue(try Sub2ApiUsage.map(json(#"{"usage":{"today":{"total_tokens":100}}}"#), now: now).tokenRows.isEmpty)
     }
 

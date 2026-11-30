@@ -2,6 +2,8 @@ import Foundation
 
 struct ProviderPaths {
     @TaskLocal static var managerPaths: ManagerPaths?
+    /// The token ledger of the reading AccountManager. Local log providers ingest into it by cursor and read their spend back.
+    @TaskLocal static var ledger: CodexUsageStatisticsCache?
 
     var home: URL
     var env: [String: String]

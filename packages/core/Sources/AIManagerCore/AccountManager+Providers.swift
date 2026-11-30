@@ -194,12 +194,14 @@ extension AccountManager {
             let usage: ProviderUsage = try await UsageLogContext.$current.withValue(
                 .init(log: eventLog, account: accountID, probe: probe)
             ) {
+                let ledger = try? usageHistoryCache()
                 let fetched = try await ProviderPaths.$managerPaths.withValue(paths) {
-                    try await fetchProviderUsage(accountID: accountID, interactive: interactive, claudeRefresh: claudeRefresh)
+                    try await ProviderPaths.$ledger.withValue(ledger) {
+                        try await fetchProviderUsage(accountID: accountID, interactive: interactive, claudeRefresh: claudeRefresh)
+                    }
                 }
                 var usage = fetched.usage.sanitized()
-                try await retainProviderUsage(account: .init(id: accountID, providerID: fetched.providerID), usage: usage,
-                                              fromRequest: true)
+                try await retainProviderUsage(account: .init(id: accountID, providerID: fetched.providerID), usage: usage)
                 usage.tokenRows = []
                 return usage
             }
@@ -265,13 +267,8 @@ extension AccountManager {
         try await retainProviderUsage(account: .init(id: accountID, providerID: account.identity.providerID), usage: usage)
     }
 
-    private func retainProviderUsage(account: HistoricalUsageAccount, usage: ProviderUsage, fromRequest: Bool = false) async throws {
+    private func retainProviderUsage(account: HistoricalUsageAccount, usage: ProviderUsage) async throws {
         let pi = account.providerID.rawValue == "pi"
-        if fromRequest, pi, !usage.tokenRows.isEmpty {
-            let roots = PiTokenIngest.sessionDirectories(paths: paths)
-            // Logs on disk are the authority; with none left, keep the fetched rows instead.
-            if try await PiTokenIngest.ingest(roots, into: usageHistoryCache(), now: usage.fetchedAt) { return }
-        }
         // Old Cursor snapshots identify the local cache in their section title.
         let shared = pi || usage.sharedTokenRows
             || (account.providerID.rawValue == "cursor" && usage.sections.contains { $0.title == "Spend (Tokscale cache)" })
