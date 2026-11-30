@@ -382,7 +382,7 @@ struct ProviderUsagePanel: View {
     }
     let daily = model.dailyUsage(for: account.id)
     if !daily.isEmpty {
-      AIMSection("Daily activity", accessory: { TokenPeriodPicker() }) {
+      AIMSection("Daily activity", bottomInset: AIMTheme.headerControlRowsEndInset, accessory: { TokenPeriodPicker() }) {
         UsageActivityCalendar(rows: daily, model: model,
           split: UsageActivityCalendar.accountSplit(model.tokenActivity, accountID: account.id))
       }
