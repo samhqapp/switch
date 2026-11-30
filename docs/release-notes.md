@@ -13,6 +13,7 @@ quietly in the background.
 - Switch no longer starts Droid while you are signed out of it.
 - Notices are plain and show once per restart.
 - The Active accounts count is right again.
+- The menu bar tooltip no longer gets stuck on screen.
 - The first history scan is lighter on your Mac.
 
 Switch 3.11 updates itself, uses much less memory, and shows token history for every
