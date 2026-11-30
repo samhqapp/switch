@@ -162,6 +162,21 @@ final class CodexUsageStatisticsCacheTests: XCTestCase {
         XCTAssertEqual(CodexTokenPeriod.tokens(in: rows, from: since, through: end), 65)
     }
 
+    func testTokenTotalsOnlyAcceptCanonicalUTCDays() throws {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withFullDate]
+        format.timeZone = .gmt
+        let inputs = ["2024-02-29", "2024-2-29", "2024-02-29T00:00:00Z", " 2024-02-29",
+                      "2024-02-30", "2025-02-29", "2024-12-31", "2025-01-01", "2025-01-01 "]
+        let start = try XCTUnwrap(format.date(from: "2024-01-01"))
+        let end = try XCTUnwrap(format.date(from: "2025-12-31"))
+        for input in inputs {
+            let canonical = format.date(from: input).map { format.string(from: $0) == input } == true
+            XCTAssertEqual(CodexTokenPeriod.tokens(in: [.init(startDate: input, tokens: 1)],
+                from: start, through: end), canonical ? 1 : 0, input)
+        }
+    }
+
     func testSharedDailyActivityAggregatesProjectsAndSurvivesPurgeAndReopen() async throws {
         let ledger = root.appending(path: "activity/daily.sqlite")
         var cache: CodexUsageStatisticsCache? = try CodexUsageStatisticsCache(

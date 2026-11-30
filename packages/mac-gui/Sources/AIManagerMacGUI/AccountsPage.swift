@@ -96,7 +96,7 @@ struct AccountsPage: View {
     }
     if account.usesGenericDetail {
       Button("Refresh usage") {
-        Task { await model.refreshProviderUsage(accountID: account.id) }
+        Task { await model.refreshAnyUsage(accountID: account.id) }
       }
       .disabled(model.isBusy || model.providerUsage[account.id]?.isRefreshing == true)
     } else {
@@ -222,11 +222,7 @@ private struct AccountDetail: View {
     AIMDetailPage {
       // The card hides itself when the popover shows no bars for this account.
       ProviderGlancePanel(accountID: account.id)
-      if account.identity.providerID == .codex {
-        AccountUsagePanel(account: account, model: model)
-      } else if ProviderUsagePanel.applies(to: account, in: model) {
-        ProviderUsagePanel(account: account, model: model)
-      }
+      ProviderUsagePanel(account: account, model: model)
       if account.identity.providerID == .claudeCode {
         ClaudeActivityPanel(model: model)
       }
@@ -390,9 +386,7 @@ enum AccountUsageSummary {
     if model.needsDroidAccess(account) {
       return EmptyReason(short: "Allow access to see usage", full: "Allow access to see usage")
     }
-    let failure = account.identity.providerID == .codex
-      ? model.usageError(for: account.id) ?? model.cachedUsage(for: account.id)?.failureMessage : state?.error
-    if let failure {
+    if let failure = model.usageError(for: account) {
       return EmptyReason(short: "Couldn't check", full: "Couldn't check usage: \(failure)")
     }
     if state?.usage?.availability == .noPlan {
@@ -415,20 +409,19 @@ enum AccountUsageSummary {
       .first(where: { !$0.isEmpty }) {
       return windows.map { UsageWindow(id: $0.id, title: $0.title, usedPercent: nil) }
     }
-    return knownEmptyWindows(providerID: account.identity.providerID)
+    return placeholder(for: account.identity.providerID).windows
   }
 
-  static func knownEmptyWindows(providerID: ProviderID) -> [UsageWindow] {
-    let names: [String]
-    switch providerID.rawValue {
-    case "opencodego": names = ["5 hours", "Weekly", "Monthly"]
-    case "codex", "claude-code": names = ["Session", "Weekly"]
-    case "grok-build": names = ["Session", "Weekly"]
-    case "droid": names = ["Standard tokens"]
-    case "gemini-cli": names = ["Pro models", "Flash models"]
-    default: names = ["Usage"]
+  static func placeholder(for providerID: ProviderID) -> (heading: String?, windows: [UsageWindow]) {
+    let (heading, names): (String?, [String]) = switch providerID.rawValue {
+    case "codex": ("Codex", ["Session", "Weekly"])
+    case "claude-code", "grok-build": (nil, ["Session", "Weekly"])
+    case "opencodego": (nil, ["5 hours", "Weekly", "Monthly"])
+    case "droid": (nil, ["Standard tokens"])
+    case "gemini-cli": (nil, ["Pro models", "Flash models"])
+    default: (nil, ["Usage"])
     }
-    return names.map { UsageWindow(id: $0, title: $0, usedPercent: nil) }
+    return (heading, names.map { UsageWindow(id: $0, title: $0, usedPercent: nil) })
   }
   /// The visible usage windows of an account, primary first. Empty when usage is unknown or the
   /// account needs a new sign-in (stale values never sit beside that state).

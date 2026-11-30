@@ -188,15 +188,9 @@ final class AccountViewModel: ObservableObject {
     @Published var conflictChoices: [String: ConflictChoice] = [:]
     @Published var importResult: ImportResult?
     @Published var accountHistory: [UUID: HistorySummary] = [:]
-    @Published var accountUsage: [UUID: CachedCodexAccountUsage] = [:]
-    @Published var usageSnapshots: [UUID: CodexAccountUsageSnapshot] = [:] {
-        didSet { rebuildAccountPresentations() }
-    }
-    @Published var retainedDailyUsage: [UUID: [CodexDailyUsageSnapshot]] = [:]
     @Published var apiPrice: CodexAPIPrice?
     @Published var usageRefreshAccountID: UUID?
     @Published var usageError: String?
-    /// Usage of every account whose provider is not Codex. Codex keeps its own pipeline above.
     @Published var providerUsage: [UUID: ProviderUsageState] = [:] {
         didSet { rebuildAccountPresentations() }
     }
@@ -394,32 +388,8 @@ final class AccountViewModel: ObservableObject {
     }
 
     private func makeAccountWindows(for account: AccountRecord) -> [UsageWindow] {
-        if account.verification.state == .needsSignIn { return [] }
         let hidden = Set((presentationHiddenRows[account.id] ?? "").split(separator: "\n").map(String.init))
-        if account.identity.providerID == .codex {
-            guard let limits = usageSnapshots[account.id]?.rateLimits else { return [] }
-            var seen = Set<String>()
-            var result: [(window: UsageWindow, bucket: String)] = []
-            func append(_ bucket: CodexRateLimitBucketSnapshot, key: String) {
-                guard seen.insert(bucket.id ?? key).inserted else { return }
-                let name = CodexBucketNaming.title(id: bucket.id, name: bucket.name, model: bucket.model, fallback: key)
-                for row in bucket.windowRows(idPrefix: "\(key)/") where !hidden.contains(row.usage.id) {
-                    result.append((row.usage, name))
-                }
-            }
-            if let bucket = limits.defaultBucket { append(bucket, key: bucket.id ?? "default") }
-            for (key, bucket) in limits.buckets.sorted(by: {
-                $0.key.localizedStandardCompare($1.key) == .orderedAscending
-            }) { append(bucket, key: key) }
-            let titles = result.map(\.window.title)
-            return result.map { item in
-                var window = item.window
-                if titles.filter({ $0 == window.title }).count > 1 { window.title = "\(item.bucket) · \(window.title)" }
-                return window
-            }
-        }
-        guard let state = providerUsage[account.id], !state.needsSignIn, let usage = state.usage else { return [] }
-        return usage.windows.filter { !hidden.contains($0.id) }
+        return providerUsage[account.id]?.windows(for: account, hidden: hidden) ?? []
     }
 
     func load() async {
@@ -452,7 +422,6 @@ final class AccountViewModel: ObservableObject {
         await loadClaudeShellIntegration()
         Task { await self.loadAPIPricing() }
         Task { await self.refreshAutomaticUsage() }
-        Task { await self.refreshProviderUsage() }
     }
 
     func reloadAfterActivation() async {
@@ -465,7 +434,6 @@ final class AccountViewModel: ObservableObject {
             await loadCachedUsage()
             Task { await self.loadAPIPricing() }
             Task { await self.refreshAutomaticUsage() }
-            Task { await self.refreshProviderUsage() }
         } catch {
             errorMessage = "Couldn’t refresh accounts. \(error.localizedDescription)"
         }
@@ -480,8 +448,8 @@ final class AccountViewModel: ObservableObject {
             }
             await loadCachedUsage()
             Task { await self.loadAPIPricing() }
-            await refreshDefaultUsage()
-            await refreshProviderUsage(accountIDs: providerUsageAccountIDs)
+            let defaultCodex = status?.defaultAccountID.map { [$0] } ?? []
+            await refreshAnyUsage(accountIDs: defaultCodex + usageAccountIDs(for: .provider))
             Task { await self.refreshSideChecks(forceClaudeActivity: true) }
             return
         }
@@ -538,11 +506,11 @@ final class AccountViewModel: ObservableObject {
         accountHistory = Dictionary(uniqueKeysWithValues: accounts.map {
             ($0.id, HistorySummary(activeTranscripts: 475, archivedTranscripts: 92, hasIndexes: true))
         })
-        usageSnapshots = Dictionary(uniqueKeysWithValues: accounts.enumerated().compactMap { index, account in
-            account.identity.providerID == .codex
-                ? (account.id, DemoData.usage(account: account, offset: index)) : nil
-        })
-        providerUsage = scenario == .empty ? [:] : DemoData.providerUsageStates
+        var states = scenario == .empty ? [:] : DemoData.providerUsageStates
+        for (index, account) in accounts.enumerated() where UsageRefreshSource(account.identity.providerID) == .codex {
+            states[account.id] = ProviderUsageState(codexSnapshot: DemoData.usage(account: account, offset: index))
+        }
+        providerUsage = states
         providerStatus = scenario == .empty || !ProviderStatusPoller.isEnabled() ? [:] : DemoData.providerStatus
         claudeActivity = scenario == .empty ? nil : DemoData.claudeActivity
         droidActivity = scenario == .empty ? nil : DemoData.droidActivity
@@ -555,7 +523,6 @@ final class AccountViewModel: ObservableObject {
             : DemoData.usageHistory(accounts: accounts)
         claudeShellIntegrationOn = false
         claudeShellIntegrationError = nil
-        accountUsage = [:]
         usageRefreshAccountID = nil
         usageError = nil
         usageErrorAccountID = nil
@@ -601,14 +568,17 @@ final class AccountViewModel: ObservableObject {
                 startDate: day.string(from: Date().addingTimeInterval(-Double(offset) * 86_400)),
                 tokens: Int64(40_000 + (offset * 7_919) % 3_000_000))
         }
+        var states = providerUsage
         for (offset, account) in next.accounts.enumerated() where account.identity.providerID == .codex {
             let base = DemoData.usage(account: account, offset: offset)
-            usageSnapshots[account.id] = CodexAccountUsageSnapshot(
+            let snapshot = CodexAccountUsageSnapshot(
                 account: base.account, requiresOpenAIAuthentication: base.requiresOpenAIAuthentication,
                 rateLimits: base.rateLimits, usage: base.usage, dailyUsage: days, fetchedAt: base.fetchedAt)
-            retainedDailyUsage[account.id] = days
+            states[account.id, default: ProviderUsageState()].codexSnapshot = snapshot
+            states[account.id]?.retainedDaily = days
             accountHistory[account.id] = HistorySummary(activeTranscripts: 475, archivedTranscripts: 92, hasIndexes: true)
         }
+        providerUsage = states
     }
 
     /// Preview only: lets the page-freeze check toggle the loading state the Add button follows.

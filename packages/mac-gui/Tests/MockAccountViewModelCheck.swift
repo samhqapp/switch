@@ -37,10 +37,10 @@ struct MockAccountViewModelCheck {
         let droidDemo = DemoData.serviceAccounts[2].identity
         precondition(droidDemo.accountID == "Droid personal" && droidDemo.email == "s***@gmail.com")
         precondition(model.status?.accounts.count == baseCount)
-        precondition(model.providerUsage.count == DemoData.serviceAccounts.count + genericCount, "Demo accounts lack usage")
+        precondition(model.providerUsage.count == baseCount, "Demo accounts lack usage")
         let claudeDemo = DemoData.serviceAccounts[1]
         precondition(model.providerUsage[claudeDemo.id]?.usage?.windows.map(\.title).contains("Weekly Fable") == true)
-        precondition(model.providerUsage.values.allSatisfy { $0.usage != nil })
+        precondition(model.providerUsage.values.allSatisfy { $0.usage != nil || $0.codexSnapshot != nil })
         precondition(model.status?.pendingRecovery.count == 2)
         precondition(model.status?.linkedSettingsDivergences.count == 1)
         let nonselectedAccount = model.status!.accounts.first { $0.id != model.selectedAccountID }!
@@ -236,7 +236,7 @@ struct MockAccountViewModelCheck {
         precondition(Set(model.status!.accounts.map(\.id)) == Set(before))
         precondition(model.status!.accounts.firstIndex { $0.id == genericIDs[3] }!
             < model.status!.accounts.firstIndex { $0.id == genericIDs[0] }!)
-        await model.refreshProviderUsage(accountID: genericIDs[1])
+        await model.refreshAnyUsage(accountID: genericIDs[1])
         precondition(model.notice?.contains("No provider was contacted") == true)
         let zai = genericIDs[3]
         precondition(model.providerUsage[zai]?.isOutdated == true, "The outdated tag state is missing")

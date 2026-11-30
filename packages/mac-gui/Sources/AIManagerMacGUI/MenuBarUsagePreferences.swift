@@ -22,8 +22,6 @@ enum MenuBarChanges {
 
   static func publisher(
     status: Published<ManagerStatus?>.Publisher,
-    usage: Published<[UUID: CodexAccountUsageSnapshot]>.Publisher,
-    daily: Published<[UUID: [CodexDailyUsageSnapshot]]>.Publisher,
     providers: Published<[UUID: ProviderUsageState]>.Publisher,
     price: Published<CodexAPIPrice?>.Publisher,
     defaults: UserDefaults = .standard
@@ -38,8 +36,7 @@ enum MenuBarChanges {
     func changes<Value: Equatable>(_ values: Published<Value>.Publisher) -> AnyPublisher<Void, Never> {
       values.removeDuplicates().dropFirst().map { _ in () }.eraseToAnyPublisher()
     }
-    return Publishers.MergeMany([changes(status), changes(usage),
-      changes(daily), changes(providers), changes(price),
+    return Publishers.MergeMany([changes(status), changes(providers), changes(price),
       preferenceChanges.eraseToAnyPublisher()])
       .debounce(for: .milliseconds(75), scheduler: DispatchQueue.main)
       .eraseToAnyPublisher()

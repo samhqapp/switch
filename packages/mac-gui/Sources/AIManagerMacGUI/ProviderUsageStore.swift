@@ -164,9 +164,20 @@ actor ProviderStatusPoller {
   }
 }
 
-/// Last known usage of one non-Codex account, plus the state of its latest check.
+enum UsageRefreshSource: Hashable, Sendable {
+  case codex, provider
+
+  init(_ id: ProviderID) {
+    self = id == .codex ? .codex : .provider
+  }
+}
+
+/// Last known usage and refresh state for one saved account.
 struct ProviderUsageState: Equatable, Sendable {
   var usage: ProviderUsage?
+  var codexSnapshot: CodexAccountUsageSnapshot?
+  var codexCache: CachedCodexAccountUsage?
+  var retainedDaily: [CodexDailyUsageSnapshot]?
   var error: String?
   /// The provider error behind `error`, so the cadence can honor a rate limit's retry time.
   var providerError: ProviderError?
@@ -178,6 +189,13 @@ struct ProviderUsageState: Equatable, Sendable {
 
   /// Last good values kept after a failed check.
   var isOutdated: Bool { usage != nil && error != nil }
+
+  func windows(for account: AccountRecord, hidden: Set<String>) -> [UsageWindow] {
+    var provider = SwitchAppModel.ProviderUsageState()
+    provider.usage = usage
+    provider.needsSignIn = needsSignIn
+    return AccountPresentation.windows(account, codex: codexSnapshot, provider: provider, hidden: hidden)
+  }
 }
 
 enum ProviderUsagePolicy {

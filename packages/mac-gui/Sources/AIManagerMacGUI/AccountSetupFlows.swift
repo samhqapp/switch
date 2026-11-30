@@ -638,7 +638,7 @@ private struct ImportResultPage: View {
       }
       ImportFooter(step: 3) {
         AIMButton(title: "Refresh usage", icon: .refresh, disabled: model.isBusy) {
-          Task { await model.refreshUsage(accountID: result.account.id) }
+          Task { await model.refreshAnyUsage(accountID: result.account.id) }
         }
       } trailing: {
         AIMButton(title: "Done", tone: .primary, action: finish)

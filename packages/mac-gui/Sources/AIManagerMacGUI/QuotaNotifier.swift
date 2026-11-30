@@ -99,9 +99,7 @@ final class QuotaNotifier: NSObject, UNUserNotificationCenterDelegate {
     // @Published fires before the value changes; wait for the burst to settle, then read.
     Publishers.MergeMany([
       model.$status.map { _ in () }.eraseToAnyPublisher(),
-      model.$usageSnapshots.map { _ in () }.eraseToAnyPublisher(),
       model.$providerUsage.map { _ in () }.eraseToAnyPublisher(),
-      model.$accountUsage.map { _ in () }.eraseToAnyPublisher(),
     ])
     .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
     .sink { [weak self] in self?.evaluate() }
@@ -166,26 +164,18 @@ final class QuotaNotifier: NSObject, UNUserNotificationCenterDelegate {
   func inputs() -> [QuotaAccountInput] {
     (model.status?.accounts ?? []).map { account in
       let providerID = account.identity.providerID
-      let needsSignIn = account.verification.state == .needsSignIn
+      let state = model.providerUsage[account.id]
+      let failure = state?.codexCache?.failure
       var windows: [UsageWindow] = []
       var signIn = QuotaSignInStatus.unknown
-      if providerID == .codex {
-        let failure = model.cachedUsage(for: account.id)?.failure
-        let snapshot = model.usageSnapshots[account.id]
-        if needsSignIn || failure == .authenticationRequired {
-          signIn = .needsSignIn
-        } else {
-          windows = snapshot?.rateLimits?.defaultBucket.map(QuotaWindows.codex) ?? []
-          if snapshot != nil, failure == nil { signIn = .ok }
-        }
-      } else {
-        let state = model.providerUsage[account.id]
-        if needsSignIn || state?.needsSignIn == true {
-          signIn = .needsSignIn
-        } else {
-          windows = state?.usage?.windows ?? []
-          if state?.usage != nil, state?.error == nil { signIn = .ok }
-        }
+      if account.verification.state == .needsSignIn || failure == .authenticationRequired || state?.needsSignIn == true {
+        signIn = .needsSignIn
+      } else if let snapshot = state?.codexSnapshot {
+        windows = snapshot.rateLimits?.defaultBucket.map(QuotaWindows.codex) ?? []
+        if failure == nil { signIn = .ok }
+      } else if let usage = state?.usage {
+        windows = usage.windows
+        if state?.error == nil { signIn = .ok }
       }
       return QuotaAccountInput(
         id: account.id, providerKey: providerID.rawValue, providerName: providerID.guiName,

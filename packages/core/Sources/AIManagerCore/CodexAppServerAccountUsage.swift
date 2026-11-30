@@ -254,13 +254,11 @@ public enum CodexTokenPeriod: String, CaseIterable, Sendable {
         let start = calendar.startOfDay(for: startDate)
         let end = calendar.startOfDay(for: endDate)
         guard start <= end else { return 0 }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
-        formatter.timeZone = calendar.timeZone
+        let dayFormat = Date.ISO8601FormatStyle().year().month().day()
         return rows.reduce(Int64(0)) { total, row in
             guard let day = row.startDate,
-                  let date = formatter.date(from: day),
-                  formatter.string(from: date) == day,
+                  let date = try? dayFormat.parse(day),
+                  dayFormat.format(date) == day,
                   let tokens = row.tokens,
                   tokens >= 0,
                   date >= start,

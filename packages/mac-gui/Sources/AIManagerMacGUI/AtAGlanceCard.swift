@@ -309,8 +309,6 @@ struct GlanceDragScope: ViewModifier {
     let account: AccountRecord
     let active: Bool?
     let usage: ProviderUsageState?
-    let codex: CodexAccountUsageSnapshot?
-    let daily: [CodexDailyUsageSnapshot]?
     let price: CodexAPIPrice?
   }
 
@@ -319,8 +317,8 @@ struct GlanceDragScope: ViewModifier {
   }
 
   func body(content: Content) -> some View {
-    let inputs = Inputs(account: account, active: model.status?.isDefault(account), usage: model.providerUsage[account.id],
-      codex: model.usageSnapshots[account.id], daily: model.retainedDailyUsage[account.id], price: model.apiPrice)
+    let inputs = Inputs(account: account, active: model.status?.isDefault(account),
+      usage: model.providerUsage[account.id], price: model.apiPrice)
     content
       .overlay { GlanceCarryPreview(drag: drag).allowsHitTesting(false).accessibilityHidden(true) }
       .environment(drag)

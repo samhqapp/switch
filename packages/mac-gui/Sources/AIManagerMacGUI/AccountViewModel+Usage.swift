@@ -10,15 +10,15 @@ extension AccountViewModel {
         if status?.accounts.first(where: { $0.id == accountID })?.verification.state == .needsSignIn {
             return nil
         }
-        return usageSnapshots[accountID]
+        return providerUsage[accountID]?.codexSnapshot
     }
 
     func cachedUsage(for accountID: UUID) -> CachedCodexAccountUsage? {
-        accountUsage[accountID]
+        providerUsage[accountID]?.codexCache
     }
 
     func dailyUsage(for accountID: UUID) -> [CodexDailyUsageSnapshot] {
-        retainedDailyUsage[accountID] ?? usage(for: accountID)?.dailyUsage ?? []
+        providerUsage[accountID]?.retainedDaily ?? usage(for: accountID)?.dailyUsage ?? []
     }
 
     func projectActivity(on date: Date) async -> [CodexProjectDailyActivity] {
@@ -28,61 +28,69 @@ extension AccountViewModel {
         return (try? await usageCache?.projectActivity(on: formatter.string(from: date))) ?? []
     }
 
-    func usageError(for accountID: UUID) -> String? {
-        if usageErrorAccountID == nil || usageErrorAccountID == accountID {
+    func usageError(for account: AccountRecord) -> String? {
+        let state = providerUsage[account.id]
+        if UsageRefreshSource(account.identity.providerID) == .provider { return state?.error }
+        if usageErrorAccountID == nil || usageErrorAccountID == account.id {
             if let usageError { return usageError }
         }
-        guard let cached = accountUsage[accountID], let failure = cached.failure else { return nil }
-        return cached.failureMessage ?? failure.message
+        return state?.codexCache?.failureMessage ?? state?.codexCache?.failure?.message
     }
 
     var shouldRefreshDefaultUsage: Bool {
         guard let id = status?.defaultAccountID else { return false }
-        return shouldRefreshUsage(accountID: id, onCadence: false)
+        return shouldRefreshCodexUsage(accountID: id, onCadence: false)
     }
 
-    private func shouldRefreshUsage(accountID: UUID, onCadence: Bool) -> Bool {
-        guard paths.isolationRoot == nil,
-              status?.accounts.contains(where: {
-                  $0.id == accountID && $0.identity.providerID == .codex
-              }) == true else { return false }
-        guard let cached = accountUsage[accountID] else { return true }
+    private func shouldRefreshCodexUsage(accountID: UUID, onCadence: Bool) -> Bool {
+        guard paths.isolationRoot == nil else { return false }
+        guard let cached = cachedUsage(for: accountID) else { return true }
         return Self.automaticUsageRefreshIsDue(
             fetchedAt: cached.snapshot == nil ? nil : cached.fetchedAt,
             failedAt: cached.failure == nil ? nil : cached.lastAttemptAt,
             onCadence: onCadence)
     }
 
-    func refreshAutomaticUsage(onCadence: Bool = false) async {
-        guard usageRefreshAccountID == nil else { return }
-        let accountIDs = status?.accounts.compactMap { account in
-            shouldRefreshUsage(accountID: account.id, onCadence: onCadence) ? account.id : nil
-        } ?? []
-        for accountID in accountIDs {
-            await refreshUsage(accountID: accountID)
+    func refreshAutomaticUsage(
+        onCadence: Bool = false, sources: Set<UsageRefreshSource> = [.codex, .provider]
+    ) async {
+        async let codex: Void = refreshDueCodexUsage(enabled: sources.contains(.codex), onCadence: onCadence)
+        if sources.contains(.provider) {
+            await refreshDroidConversations()
+            let due = usageAccountIDs(for: .provider).filter {
+                ProviderUsagePolicy.isDue(providerUsage[$0], onCadence: onCadence)
+            }
+            Task { await self.refreshSideChecks() }
+            await runProviderUsage(due)
         }
+        await codex
     }
 
-    func refreshDefaultUsage() async {
-        guard let accountID = status?.defaultAccountID else { return }
-        await refreshUsage(accountID: accountID)
+    private func refreshDueCodexUsage(enabled: Bool, onCadence: Bool) async {
+        guard enabled, usageRefreshAccountID == nil else { return }
+        let due = usageAccountIDs(for: .codex).filter {
+            shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
+        }
+        for id in due { await refreshCodexUsage(accountID: id) }
     }
 
-    func refreshUsage(accountID: UUID) async {
+    private func refreshCodexUsage(accountID: UUID) async {
         guard paths.isolationRoot == nil,
               usageRefreshAccountID == nil,
               let manager,
-              status?.accounts.contains(where: {
-                  $0.id == accountID && $0.identity.providerID == .codex
-              }) == true else { return }
+              usageAccountIDs(for: .codex).contains(accountID) else { return }
         usageRefreshAccountID = accountID
+        providerUsage[accountID, default: ProviderUsageState()].isRefreshing = true
         usageError = nil
         usageErrorAccountID = nil
-        defer { usageRefreshAccountID = nil }
+        defer {
+            providerUsage[accountID]?.isRefreshing = false
+            usageRefreshAccountID = nil
+        }
         let result = await manager.checkAccount(accountID: accountID)
         try? await reloadStatus(using: manager, refreshHistory: false)
         if result.verification.state == .needsSignIn {
-            usageSnapshots.removeValue(forKey: accountID)
+            providerUsage[accountID]?.codexSnapshot = nil
             try? await recordUsageFailure(.authenticationRequired, accountID: accountID)
             usageError = CodexUsageStatisticsFailure.authenticationRequired.message
             usageErrorAccountID = accountID
@@ -94,7 +102,7 @@ extension AccountViewModel {
             usageErrorAccountID = accountID
             return
         }
-        usageSnapshots[accountID] = snapshot
+        providerUsage[accountID]?.codexSnapshot = snapshot
         guard let usageCache else { return }
         do {
             try await usageCache.upsertSuccess(accountID: accountID, snapshot: snapshot)
@@ -107,8 +115,8 @@ extension AccountViewModel {
 
     // MARK: Generic provider usage
 
-    var providerUsageAccountIDs: [UUID] {
-        status?.accounts.filter { $0.identity.providerID != .codex }.map(\.id) ?? []
+    func usageAccountIDs(for source: UsageRefreshSource) -> [UUID] {
+        status?.accounts.filter { UsageRefreshSource($0.identity.providerID) == source }.map(\.id) ?? []
     }
 
     private func setProviderUsage(_ id: UUID, _ state: ProviderUsageState?) {
@@ -130,22 +138,12 @@ extension AccountViewModel {
             return
         }
         providerUsageCacheLoaded = true
-        let known = Set(providerUsageAccountIDs)
+        let known = Set(usageAccountIDs(for: .provider))
         var merged = providerUsage
         for (id, usage) in cached where known.contains(id) && merged[id] == nil {
             merged[id] = ProviderUsageState(usage: usage, checkedAt: usage.fetchedAt)
         }
         if merged != providerUsage { providerUsage = merged }
-    }
-
-    /// Automatic pass: only accounts that are due. `onCadence` is the fixed timer tick.
-    func refreshProviderUsage(onCadence: Bool = false) async {
-        await refreshDroidConversations()
-        let due = providerUsageAccountIDs.filter {
-            ProviderUsagePolicy.isDue(providerUsage[$0], onCadence: onCadence)
-        }
-        Task { await self.refreshSideChecks() }
-        await runProviderUsage(due)
     }
 
     func refreshDroidConversations() async {
@@ -361,38 +359,27 @@ extension AccountViewModel {
         claudeShellIntegrationOn = await manager.claudeShellIntegrationInstalled()
     }
 
-    /// Manual refresh: immediate, ignoring age and the failure cooldown.
-    func refreshProviderUsage(accountIDs: [UUID]) async {
-        await runProviderUsage(accountIDs.filter { providerUsage[$0]?.isRefreshing != true })
-    }
-
-    func refreshProviderUsage(accountID: UUID) async {
+    func refreshAnyUsage(accountID: UUID) async {
         #if AI_MANAGER_PREVIEW
-        if isDemo {
+        if isDemo, !usageAccountIDs(for: .codex).contains(accountID) {
             notice = "Demo usage is illustrative. No provider was contacted."
             return
         }
         #endif
-        await refreshProviderUsage(accountIDs: [accountID])
+        await refreshAnyUsage(accountIDs: [accountID])
     }
 
-    /// The toolbar's Refresh All Usage: every saved account, each with its provider's pipeline.
     func refreshAllUsage() async {
-        let accounts = status?.accounts ?? []
-        for account in accounts where account.identity.providerID == .codex {
-            await refreshUsage(accountID: account.id)
-        }
-        await refreshProviderUsage(accountIDs: accounts
-            .filter { $0.identity.providerID != .codex }.map(\.id))
+        await refreshAnyUsage(accountIDs: status?.accounts.map(\.id) ?? [])
     }
 
-    /// Refreshes one saved account with the pipeline of its provider.
-    func refreshAnyUsage(accountID: UUID) async {
-        if status?.accounts.first(where: { $0.id == accountID })?.identity.providerID == .codex {
-            await refreshUsage(accountID: accountID)
-        } else {
-            await refreshProviderUsage(accountID: accountID)
+    /// Manual refresh bypasses cache age and failure cooldowns.
+    func refreshAnyUsage(accountIDs: [UUID]) async {
+        let requested = Set(accountIDs)
+        for id in usageAccountIDs(for: .codex) where requested.contains(id) {
+            await refreshCodexUsage(accountID: id)
         }
+        await runProviderUsage(accountIDs)
     }
 
     /// Used by the Allow access buttons: the focused Droid card, the Accounts table row, and the menu bar row.
@@ -404,8 +391,10 @@ extension AccountViewModel {
     }
 
     private func runProviderUsage(_ requested: [UUID], interactive: Bool = false) async {
-        let known = Set(providerUsageAccountIDs)
-        let ids = requested.filter(known.contains)
+        let requested = Set(requested)
+        let ids = usageAccountIDs(for: .provider).filter {
+            requested.contains($0) && providerUsage[$0]?.isRefreshing != true
+        }
         guard !ids.isEmpty, paths.isolationRoot == nil, let manager else { return }
         for id in ids {
             var state = providerUsage[id] ?? ProviderUsageState()
@@ -442,7 +431,7 @@ extension AccountViewModel {
     }
 
     private func applyProviderUsage(_ id: UUID, _ result: Result<ProviderUsage, Error>) {
-        guard providerUsageAccountIDs.contains(id) else {
+        guard usageAccountIDs(for: .provider).contains(id) else {
             providerUsage[id] = nil
             return
         }
@@ -478,17 +467,22 @@ extension AccountViewModel {
         await prepareUsageCache()
         guard let usageCache else { return }
         do {
-            let accountIDs = status?.accounts.map(\.id) ?? []
-            let cached = try await usageCache.latest(for: accountIDs)
-            let newUsage = Dictionary(uniqueKeysWithValues: cached.map { ($0.accountID, $0) })
-            let newSnapshots = Dictionary(uniqueKeysWithValues: cached.compactMap { entry in
-                entry.snapshot.map { (entry.accountID, $0) }
-            })
+            let codexIDs = usageAccountIDs(for: .codex)
+            let cached = try await usageCache.latest(for: codexIDs)
+            let entries = Dictionary(uniqueKeysWithValues: cached.map { ($0.accountID, $0) })
             var daily: [UUID: [CodexDailyUsageSnapshot]] = [:]
-            for id in accountIDs { daily[id] = try await usageCache.dailyUsage(for: id) }
-            if accountUsage != newUsage { accountUsage = newUsage }
-            if usageSnapshots != newSnapshots { usageSnapshots = newSnapshots }
-            if retainedDailyUsage != daily { retainedDailyUsage = daily }
+            for id in codexIDs { daily[id] = try await usageCache.dailyUsage(for: id) }
+
+            let known = Set(status?.accounts.map(\.id) ?? [])
+            var merged = providerUsage.filter { known.contains($0.key) }
+            for id in codexIDs where known.contains(id) {
+                var state = merged[id] ?? ProviderUsageState()
+                state.codexCache = entries[id]
+                state.codexSnapshot = entries[id]?.snapshot
+                state.retainedDaily = daily[id]
+                merged[id] = state
+            }
+            if merged != providerUsage { providerUsage = merged }
         } catch {
             usageError = CodexUsageStatisticsFailure.storageUnavailable.message
             usageErrorAccountID = nil
@@ -548,8 +542,13 @@ extension AccountViewModel {
         await perform(failure: "Couldn’t clear the usage cache.") {
             await prepareUsageCache()
             try await usageCache?.purgeAll()
-            accountUsage.removeAll()
-            usageSnapshots.removeAll()
+            let cleared = providerUsage.mapValues { state in
+                var state = state
+                state.codexCache = nil
+                state.codexSnapshot = nil
+                return state
+            }
+            if cleared != providerUsage { providerUsage = cleared }
             usageError = nil
             usageErrorAccountID = nil
             notice = "Usage cache cleared."

@@ -206,8 +206,7 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
           balance: credits))
       }
     }
-    if let monthly = extras?.monthlyCredits, !hidden.contains(MonthlyCreditsRow.rowID) {
-      let window = monthly.window
+    if let window = extras?.monthlyCredits?.window, !hidden.contains(window.id) {
       reported.append(Window(title: window.title, used: window.usedPercent.map { Int($0.rounded()) },
         resetsAt: window.resetsAt, minutes: nil, sourceWindow: window))
     }
@@ -226,6 +225,13 @@ struct MenuBarUsageSnapshot: Equatable, Sendable {
       secondaryMinutes: second?.windowDurationMinutes.map(Int.init), providerWindows: reported)
   }
 
+}
+
+extension ProviderID {
+  var supportsMenuUsageRefresh: Bool { UsageRefreshSource(self) == .codex || ProviderCatalog.spec(self) != nil }
+
+  // Droid also displays the controls while its usage comes from its separate login flow.
+  var showsMenuUsageControls: Bool { self == .droid || supportsMenuUsageRefresh }
 }
 
 struct MenuBarAccountSnapshot: Identifiable, Equatable, Sendable {
@@ -274,10 +280,7 @@ struct MenuBarAccountSnapshot: Identifiable, Equatable, Sendable {
   /// The row shows one prompt line and one button instead of usage: Sign in or Allow access.
   var showsPrompt: Bool { !isVerified || needsDroidAccess }
 
-  /// Codex and every provider with a usage spec can be refreshed from the popover.
-  var supportsUsageRefresh: Bool {
-    providerID == .codex || providerID == .droid || ProviderCatalog.spec(providerID) != nil
-  }
+  var supportsUsageRefresh: Bool { providerID.showsMenuUsageControls }
 
   /// Only the agent CLIs launch from Switch; generic providers have no tool to open.
   var supportsLaunch: Bool {

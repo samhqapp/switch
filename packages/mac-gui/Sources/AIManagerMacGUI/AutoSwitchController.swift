@@ -53,9 +53,7 @@ final class AutoSwitchController {
     // @Published fires before the value changes; wait for the burst to settle, then read.
     Publishers.MergeMany([
       model.$status.map { _ in () }.eraseToAnyPublisher(),
-      model.$usageSnapshots.map { _ in () }.eraseToAnyPublisher(),
       model.$providerUsage.map { _ in () }.eraseToAnyPublisher(),
-      model.$accountUsage.map { _ in () }.eraseToAnyPublisher(),
       model.$isBusy.map { _ in () }.eraseToAnyPublisher(),
     ])
     .debounce(for: .milliseconds(500), scheduler: DispatchQueue.main)

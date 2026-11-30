@@ -2,6 +2,33 @@ import AppKit
 import AIManagerCore
 import Combine
 
+/// Advance missed deadlines together after sleep, leaving each cadence anchored to launch.
+struct UsageRefreshSchedule {
+    private let start: Date
+    private var lastTick: Date
+    private let intervals: [UsageRefreshSource: TimeInterval] = [
+        .codex: AccountManager.usageRefreshInterval, .provider: ProviderUsagePolicy.interval
+    ]
+
+    init(start: Date) {
+        self.start = start
+        lastTick = start
+    }
+
+    private func next(_ interval: TimeInterval) -> Date {
+        let elapsed = lastTick.timeIntervalSince(start)
+        return start.addingTimeInterval((floor(elapsed / interval) + 1) * interval)
+    }
+
+    var nextFire: Date { intervals.values.map(next).min()! }
+
+    mutating func takeDue(at now: Date) -> Set<UsageRefreshSource> {
+        let due = Set(intervals.compactMap { next($0.value) <= now ? $0.key : nil })
+        lastTick = max(lastTick, now)
+        return due
+    }
+}
+
 @MainActor
 final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private lazy var model = AccountViewModel(paths: .environment())
@@ -12,6 +39,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private var activityTask: Task<Void, Never>?
     private var modelObservers = Set<AnyCancellable>()
     private var reminderTimer: Timer?
+    private var usageTimer: Timer?
     private var quotaNotifier: QuotaNotifier?
     private var autoSwitch: AutoSwitchController?
     /// Set by a background launch (`open -g`): the main window waits for the first activation.
@@ -70,31 +98,10 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         DefaultsChanges.publisher(for: [AppearanceOverride.key])
             .sink { [weak self] in self?.applyAppearance() }
             .store(in: &modelObservers)
-        MenuBarChanges.publisher(status: model.$status, usage: model.$usageSnapshots,
-            daily: model.$retainedDailyUsage, providers: model.$providerUsage, price: model.$apiPrice)
+        MenuBarChanges.publisher(status: model.$status, providers: model.$providerUsage, price: model.$apiPrice)
             .sink { [weak self] in self?.updateMenuBar() }
             .store(in: &modelObservers)
-        Timer.publish(
-            every: AccountViewModel.usageRefreshInterval,
-            on: .main,
-            in: .common
-        )
-        .autoconnect()
-        .sink { [weak self] _ in
-            Task { @MainActor [weak self] in
-                await self?.model.refreshAutomaticUsage(onCadence: true)
-            }
-        }
-        .store(in: &modelObservers)
-        // Other providers keep their own five-minute cadence.
-        Timer.publish(every: ProviderUsagePolicy.interval, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    await self?.model.refreshProviderUsage(onCadence: true)
-                }
-            }
-            .store(in: &modelObservers)
+        scheduleUsage(UsageRefreshSchedule(start: Date()))
         let menuController = AIManagerMenuController(
             applicationName: AIManagerBrand.bundleDisplayName(),
             addAccount: { [weak self] in self?.addAccountFromMenuBar() },
@@ -171,6 +178,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        usageTimer?.invalidate()
         activityTask?.cancel()
         windowController?.savePlacement()
         if let instanceActivationObserver {
@@ -178,28 +186,33 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The popover's refresh: usage for every account that shows in the menu bar.
+    private func scheduleUsage(_ schedule: UsageRefreshSchedule) {
+        let timer = Timer(fire: schedule.nextFire, interval: 0, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                var schedule = schedule
+                let due = schedule.takeDue(at: Date())
+                self.scheduleUsage(schedule)
+                Task { await self.model.refreshAutomaticUsage(onCadence: true, sources: due) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        usageTimer = timer
+    }
+
+    /// Refresh the accounts that have usage enabled in the popover.
     private func refreshEnabledUsage() async {
         let accounts = model.status?.accounts.filter {
-            MenuBarUsagePreferences.showsUsage(for: $0.id)
+            MenuBarUsagePreferences.showsUsage(for: $0.id) && $0.identity.providerID.supportsMenuUsageRefresh
         } ?? []
-        for account in accounts where account.identity.providerID == .codex {
-            await model.refreshUsage(accountID: account.id)
-        }
-        await model.refreshProviderUsage(accountIDs: accounts.filter {
-            $0.identity.providerID != .codex
-                && ProviderCatalog.spec($0.identity.providerID) != nil
-        }.map(\.id))
+        await model.refreshAnyUsage(accountIDs: accounts.map(\.id))
     }
 
     /// The popover row menu's refresh: one account.
     private func refreshUsage(of accountID: UUID) async {
-        guard let account = model.status?.accounts.first(where: { $0.id == accountID }) else { return }
-        if account.identity.providerID == .codex {
-            await model.refreshUsage(accountID: accountID)
-        } else if ProviderCatalog.spec(account.identity.providerID) != nil {
-            await model.refreshProviderUsage(accountIDs: [accountID])
-        }
+        guard model.status?.accounts.first(where: { $0.id == accountID })?.identity.providerID
+            .supportsMenuUsageRefresh == true else { return }
+        await model.refreshAnyUsage(accountID: accountID)
     }
 
     private func advancedImport() {
@@ -251,15 +264,13 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
 
     private func menuBarSnapshot() -> MenuBarSnapshot {
         guard let status = model.status else { return .empty }
-        let usageSnapshots = model.usageSnapshots
         let providerUsage = model.providerUsage
         let result = MenuBarSnapshot(
             accounts: status.accounts.map { account in
-                MenuBarAccountBuilder.account(account, status: status, providerUsage: providerUsage,
-                    usageSnapshots: usageSnapshots, dailyUsage: model.retainedDailyUsage, apiPrice: model.apiPrice)
+                MenuBarAccountBuilder.account(account, status: status, usageState: providerUsage[account.id],
+                    apiPrice: model.apiPrice)
             },
-            lastRefreshedAt: (usageSnapshots.values.map(\.fetchedAt)
-                + providerUsage.values.compactMap { $0.usage?.fetchedAt }).max(),
+            lastRefreshedAt: providerUsage.values.compactMap { $0.codexSnapshot?.fetchedAt ?? $0.usage?.fetchedAt }.max(),
             serviceOrder: MenuBarServicePreferences.order(),
             hiddenServices: MenuBarServicePreferences.hiddenServices(),
             hiddenAccounts: MenuBarServicePreferences.hiddenAccounts(),

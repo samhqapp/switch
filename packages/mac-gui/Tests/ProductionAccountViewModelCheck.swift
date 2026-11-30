@@ -685,7 +685,7 @@ struct ProductionAccountViewModelCheck {
                    "A second key replaced the provider default")
 
         // No network in isolation: a refresh leaves the state alone.
-        await model.refreshProviderUsage(accountID: account.id)
+        await model.refreshAnyUsage(accountID: account.id)
         try expect(model.providerUsage[account.id]?.isRefreshing != true, "An isolated refresh started a fetch")
 
         // The cache is private and a new model shows it before any check.
@@ -717,8 +717,8 @@ struct ProductionAccountViewModelCheck {
         try expect(reopened.providerUsage.count == 2, "Usage of an unknown account entered the model")
         var publications = 0
         let observation = reopened.objectWillChange.sink { publications += 1 }
-        await reopened.refreshProviderUsage(accountID: account.id)
-        await reopened.refreshProviderUsage()
+        await reopened.refreshAnyUsage(accountID: account.id)
+        await reopened.refreshAutomaticUsage(sources: [.provider])
         withExtendedLifetime(observation) {}
         try expect(publications == 0, "An isolated provider refresh republished the interface")
         await reopened.refreshProviderStatus()
@@ -1201,7 +1201,7 @@ struct ProductionAccountViewModelCheck {
         await model.switchDefault(to: personal.id)
         try expect(model.notice?.contains("pending") == true, "A busy Droid switch did not report its queued conversation update")
         try FileManager.default.removeItem(at: writer)
-        await model.refreshProviderUsage(onCadence: true)
+        await model.refreshAutomaticUsage(onCadence: true, sources: [.provider])
         try expect(try Data(contentsOf: source) == original, "The existing refresh timer did not finish the queued binding")
         try expect(model.notice?.contains("ready to resume") == true, "Background binding completion was not reported")
 

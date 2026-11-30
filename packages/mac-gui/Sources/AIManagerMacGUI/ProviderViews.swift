@@ -28,9 +28,6 @@ struct DroidUsageKeyPanel: View {
   }
 }
 
-// Account detail and usage presentation for providers beyond Codex CLI: every generic provider,
-// plus the usage section of Grok Build and Claude Code profiles.
-
 /// Provider icon tile used in lists: the brand's full app icon edge to edge on its own background,
 /// or its transparent mark with optical padding on the brand's tile color, or the template glyph on
 /// a neutral tile for a provider with no official icon. All tiles share one corner radius.
@@ -269,115 +266,126 @@ struct ProviderUsagePanel: View {
     _hiddenRaw = AppStorage(wrappedValue: "", HiddenUsageRows.key(for: account.id))
   }
 
-  /// Grok Build always shows the section; Claude Code profiles only once usage has arrived.
-  static func applies(to account: AccountRecord, in model: AccountViewModel) -> Bool {
-    switch account.identity.providerID {
-    case .codex: false
-    case .grokBuild: true
-    case .claudeCode: true
-    default: true
-    }
-  }
-
   private var state: ProviderUsageState? { model.providerUsage[account.id] }
-  private var needsSignIn: Bool {
-    state?.needsSignIn == true || account.verification.state == .needsSignIn
-  }
-  /// Stale values never sit beside a sign-in request.
-  private var usage: ProviderUsage? { needsSignIn ? nil : state?.usage }
+  private var providerID: ProviderID { account.identity.providerID }
   private var isRefreshing: Bool { state?.isRefreshing == true }
-  private var hasUsage: Bool {
-    guard let usage, usage.availability != .noPlan else { return false }
-    return usage.windows.contains { $0.usedPercent != nil } || usage.cost.map(ProviderCostRow.hasContent) == true
-      || !usage.sections.isEmpty || !usage.charts.isEmpty
+
+  private func refresh() {
+    Task { await model.refreshAnyUsage(accountID: account.id) }
   }
 
   var body: some View {
+    let content = UsagePanelContent(state: state, needsSignIn: model.needsSignIn(account))
     AIMSection("Usage", accessory: {
-      if hasUsage, let usage {
-        status(usage)
+      if let fetchedAt = content.fetchedAt {
+        status(fetchedAt)
       } else {
-        EmptyUsageHeader(reason: AccountUsageSummary.reason(for: account, model: model).full,
-          isRefreshing: isRefreshing, disabled: model.isBusy,
-          refresh: { Task { await model.refreshProviderUsage(accountID: account.id) } },
-          copy: { model.copyWarnings([AccountUsageSummary.reason(for: account, model: model).full]) })
+        let reason = AccountUsageSummary.reason(for: account, model: model).full
+        EmptyUsageHeader(reason: reason, isRefreshing: isRefreshing, disabled: model.isBusy,
+          refresh: refresh, copy: { model.copyWarnings([reason]) })
       }
     }) {
-      if hasUsage, let usage {
-        populated(usage)
-      } else {
-        emptyState
-      }
-    }
-  }
-
-  // MARK: Populated
-
-  @ViewBuilder private func populated(_ usage: ProviderUsage) -> some View {
-    let windows = HiddenUsageRows.visible(
-      usage.windows, hidden: HiddenUsageRows.parse(hiddenRaw), id: \.id)
-    ForEach(windows) { window in
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        ProviderWindowMeter(window: window, providerID: account.identity.providerID, now: context.date)
-          .usageRowMenu(accountID: account.id, rowID: window.id) {
-            Task { await model.refreshProviderUsage(accountID: account.id) }
+      if content.hasUsage {
+        let hidden = HiddenUsageRows.parse(hiddenRaw)
+        ForEach(content.groups) { group in
+          if let title = group.title {
+            VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
+              HStack(alignment: .firstTextBaseline, spacing: AIMTheme.sectionSpacing) {
+                Text(title).aimText(.section).lineLimit(1).help(title)
+                if let name = group.model, !name.isEmpty {
+                  Text(name).aimText(.secondary, monospaced: true).lineLimit(1).help(name)
+                }
+                Spacer()
+                if let plan = group.plan { Text(plan).aimText(.secondary) }
+              }
+              windowRows(group, hidden: hidden)
+              if group.credits != nil || group.spendControl != nil {
+                VStack(spacing: AIMTheme.rowSpacing) {
+                  if let credits = group.credits {
+                    UsageFact(label: "Credits", value: credits)
+                      .usageBarDrag(group.creditsKey, provider: providerID)
+                  }
+                  if let value = group.spendControl { UsageFact(label: "Spend control", value: value) }
+                }
+              }
+            }
+          } else {
+            windowRows(group, hidden: hidden)
           }
-      }
-      .usageBarDrag(window.title, provider: account.identity.providerID, window: window)
-    }
-
-    if let cost = usage.cost, ProviderCostRow.hasContent(cost) {
-      ProviderCostRow(cost: cost, providerID: account.identity.providerID, hasWindows: !usage.windows.isEmpty)
-    }
-
-    ForEach(usage.charts, id: \.id) { chart in
-      UsageChartView(chart: chart)
-    }
-
-    ForEach(Array(usage.sections.enumerated()), id: \.offset) { _, section in
-      ProviderSectionRows(section: section, providerID: account.identity.providerID)
-    }
-
-    HiddenUsageRowsNote(accountID: account.id, rowIDs: usage.windows.map(\.id))
-
-    if usage.windows.isEmpty, usage.cost.map(ProviderCostRow.hasContent) != true, usage.sections.isEmpty,
-       usage.charts.isEmpty {
-      UsageUnavailableRow(text: "No usage values returned")
-    }
-  }
-
-  @ViewBuilder private func status(_ usage: ProviderUsage) -> some View {
-    HStack(spacing: AIMTheme.rowSpacing) {
-      if let failure = state?.error {
-        Text("Outdated").aimText(.secondary, tint: AIMTheme.amber)
-          .help(failure)
-        Text(usage.fetchedAt.formatted(date: .omitted, time: .shortened))
-          .aimText(.secondary).monospacedDigit()
-        WarningCopyButton(label: "Copy usage error") { model.copyWarnings([failure]) }
+        }
+        if let cost = content.cost {
+          ProviderCostRow(cost: cost, providerID: providerID, hasWindows: !content.groups.isEmpty)
+        }
+        ForEach(content.charts, id: \.id) { chart in UsageChartView(chart: chart) }
+        ForEach(Array(content.sections.enumerated()), id: \.offset) { _, section in
+          ProviderSectionRows(section: section, providerID: providerID)
+        }
+        HiddenUsageRowsNote(accountID: account.id, rowIDs: content.hiddenRowIDs)
+        if content.showsUnavailableLimits { UsageUnavailableRow(text: "Rate limits unavailable") }
+      } else if let heading = AccountUsageSummary.placeholder(for: providerID).heading {
+        VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
+          HStack {
+            Text(heading).aimText(.section)
+            Spacer()
+          }
+          emptyWindows
+        }
       } else {
-        Text("Updated").aimText(.secondary)
-        Text(usage.fetchedAt.formatted(date: .omitted, time: .shortened))
+        emptyWindows
+      }
+    }
+    if !content.facts.isEmpty {
+      AIMSection("Usage facts") {
+        ForEach(content.facts) { fact in
+          UsageFact(label: fact.label, value: fact.value, help: fact.help)
+        }
+      }
+    }
+    let daily = model.dailyUsage(for: account.id)
+    if !daily.isEmpty {
+      AIMSection("Daily activity") { UsageActivityCalendar(rows: daily, model: model) }
+    }
+  }
+
+  private func windowRows(_ group: UsagePanelContent.WindowGroup, hidden: Set<String>) -> some View {
+    ForEach(group.rows.filter { !hidden.contains($0.id) }) { row in
+      TimelineView(.periodic(from: .now, by: 60)) { context in
+        ProviderWindowMeter(window: row.window, providerID: providerID, now: context.date)
+          .usageRowMenu(accountID: account.id, rowID: row.id, refresh: refresh)
+      }
+      .usageBarDrag(row.dragKey, provider: providerID, window: state?.usage == nil ? nil : row.window)
+    }
+  }
+
+  private var emptyWindows: some View {
+    ForEach(AccountUsageSummary.emptyWindows(for: account, model: model)) { window in
+      ProviderWindowMeter(window: window, providerID: providerID, now: Date())
+    }
+  }
+
+  private func status(_ fetchedAt: Date) -> some View {
+    let usesAppServer = state?.codexSnapshot != nil
+    let failure = model.usageError(for: account)
+    return HStack(spacing: AIMTheme.rowSpacing) {
+      if let failure {
+        Text(usesAppServer ? failure : "Outdated").aimText(.secondary, tint: AIMTheme.amber)
+          .lineLimit(1).help(failure)
+      } else {
+        Text(state?.codexCache?.isStale == true ? "Cached" : "Updated").aimText(.secondary)
+      }
+      if failure == nil || !usesAppServer {
+        Text(fetchedAt.formatted(date: .omitted, time: .shortened))
           .aimText(.secondary).monospacedDigit()
       }
-      refreshButton
-    }
-  }
-
-  // MARK: Empty, error, and sign-in states
-
-  @ViewBuilder private var emptyState: some View {
-    ForEach(AccountUsageSummary.emptyWindows(for: account, model: model)) { window in
-      ProviderWindowMeter(window: window, providerID: account.identity.providerID, now: Date())
-    }
-  }
-
-  @ViewBuilder private var refreshButton: some View {
-    if isRefreshing {
-      ProgressView().controlSize(.small).frame(width: 30, height: 30)
-        .accessibilityLabel("Refreshing usage")
-    } else {
-      AIMIconButton(icon: .refresh, label: "Refresh usage", disabled: model.isBusy) {
-        Task { await model.refreshProviderUsage(accountID: account.id) }
+      if let failure {
+        WarningCopyButton(label: "Copy usage error") { model.copyWarnings([failure]) }
+      }
+      if isRefreshing && !usesAppServer {
+        ProgressView().controlSize(.small).frame(width: 30, height: 30)
+          .accessibilityLabel("Refreshing usage")
+      } else {
+        AIMIconButton(icon: .refresh, label: isRefreshing ? "Refreshing usage" : "Refresh usage",
+          disabled: model.isBusy || (usesAppServer && model.usageRefreshAccountID != nil), action: refresh)
       }
     }
   }
