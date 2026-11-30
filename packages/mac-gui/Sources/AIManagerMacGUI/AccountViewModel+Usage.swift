@@ -73,12 +73,12 @@ extension AccountViewModel {
 
     private func refreshDueCodexUsage(enabled: Bool, onCadence: Bool) async {
         guard enabled, usageRefreshAccountID == nil else { return }
-        // Each Codex read starts a 71 MB app-server, so with no usage surface open only accounts
-        // that feed the tray, alerts or auto-switch refresh, and at the slower background pace.
+        // Each Codex read starts a 71 MB app-server, so with no usage surface open accounts whose
+        // popover row, alerts or auto-switch need usage refresh, at the slower background pace.
         let background = onCadence && !usageSurfacesVisible()
         let due = usageAccountIDs(for: .codex).filter {
             background
-                ? Self.usageDrivesBackgroundWork($0, provider: .codex)
+                ? Self.usageDrivesBackgroundWork($0)
                     && shouldRefreshCodexUsage(
                         accountID: $0, onCadence: false, interval: Self.backgroundUsageRefreshInterval)
                 : shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)

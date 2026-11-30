@@ -47,17 +47,12 @@ final class AccountViewModel: ObservableObject {
     /// With no usage window or popover open, Codex reads run at this slower pace.
     static let backgroundUsageRefreshInterval: TimeInterval = 10 * 60
 
-    /// True when an account's usage feeds something that runs with every window closed: the tray
-    /// label, quota alerts or auto-switch. Other accounts wait until a usage surface opens.
-    static func usageDrivesBackgroundWork(
-        _ accountID: UUID, provider: ProviderID, defaults: UserDefaults = .standard
-    ) -> Bool {
-        if AutoSwitchPreferences.isEnabled(defaults) || QuotaNotificationSettings.load(defaults).anyEnabled {
-            return true
-        }
-        return MenuBarServicePreferences.showsInTray(provider, defaults: defaults)
-            && !MenuBarServicePreferences.hiddenAccounts(defaults: defaults).contains(accountID)
-            && MenuBarUsagePreferences.showsUsage(for: accountID, defaults: defaults)
+    /// True when an account's usage must stay current with every window closed: quota alerts,
+    /// auto-switch, or its popover row. The popover lists every account, tray-hidden ones too, so
+    /// only an account whose usage is switched off waits until the main window opens.
+    static func usageDrivesBackgroundWork(_ accountID: UUID, defaults: UserDefaults = .standard) -> Bool {
+        AutoSwitchPreferences.isEnabled(defaults) || QuotaNotificationSettings.load(defaults).anyEnabled
+            || MenuBarUsagePreferences.showsUsage(for: accountID, defaults: defaults)
     }
 
     #if AI_MANAGER_PREVIEW

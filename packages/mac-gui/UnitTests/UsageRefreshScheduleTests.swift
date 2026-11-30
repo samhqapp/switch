@@ -22,12 +22,16 @@ final class UsageRefreshScheduleTests: XCTestCase {
     @MainActor
     func testBackgroundCodexRefreshOnlyForAccountsThatDriveWork() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "UsageRefreshScheduleTests-\(UUID())"))
-        let shown = UUID(), hidden = UUID()
-        MenuBarServicePreferences.toggleAccountVisibility(hidden, defaults: defaults)
-        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(shown, provider: .codex, defaults: defaults))
-        XCTAssertFalse(AccountViewModel.usageDrivesBackgroundWork(hidden, provider: .codex, defaults: defaults))
+        let shown = UUID(), trayHidden = UUID(), usageOff = UUID()
+        MenuBarServicePreferences.toggleAccountVisibility(trayHidden, defaults: defaults)
+        MenuBarServicePreferences.toggleVisibility(.codex, defaults: defaults)
+        MenuBarUsagePreferences.setOverride(false, for: usageOff, defaults: defaults)
+        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(shown, defaults: defaults))
+        // The popover lists tray-hidden accounts and hidden services too, so their usage stays fresh.
+        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(trayHidden, defaults: defaults))
+        XCTAssertFalse(AccountViewModel.usageDrivesBackgroundWork(usageOff, defaults: defaults))
         defaults.set(true, forKey: AutoSwitchPreferences.enabledKey)
-        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(hidden, provider: .codex, defaults: defaults))
+        XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(usageOff, defaults: defaults))
 
         let now = Date(timeIntervalSince1970: 50_000)
         let background = AccountViewModel.backgroundUsageRefreshInterval
