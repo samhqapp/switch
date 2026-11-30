@@ -38,22 +38,52 @@ enum OpenCodeGoUsage {
         static let shared = SpendScans()
         private var last: [String: MajorsSpend.Report] = [:]
         private var running: Set<String> = []
+        private struct Waiter {
+            let result: CheckedContinuation<MajorsSpend.Report?, Never>
+            let timeout: Task<Void, Never>
+        }
+        private var waiters: [String: [UUID: Waiter]] = [:]
 
         func spend(account: String, budget: Duration = .seconds(5),
                    scan: @escaping @Sendable () -> MajorsSpend.Report?) async -> MajorsSpend.Report? {
             if running.insert(account).inserted {
-                Task.detached { let report = scan(); await self.finish(account, report) }
+                let paths = ProviderPaths.managerPaths
+                Task.detached {
+                    let report = ProviderPaths.$managerPaths.withValue(paths) { scan() }
+                    await self.finish(account, report)
+                }
             }
             let deadline = ContinuousClock.now + budget
-            while running.contains(account), ContinuousClock.now < deadline {
-                do { try await Task.sleep(for: .milliseconds(50)) } catch { break }
+            let id = UUID()
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { result in
+                    guard !Task.isCancelled, ContinuousClock.now < deadline, running.contains(account) else {
+                        return result.resume(returning: last[account])
+                    }
+                    let timeout = Task {
+                        do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                        self.resume(account, id)
+                    }
+                    waiters[account, default: [:]][id] = Waiter(result: result, timeout: timeout)
+                }
+            } onCancel: {
+                Task { await self.resume(account, id) }
             }
-            return last[account]
+        }
+
+        private func resume(_ account: String, _ id: UUID) {
+            guard let waiter = waiters[account]?.removeValue(forKey: id) else { return }
+            waiter.timeout.cancel()
+            waiter.result.resume(returning: last[account])
+            if waiters[account]?.isEmpty == true { waiters[account] = nil }
         }
 
         private func finish(_ account: String, _ report: MajorsSpend.Report?) {
             last[account] = report
             running.remove(account)
+            if let pending = waiters[account]?.keys {
+                for id in pending { resume(account, id) }
+            }
         }
     }
 
@@ -141,13 +171,7 @@ enum OpenCodeGoUsage {
         return code == SQLITE_ROW
     }
 
-    private static let provider = "COALESCE(json_extract(data,'$.model.providerID'), json_extract(data,'$.providerID'))"
-    private static let tokens = """
-        COALESCE(json_extract(data,'$.tokens.total'),
-                 COALESCE(json_extract(data,'$.tokens.input'),0) + COALESCE(json_extract(data,'$.tokens.output'),0)
-                 + COALESCE(json_extract(data,'$.tokens.reasoning'),0) + COALESCE(json_extract(data,'$.tokens.cache.read'),0)
-                 + COALESCE(json_extract(data,'$.tokens.cache.write'),0))
-        """
+    private static let history = OpenCodeSpendHistory()
 
     /// Today, Yesterday and Last 30 days from the cost OpenCode records on each hosted (Go and Zen)
     /// assistant message in `opencode*.db`. OpenCode 1 writes `message`, OpenCode 2 `session_message`
@@ -164,40 +188,7 @@ enum OpenCodeGoUsage {
                 .filter { $0.hasPrefix("opencode") && $0.hasSuffix(".db") }.sorted()
                 .map { directory.appending(path: $0) }
         }
-        var seen = Set<String>()
-        var entries: [MajorsSpend.Entry] = []
-        for file in files where paths.allowsRead(file) {
-            var db: OpaquePointer?
-            guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-                sqlite3_close(db)
-                continue
-            }
-            defer { sqlite3_close(db) }
-            sqlite3_busy_timeout(db, 1_500)
-            let hosted = "\(provider) IN ('opencode-go','opencode') AND json_type(data,'$.cost') IN ('integer','real')"
-            let queries = [
-                ("message", "json_extract(data,'$.role') = 'assistant'"),
-                ("session_message", "(type = 'assistant' OR (type = 'compaction' AND json_extract(data,'$.status') = 'completed'))"),
-            ]
-            for (table, role) in queries {
-                var statement: OpaquePointer?
-                let sql = "SELECT id, time_created, json_extract(data,'$.cost'), \(tokens) FROM \(table) "
-                    + "WHERE time_created >= ?1 AND json_valid(data) AND \(role) AND \(hosted)"
-                // A missing table fails to prepare, which only means that OpenCode generation is absent.
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { sqlite3_finalize(statement); continue }
-                defer { sqlite3_finalize(statement) }
-                sqlite3_bind_double(statement, 1, since.timeIntervalSince1970 * 1000)
-                while sqlite3_step(statement) == SQLITE_ROW {
-                    let id = sqlite3_column_text(statement, 0).map { String(cString: $0) }
-                    if let id, !seen.insert(id).inserted { continue }
-                    let ms = sqlite3_column_double(statement, 1)
-                    guard ms > 0 else { continue }
-                    entries.append(MajorsSpend.Entry(
-                        date: Date(timeIntervalSince1970: ms / 1000), cost: max(0, sqlite3_column_double(statement, 2)),
-                        tokens: Fmt.clampedInt(sqlite3_column_double(statement, 3), 0...1_000_000_000_000_000)))
-                }
-            }
-        }
+        let entries = history.dailyTotals(files: files.filter(paths.allowsRead), since: since, calendar: calendar)
         return MajorsSpend.report(entries, now: now, calendar: calendar, title: "Spend (\(PlatformText.thisComputer))")
     }
 
