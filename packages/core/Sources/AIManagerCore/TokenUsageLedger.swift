@@ -330,14 +330,20 @@ extension CodexUsageStatisticsCache {
         scope: String? = nil
     ) throws {
         let source = scope.map { "api:" + CoreSupport.digest(Data($0.utf8)) } ?? "api"
+        // Prepared once for the whole batch, reset for each day.
+        let q = try prepare(
+            db,
+            """
+            SELECT MAX(observed), MAX(coverage LIKE '%partial%') FROM token_usage
+            WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?
+            """)
+        defer { sqlite3_finalize(q) }
+        let delete = try prepare(
+            db, "DELETE FROM token_usage WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?")
+        defer { sqlite3_finalize(delete) }
         for (day, dayRows) in Dictionary(grouping: rows, by: \.day) {
-            let q = try prepare(
-                db,
-                """
-                SELECT MAX(observed), MAX(coverage LIKE '%partial%') FROM token_usage
-                WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?
-                """)
-            defer { sqlite3_finalize(q) }
+            sqlite3_reset(q)
+            sqlite3_reset(delete)
             bind(provider, to: q, at: 1)
             bind(account, to: q, at: 2)
             bind(day, to: q, at: 3)
@@ -351,9 +357,6 @@ extension CodexUsageStatisticsCache {
                     continue
                 }
             }
-            let delete = try prepare(
-                db, "DELETE FROM token_usage WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?")
-            defer { sqlite3_finalize(delete) }
             bind(provider, to: delete, at: 1)
             bind(account, to: delete, at: 2)
             bind(day, to: delete, at: 3)

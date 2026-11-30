@@ -118,7 +118,7 @@ extension AccountViewModel {
         guard let usageCache else { return }
         do {
             try await usageCache.upsertSuccess(accountID: accountID, snapshot: snapshot)
-            await loadCachedUsage()
+            await loadCachedUsage(only: [accountID])
         } catch {
             usageError = CodexUsageStatisticsFailure.storageUnavailable.message
             usageErrorAccountID = nil
@@ -548,11 +548,12 @@ extension AccountViewModel {
         ProviderUsageCache.saveLatest(snapshot, to: url)
     }
 
-    func loadCachedUsage() async {
+    /// `only` limits the reread to the accounts a refresh just saved; nil rereads every Codex account.
+    func loadCachedUsage(only: Set<UUID>? = nil) async {
         await prepareUsageCache()
         guard let usageCache else { return }
         do {
-            let codexIDs = usageAccountIDs(for: .codex)
+            let codexIDs = usageAccountIDs(for: .codex).filter { only?.contains($0) ?? true }
             let cached = try await usageCache.latest(for: codexIDs)
             let entries = Dictionary(uniqueKeysWithValues: cached.map { ($0.accountID, $0) })
             var daily: [UUID: [CodexDailyUsageSnapshot]] = [:]
