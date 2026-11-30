@@ -40,8 +40,8 @@ public struct ModelRate: Codable, Equatable, Sendable {
 
     /// USD for one request. 1-hour cache writes bill at 2x the input rate.
     func cost(input: Int, output: Int, cacheRead: Int, cacheWrite5m: Int, cacheWrite1h: Int,
-              fast: Bool) -> Double {
-        let long = input + cacheRead + cacheWrite5m + cacheWrite1h > Self.longContextThreshold
+              fast: Bool, longContext: Bool? = nil) -> Double {
+        let long = longContext ?? (input + cacheRead + cacheWrite5m + cacheWrite1h > Self.longContextThreshold)
         func pick(_ base: Double, _ above: Double?) -> Double { long ? (above ?? base) : base }
         let inputRate = pick(inputPerMillion, inputAbove200k)
         let total = Double(input) * inputRate
@@ -257,9 +257,8 @@ public struct ClaudeDailyCost: Codable, Equatable, Sendable {
     }
 }
 
-/// One parsed usage line. Stored in the cache as tokens, never dollars, so a price change
-/// reprices without re-reading the logs.
-struct ClaudeUsageEvent: Codable, Equatable {
+/// Transient fields needed while resolving one response.
+struct ClaudeUsageEvent {
     var time: Date
     var input: Int
     var output: Int
@@ -275,8 +274,6 @@ struct ClaudeUsageEvent: Codable, Equatable {
     var costUSD: Double?
     /// Raw model name, `<synthetic>` included.
     var model: String?
-    /// Index of the source file while one scan runs. Never stored.
-    var origin = 0
     /// The line's `sessionId`. A response copied into another log keeps its own session.
     var session: String?
     /// The line's `cwd` while one file is parsed; the record keeps it per session instead. Never stored.
@@ -284,16 +281,12 @@ struct ClaudeUsageEvent: Codable, Equatable {
 
     var total: Int { input + output + cacheRead + cacheWrite5m + cacheWrite1h }
 
-    private enum CodingKeys: String, CodingKey {
-        case time, input, output, cacheRead, cacheWrite5m, cacheWrite1h, fast, hasSpeed
-        case messageID, requestID, sidechain, costUSD, model, session
-    }
 }
 
 /// Turns JSONL bytes into events. Owns its date formatters, so use one per scan.
 struct ClaudeLogParser {
     static let maxLineBytes = 1_048_576
-    private static let marker = Data(#""usage":{"#.utf8)
+    private static let marker = Data(#""usage""#.utf8)
     private let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -315,23 +308,63 @@ struct ClaudeLogParser {
         return (try? JSONSerialization.jsonObject(with: quoted, options: .fragmentsAllowed)) as? String
     }
 
-    func parse(_ data: Data) -> [ClaudeUsageEvent] {
-        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> [ClaudeUsageEvent] in
-            guard let base = raw.baseAddress else { return [] }
-            var events: [ClaudeUsageEvent] = []
-            var start = 0
-            while start < raw.count {
-                let found = memchr(base + start, 10, raw.count - start)
-                let end = found.map { base.distance(to: UnsafeRawPointer($0)) } ?? raw.count
-                defer { start = end + 1 }
-                guard end - start <= Self.maxLineBytes else { continue }
-                // Zero-copy view for the cheap substring prefilter; copy only matching lines.
-                let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base + start),
-                                count: end - start, deallocator: .none)
-                if view.range(of: Self.marker) != nil { events += parseLine(Data(view)) }
+    /// Read bounded chunks, discarding oversized lines until their next newline.
+    func scan(_ url: URL, size: Int, visit: (ClaudeUsageEvent) throws -> Void) throws -> (project: String?, offset: Int) {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(descriptor) }
+        let capacity = 128 * 1_024
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: MemoryLayout<UInt64>.alignment)
+        defer { buffer.deallocate() }
+        var pending = Data(), cwdTail = Data(), project: String?, oversized = false, offset = 0, consumed = 0
+        func line(_ bytes: Data) throws {
+            if bytes.range(of: Self.marker) != nil {
+                for event in parseLine(bytes) { try visit(event) }
             }
-            return events
         }
+        while consumed < size {
+            var length: Int
+            repeat { length = read(descriptor, buffer, min(size - consumed, capacity)) } while length == -1 && errno == EINTR
+            guard length > 0 else {
+                if length < 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            try autoreleasepool {
+                if project == nil {
+                    let bytes = Data(bytesNoCopy: buffer, count: length, deallocator: .none)
+                    // The first cwd can appear in a skipped tool record or straddle the read boundary.
+                    if !cwdTail.isEmpty { project = Self.cwd(in: cwdTail + bytes.prefix(4_104)) }
+                    if project == nil { project = Self.cwd(in: bytes) }
+                    if project == nil {
+                        let count = min(length, 4_104)
+                        cwdTail = Data(bytes: buffer + length - count, count: count)
+                    }
+                }
+                var start = 0
+                while start < length {
+                    let newline = memchr(buffer + start, 10, length - start)
+                    let end = newline.map { buffer.distance(to: $0) } ?? length
+                    let count = end - start
+                    if pending.count + count > Self.maxLineBytes { oversized = true }
+                    if !oversized {
+                        if newline != nil && pending.isEmpty {
+                            try line(Data(bytesNoCopy: buffer + start, count: count, deallocator: .none))
+                        } else {
+                            pending.append((buffer + start).assumingMemoryBound(to: UInt8.self), count: count)
+                            if newline != nil { try line(pending) }
+                        }
+                    }
+                    if newline != nil {
+                        offset = consumed + end + 1
+                        pending.removeAll(keepingCapacity: true)
+                        oversized = false
+                    }
+                    start = end + 1
+                }
+            }
+            consumed += length
+        }
+        return (project, offset)
     }
 
     func parseLine(_ line: Data) -> [ClaudeUsageEvent] {
@@ -413,7 +446,19 @@ public struct ClaudeHistoryRow: Equatable, Sendable {
     public var project: String
     public var accountID: String?
     public var tokens: Int64
+    public var inputTokens: Int64 = 0
+    public var outputTokens: Int64 = 0
+    public var cacheReadTokens: Int64 = 0
+    public var cacheWriteTokens: Int64 = 0
     public var costUSD: Double?
+}
+
+public struct ClaudeSourceHistory: Sendable {
+    public var path: String
+    public var size: Int
+    public var mtime: Double
+    public var committedOffset: Int
+    public var days: [ClaudeHistoryRow]
 }
 
 /// One Claude Code session (session ID and working directory) on one UTC day.
@@ -433,40 +478,29 @@ public actor ClaudeCostScanner {
     private struct FileRecord: Codable {
         var size: Int
         var mtime: Double
-        var events: [ClaudeUsageEvent]
-        /// First working directory the log names; nil in records saved before this field existed.
+        var offset: Int
+        var calendarID: String
+        var slotStart: Int
         var project: String?
-        /// First working directory of each session ID in the log.
         var cwds: [String: String]
-
-        init(size: Int, mtime: Double, data: Data, parser: ClaudeLogParser) {
-            self.size = size
-            self.mtime = mtime
-            events = parser.parse(data)
-            project = ClaudeLogParser.cwd(in: data) ?? ""
-            var cwds: [String: String] = [:]
-            for event in events {
-                if let session = event.session, let cwd = event.cwd, cwds[session] == nil { cwds[session] = cwd }
-            }
-            self.cwds = cwds
-        }
+        /// Fingerprints only select candidates. Equal fingerprints never decide that records match.
+        var messages: Data
+        var buckets: ClaudeBucketMap
+        /// Winners for the last selection of files overlapping this one.
+        var group: String?
+        var groupBuckets: ClaudeBucketMap?
     }
 
-    private struct HistoryMemo {
-        var files: [Found]
-        var accounts: [String?]
-        var day: Int
-        var first: Int
-        var builtAt: Date
-        var unpriced: Bool
-        var rows: [ClaudeHistoryRow]
-        var slots: [ClaudeHistoryRow]
+    private struct Source {
+        var file: Found
+        var record: FileRecord
+        var buckets: ClaudeBucketMap
     }
 
-    private var historyMemo: HistoryMemo?
     private var records: [String: FileRecord] = [:]
     private var pendingWrites = Set<String>()
     private var lastPruned: Double?
+    private var lastScanDay: Int?
     private let rootProvider: @Sendable () -> [URL]
     private var profileHomes: [URL] = []
     private let cacheURL: URL?
@@ -531,141 +565,143 @@ public actor ClaudeCostScanner {
     public func daily(days: Int = 30, now: Date = Date()) async throws -> [ClaudeDailyCost] {
         let today = calendar.startOfDay(for: now)
         let since = calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: today) ?? today
-        let files = refresh(since: since.timeIntervalSince1970, now: now)
-        let events = files.flatMap { records[$0.path]?.events ?? [] }
-        let kept = Self.dedup(events).filter { $0.time >= since }
-        var table = ModelRateTable([:])
-        if kept.contains(where: { $0.costUSD == nil && $0.model != nil && $0.model != "<synthetic>" }) {
-            table = ModelRateTable(await pricing())
+        let sources = refresh(since: since.timeIntervalSince1970, now: now).sources
+        var table = await rateTable(sources)
+        struct Day { var sums = ClaudeBucketSum(); var cost: Double?; var unpriced = Set<String>() }
+        var totals: [Double: Day] = [:]
+        for source in sources {
+            for (key, sum) in source.buckets where key.localDay >= since.timeIntervalSince1970 {
+                var day = totals[key.localDay] ?? Day()
+                day.sums.add(sum)
+                if let cost = sum.cost(key, table: &table) { day.cost = (day.cost ?? 0) + cost }
+                else if let model = key.model, sum.total > 0 { day.unpriced.insert(model) }
+                totals[key.localDay] = day
+            }
         }
-        return aggregate(kept, table: &table)
+        return totals.sorted { $0.key < $1.key }.map { start, day in
+            let parts = calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: start))
+            return ClaudeDailyCost(date: String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0),
+                inputTokens: day.sums.input, outputTokens: day.sums.output, cacheReadTokens: day.sums.read,
+                cacheWriteTokens: day.sums.write5m + day.sums.write1h, costUSD: day.cost,
+                unpricedModels: day.unpriced.sorted())
+        }
     }
 
-    /// Usage per UTC day, model and project for the last `days` days (today included).
-    /// `account` maps a log file's real path to the account whose own home holds it, nil for shared
-    /// homes. Parsing stays incremental (unchanged files are served from the cache, and an unchanged
-    /// file set returns the previous rows), and no message text is kept.
+    private func rateTable(_ sources: [Source]) async -> ModelRateTable {
+        for source in sources where source.buckets.keys.contains(where: { !$0.carried && $0.model != nil && $0.model != "<synthetic>" }) {
+            return ModelRateTable(await pricing())
+        }
+        return ModelRateTable([:])
+    }
+
     public func history(days: Int = 365, now: Date = Date(),
                         account: (String) -> String? = { _ in nil }) async -> [ClaudeHistoryRow] {
         await historyWithSlots(days: days, now: now, account: account).days
     }
 
-    /// `history`, plus the same usage per 15-minute slot (`day` holds the slot number, epoch seconds
-    /// / 900) since the start of yesterday (UTC), for the Today view.
-    public func historyWithSlots(days: Int = 365, now: Date = Date(), account: (String) -> String? = { _ in nil })
-        async -> (days: [ClaudeHistoryRow], slots: [ClaudeHistoryRow]) {
-        let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
-        let first = today - (max(days, 1) - 1)
-        let since = Double(first) * 86_400
-        let files = refresh(since: since, now: now)
-        let accounts = files.map { account($0.path) }
-        if let memo = historyMemo, memo.files == files, memo.accounts == accounts, memo.day == today, memo.first == first,
-           !memo.unpriced || now.timeIntervalSince(memo.builtAt) < 30 * 60 { return (memo.rows, memo.slots) }
-
-        var origins: [(project: String, account: String?)] = []
-        var events: [ClaudeUsageEvent] = []
-        var cwds: [String: String] = [:]
-        for (file, owner) in zip(files, accounts) {
-            guard let record = records[file.path] else { continue }
-            let project = record.project.flatMap { $0.isEmpty ? nil : $0 }
-                ?? URL(fileURLWithPath: file.path).deletingLastPathComponent().lastPathComponent
-            origins.append((project, owner))
-            cwds.merge(record.cwds) { first, _ in first }
-            events += record.events.map { var event = $0; event.origin = origins.count - 1; return event }
-        }
-        let kept = Self.dedup(events).filter {
-            $0.time.timeIntervalSince1970 >= since && $0.model != "<synthetic>" && $0.total > 0
-        }
-        var table = ModelRateTable([:])
-        if kept.contains(where: { $0.costUSD == nil && $0.model != nil }) {
-            table = ModelRateTable(await pricing())
-        }
-        struct RowKey: Hashable { var day: Int; var model: String?; var project: String; var account: String? }
-        var merged: [RowKey: (tokens: Int64, cost: Double?)] = [:]
-        var quarters: [RowKey: (tokens: Int64, cost: Double?)] = [:]
-        let firstQuarter = Double(today - 1) * 96
-        var unpriced = false
-        for event in kept {
-            let cost = Self.cost(of: event, table: &table)
-            if cost == nil { unpriced = true }
-            // A session counts under its own working directory, also when another log holds the copy that won.
-            var origin = origins[event.origin]
-            if let cwd = event.session.flatMap({ cwds[$0] }) { origin.project = cwd }
-            func add(_ key: RowKey, to sums: inout [RowKey: (tokens: Int64, cost: Double?)]) {
-                var sum = sums[key] ?? (0, nil)
-                sum.tokens += Int64(event.total)
-                if let cost { sum.cost = (sum.cost ?? 0) + cost }
-                sums[key] = sum
-            }
-            add(RowKey(day: Int((event.time.timeIntervalSince1970 / 86_400).rounded(.down)), model: event.model,
-                       project: origin.project, account: origin.account), to: &merged)
-            let quarter = (event.time.timeIntervalSince1970 / 900).rounded(.down)
-            if quarter >= firstQuarter {
-                add(RowKey(day: Int(quarter), model: event.model, project: origin.project, account: origin.account),
-                    to: &quarters)
-            }
-        }
-        var dayNames: [Int: String] = [:]
-        func dayName(_ day: Int) -> String {
-            if let known = dayNames[day] { return known }
-            let name = Self.utcDayName(day)
-            dayNames[day] = name
-            return name
-        }
-        let rows = merged.map { key, sum in
-            ClaudeHistoryRow(day: dayName(key.day), model: key.model, project: key.project,
-                             accountID: key.account, tokens: sum.tokens, costUSD: sum.cost)
-        }.sorted { ($0.day, $0.project, $0.model ?? "") < ($1.day, $1.project, $1.model ?? "") }
-        let slots = quarters.map { key, sum in
-            ClaudeHistoryRow(day: String(key.day), model: key.model, project: key.project,
-                             accountID: key.account, tokens: sum.tokens, costUSD: sum.cost)
-        }
-        historyMemo = HistoryMemo(files: files, accounts: accounts, day: today, first: first,
-                                  builtAt: now, unpriced: unpriced, rows: rows, slots: slots)
-        return (rows, slots)
+    private struct HistoryKey: Hashable {
+        var day: Int
+        var model: String?
+        var project: String
+        var account: String?
     }
 
-    /// The sessions (by session ID and working directory) with usage on one UTC day, from the same cache and dedup as
-    /// `history`.
+    private struct HistoryTotal {
+        var sum = ClaudeBucketSum()
+        var cost: Double?
+
+        mutating func add(_ incoming: ClaudeBucketSum, _ usd: Double?) {
+            sum.add(incoming)
+            if let usd { cost = (cost ?? 0) + usd }
+        }
+    }
+
+    private static func rows(_ totals: [HistoryKey: HistoryTotal], slots: Bool) -> [ClaudeHistoryRow] {
+        var names: [Int: String] = [:]
+        return totals.map { key, value in
+            let day = names[key.day] ?? (slots ? String(key.day) : utcDayName(key.day))
+            names[key.day] = day
+            let sum = value.sum
+            return ClaudeHistoryRow(day: day, model: key.model, project: key.project, accountID: key.account,
+                tokens: Int64(sum.total), inputTokens: Int64(sum.input), outputTokens: Int64(sum.output),
+                cacheReadTokens: Int64(sum.read), cacheWriteTokens: Int64(sum.write5m + sum.write1h), costUSD: value.cost)
+        }.sorted { ($0.day, $0.project, $0.model ?? "", $0.accountID ?? "") < ($1.day, $1.project, $1.model ?? "", $1.accountID ?? "") }
+    }
+
+    /// Identical dedup and project attribution for the ledger, the day chart and the recent slots.
+    private func historyRows(days: Int, now: Date, perSource: Bool, account: (String) -> String?)
+        async -> (days: [ClaudeHistoryRow], slots: [ClaudeHistoryRow], sources: [ClaudeSourceHistory], complete: Bool) {
+        let today = Int(floor(now.timeIntervalSince1970 / 86_400))
+        let first = today - (max(days, 1) - 1)
+        let (sources, complete) = refresh(since: Double(first) * 86_400, now: now)
+        let cwds = sessionDirectories(sources)
+        var table = await rateTable(sources)
+        var daily: [HistoryKey: HistoryTotal] = [:], quarters: [HistoryKey: HistoryTotal] = [:]
+        var rows: [ClaudeSourceHistory] = []
+        for source in sources {
+            let file = source.file, owner = account(file.path)
+            let fallback = source.record.project ?? URL(fileURLWithPath: file.path).deletingLastPathComponent().lastPathComponent
+            for (key, sum) in source.buckets where key.day >= first && key.model != "<synthetic>" && sum.total > 0 {
+                let project = key.session.flatMap { cwds[$0] } ?? fallback
+                var row = HistoryKey(day: key.day, model: key.model, project: project, account: owner)
+                let usd = sum.cost(key, table: &table)
+                daily[row, default: HistoryTotal()].add(sum, usd)
+                if !perSource, let quarter = key.quarter, quarter >= (today - 1) * 96 {
+                    row.day = quarter
+                    quarters[row, default: HistoryTotal()].add(sum, usd)
+                }
+            }
+            if perSource {
+                rows.append(ClaudeSourceHistory(path: file.path, size: file.size, mtime: file.mtime,
+                    committedOffset: source.record.offset, days: Self.rows(daily, slots: false)))
+                daily.removeAll(keepingCapacity: true)
+            }
+        }
+        return (Self.rows(daily, slots: false), Self.rows(quarters, slots: true), rows, complete)
+    }
+
+    public func sourceHistory(days: Int = 365, now: Date = Date(), account: (String) -> String? = { _ in nil })
+        async throws -> [ClaudeSourceHistory] {
+        let view = await historyRows(days: days, now: now, perSource: true, account: account)
+        guard view.complete else { throw AIManagerError.operationFailed("Claude usage sources changed or could not be read. Retry the scan.") }
+        return view.sources
+    }
+
+    public func historyWithSlots(days: Int = 365, now: Date = Date(), account: (String) -> String? = { _ in nil })
+        async -> (days: [ClaudeHistoryRow], slots: [ClaudeHistoryRow]) {
+        let view = await historyRows(days: days, now: now, perSource: false, account: account)
+        return (view.days, view.slots)
+    }
+
+    private func sessionDirectories(_ sources: [Source]) -> [String: String] {
+        var cwds: [String: String] = [:]
+        for source in sources { cwds.merge(source.record.cwds) { first, _ in first } }
+        return cwds
+    }
+
     public func daySessions(day: String, account: (String) -> String? = { _ in nil }) async -> [ClaudeDaySession] {
         guard let epoch = UsageHistory.epochDay(day) else { return [] }
-        let (from, until) = (Double(epoch) * 86_400, Double(epoch + 1) * 86_400)
-        var origins: [(id: String, project: String, account: String?)] = []
-        var events: [ClaudeUsageEvent] = []
-        var cwds: [String: String] = [:]
-        for file in refresh(since: from, now: nil) {
-            guard let record = records[file.path] else { continue }
-            let url = URL(fileURLWithPath: file.path)
-            let project = record.project.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingLastPathComponent().lastPathComponent
-            origins.append((url.deletingPathExtension().lastPathComponent, project, account(file.path)))
-            cwds.merge(record.cwds) { first, _ in first }
-            events += record.events.map { var event = $0; event.origin = origins.count - 1; return event }
-        }
-        let kept = Self.dedup(events).filter {
-            (from..<until).contains($0.time.timeIntervalSince1970) && $0.model != "<synthetic>" && $0.total > 0
-        }
-        var table = ModelRateTable([:])
-        if kept.contains(where: { $0.costUSD == nil && $0.model != nil }) { table = ModelRateTable(await pricing()) }
-        struct Sum { var tokens: Int64 = 0; var cost: Double?; var start = Date.distantFuture; var models: [String: Int64] = [:] }
-        // One row per session ID and working directory; a log without session IDs is one session.
+        let sources = refresh(since: Double(epoch) * 86_400, now: nil).sources
+        let cwds = sessionDirectories(sources)
+        var table = await rateTable(sources)
         struct Key: Hashable { var id: String; var project: String; var account: String? }
-        var sums: [Key: Sum] = [:]
-        for event in kept {
-            let origin = origins[event.origin]
-            let key = Key(id: event.session ?? origin.id,
-                          project: event.session.flatMap { cwds[$0] } ?? origin.project, account: origin.account)
-            var sum = sums[key] ?? Sum()
-            sum.tokens += Int64(event.total)
-            if let cost = Self.cost(of: event, table: &table) { sum.cost = (sum.cost ?? 0) + cost }
-            sum.start = min(sum.start, event.time)
-            if let model = event.model { sum.models[model, default: 0] += Int64(event.total) }
-            sums[key] = sum
+        struct Total { var usage = HistoryTotal(); var models: [String: Int] = [:] }
+        var totals: [Key: Total] = [:]
+        for source in sources {
+            let url = URL(fileURLWithPath: source.file.path), owner = account(source.file.path)
+            let project = source.record.project ?? url.deletingLastPathComponent().lastPathComponent
+            for (key, sum) in source.buckets where key.day == epoch && key.model != "<synthetic>" && sum.total > 0 {
+                let row = Key(id: key.session ?? url.deletingPathExtension().lastPathComponent,
+                              project: key.session.flatMap { cwds[$0] } ?? project, account: owner)
+                totals[row, default: Total()].usage.add(sum, sum.cost(key, table: &table))
+                if let model = key.model { totals[row, default: Total()].models[model, default: 0] += sum.total }
+            }
         }
-        return sums.map { key, sum in
-            ClaudeDaySession(
-                sessionID: key.id, project: key.project, accountID: key.account,
-                model: sum.models.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key, start: sum.start,
-                tokens: sum.tokens, costUSD: sum.cost)
+        return totals.map { key, value in
+            ClaudeDaySession(sessionID: key.id, project: key.project, accountID: key.account,
+                model: value.models.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key,
+                start: Date(timeIntervalSince1970: value.usage.sum.first),
+                tokens: Int64(value.usage.sum.total), costUSD: value.usage.cost)
         }
     }
 
@@ -679,21 +715,30 @@ public actor ClaudeCostScanner {
 
     // MARK: Discovery
 
-    private struct Found: Equatable { var path: String; var size: Int; var mtime: Double }
+    private typealias Found = ClaudeUsageStore.File
 
     /// Every `*.jsonl` under the roots, symlinks followed, one entry per real path, path-sorted.
-    private func discover() -> [Found] {
+    private func discover() -> (files: [Found], complete: Bool) {
         var visited = Set<String>()
         var files: [String: Found] = [:]
+        var complete = true
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
-        func walk(_ directory: URL) {
+        func walk(_ directory: URL, optionalRoot: Bool = false) {
             let real = directory.resolvingSymlinksInPath()
-            guard visited.insert(real.path).inserted,
-                  let children = try? FileManager.default.contentsOfDirectory(
-                    at: real, includingPropertiesForKeys: nil) else { return }
+            guard visited.insert(real.path).inserted else { return }
+            let children: [URL]
+            do { children = try FileManager.default.contentsOfDirectory(at: real, includingPropertiesForKeys: nil) }
+            catch {
+                let failure = error as NSError
+                if !(optionalRoot && failure.domain == NSCocoaErrorDomain &&
+                     [NSFileReadNoSuchFileError, NSFileNoSuchFileError].contains(failure.code)) {
+                    complete = false
+                }
+                return
+            }
             for child in children {
                 let target = child.resolvingSymlinksInPath()
-                guard let values = try? target.resourceValues(forKeys: Set(keys)) else { continue }
+                guard let values = try? target.resourceValues(forKeys: Set(keys)) else { complete = false; continue }
                 if values.isDirectory == true {
                     walk(target)
                 } else if values.isRegularFile == true, target.pathExtension == "jsonl",
@@ -703,18 +748,21 @@ public actor ClaudeCostScanner {
                 }
             }
         }
-        for root in rootProvider() { walk(Self.projectsDirectory(root) ?? root) }
-        for home in profileHomes { walk(home.appending(path: "projects", directoryHint: .isDirectory)) }
-        return files.values.sorted { $0.path < $1.path }
+        for root in rootProvider() { walk(Self.projectsDirectory(root) ?? root, optionalRoot: true) }
+        for home in profileHomes { walk(home.appending(path: "projects", directoryHint: .isDirectory), optionalRoot: true) }
+        return (files.values.sorted { $0.path < $1.path }, complete)
     }
 
     // MARK: Cache
 
-    /// Load only the requested range. A short view never evicts another view's records inside the year.
-    private func refresh(since: Double, now: Date?) -> [Found] {
-        let yearStart = (((now ?? Date()).timeIntervalSince1970 / 86_400).rounded(.down) - 364) * 86_400
-        let cutoff = min(since, now == nil ? (lastPruned ?? yearStart) : yearStart)
-        let found = discover().filter { $0.mtime >= cutoff }
+    private func refresh(since: Double, now: Date?) -> (sources: [Source], complete: Bool) {
+        if let now { lastScanDay = Int(floor(now.timeIntervalSince1970 / 86_400)) }
+        let today = lastScanDay ?? Int(floor(Date().timeIntervalSince1970 / 86_400))
+        let slotStart = today - 1
+        let cutoff = min(since, Double(today - 364) * 86_400)
+        let discovery = discover()
+        let found = discovery.files.filter { $0.mtime >= cutoff }
+        let requested = found.filter { $0.mtime >= since }
         let paths = Set(found.map(\.path))
         records = records.filter { paths.contains($0.key) }
         pendingWrites.formIntersection(paths)
@@ -724,130 +772,195 @@ public actor ClaudeCostScanner {
                   let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
             return values.isRegularFile == true && values.isSymbolicLink != true
         }
-        let requested = found.filter { $0.mtime >= since }
-        let loading = legacyCacheURLs.isEmpty ? requested : found
-        let changed = loading.filter { file in
-            records[file.path]?.mtime != file.mtime || records[file.path]?.size != file.size
-        }
-        guard !changed.isEmpty || !pendingWrites.isEmpty || cutoff != lastPruned else {
-            return requested
-        }
         let store = cacheURL.flatMap { try? ClaudeUsageStore(url: $0) }
+        if store?.rebuilt == true { pendingWrites.formUnion(records.keys) }
+        let migrating = !legacyCacheURLs.isEmpty || store?.legacyTable == true
+        let loading = migrating ? found : requested
+        let zone = "\(calendar.identifier)/\(calendar.timeZone.identifier)"
         let parser = ClaudeLogParser()
-        for file in changed {
-            if let data = try? store?.read(path: file.path, size: file.size, mtime: file.mtime) {
-                cacheRecordsDecoded += 1
-                if let record = try? JSONDecoder().decode(FileRecord.self, from: data) {
-                    records[file.path] = record
-                    pendingWrites.remove(file.path)
-                    continue
-                }
-            }
-            records.removeValue(forKey: file.path)
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: file.path), options: .mappedIfSafe) else { continue }
-            filesParsed += 1
-            records[file.path] = FileRecord(size: file.size, mtime: file.mtime, data: data, parser: parser)
-            if cacheURL != nil { pendingWrites.insert(file.path) }
-        }
-        if let store {
-            if store.rebuilt { pendingWrites.formUnion(records.keys) }
-            do {
-                try store.update(pruneBefore: cutoff != lastPruned ? cutoff : nil) {
-                    for path in pendingWrites {
-                        guard let record = records[path] else { continue }
-                        try store.write(path: path, size: record.size, mtime: record.mtime, data: JSONEncoder().encode(record))
+        for file in loading {
+            autoreleasepool {
+                var record = records[file.path]
+                if record?.size != file.size || record?.mtime != file.mtime {
+                    record = nil
+                    if let data = try? store?.read(path: file.path, size: file.size, mtime: file.mtime),
+                       let plain = try? (data as NSData).decompressed(using: .lzfse) as Data,
+                       let saved = try? JSONDecoder().decode(FileRecord.self, from: plain),
+                       saved.messages.count.isMultiple(of: 8), saved.size == file.size, saved.mtime == file.mtime {
+                        record = saved
+                        cacheRecordsDecoded += 1
                     }
                 }
-                pendingWrites.removeAll()
+                if var saved = record, saved.calendarID == zone,
+                   saved.slotStart <= slotStart || !saved.buckets.keys.contains(where: { $0.quarter == nil && $0.day >= slotStart }) {
+                    if saved.slotStart != slotStart {
+                        saved.buckets = Self.collapseSlots(saved.buckets, before: slotStart)
+                        saved.groupBuckets = saved.groupBuckets.map { Self.collapseSlots($0, before: slotStart) }
+                        saved.slotStart = slotStart
+                        pendingWrites.insert(file.path)
+                    }
+                    records[file.path] = saved
+                } else {
+                    records.removeValue(forKey: file.path)
+                    if let saved = try? build([file], parser: parser, zone: zone, slotStart: slotStart).first {
+                        records[file.path] = saved
+                        pendingWrites.insert(file.path)
+                    }
+                }
+            }
+        }
+        var complete = discovery.complete && loading.allSatisfy { records[$0.path] != nil }
+        func resolve(_ selection: [Found]) -> [Source] {
+            var sources: [Source] = []
+            for group in groups(selection.filter { records[$0.path] != nil }) {
+                let id = group.count > 1 ? Self.signature(group) : nil
+                if let id, group.contains(where: { records[$0.path]?.group != id || records[$0.path]?.groupBuckets == nil }) {
+                    do {
+                        let rebuilt = try build(group, parser: parser, zone: zone, slotStart: slotStart)
+                        for (file, result) in zip(group, rebuilt) {
+                            records[file.path]?.group = id
+                            records[file.path]?.groupBuckets = result.buckets
+                            pendingWrites.insert(file.path)
+                        }
+                    } catch {
+                        complete = false
+                        continue
+                    }
+                }
+                for file in group {
+                    guard let record = records[file.path] else { continue }
+                    sources.append(Source(file: file, record: record, buckets: id == nil ? record.buckets : record.groupBuckets ?? [:]))
+                }
+            }
+            return sources.sorted { $0.file.path < $1.file.path }
+        }
+        if migrating, found != requested { _ = resolve(found) }
+        let sources = resolve(requested)
+        if let store, !pendingWrites.isEmpty || cutoff != lastPruned || migrating {
+            do {
+                let migration = migrating && complete ? (loading, cutoff) : nil
+                let result = try store.update(pruneBefore: cutoff != lastPruned ? cutoff : nil, migration: migration) {
+                    for path in pendingWrites {
+                        guard let record = records[path] else { continue }
+                        try autoreleasepool {
+                            let encoded = try JSONEncoder().encode(record)
+                            let packed = try (encoded as NSData).compressed(using: .lzfse) as Data
+                            try store.write(path: path, size: record.size, mtime: record.mtime, data: packed)
+                        }
+                    }
+                }
+                pendingWrites = result.missing
                 lastPruned = cutoff
-                if !legacyCacheURLs.isEmpty, !loading.isEmpty, loading.allSatisfy({ records[$0.path] != nil }) {
+                if result.durable, !loading.isEmpty {
                     legacyCacheURLs.removeAll(where: ClaudeUsageStore.removeLegacyFile)
                 }
             } catch {
-                if store.rebuilt { pendingWrites.formUnion(records.keys) }
-                // The source logs still answer this query. Retry the pending writes on the next one.
+                // Keep the previous database transaction and retry these aggregate writes next scan.
             }
         } else if cacheURL == nil {
-            lastPruned = cutoff
+            pendingWrites.removeAll()
         }
-        return requested.filter { records[$0.path] != nil }
+        return (sources, complete)
     }
 
-    // MARK: Dedup and aggregation
+    private static func collapseSlots(_ buckets: ClaudeBucketMap, before day: Int) -> ClaudeBucketMap {
+        guard buckets.keys.contains(where: { $0.quarter != nil && $0.day < day }) else { return buckets }
+        var result: ClaudeBucketMap = [:]
+        for (var key, sum) in buckets {
+            if key.day < day { key.quarter = nil }
+            result[key, default: ClaudeBucketSum()].add(sum)
+        }
+        return result
+    }
 
-    private struct ExactKey: Hashable { var messageID: String; var requestID: String? }
+    private static func signature(_ group: [Found]) -> String {
+        // Files are path-sorted. POSIX file names cannot contain the NUL separator.
+        let members = group.map { "\($0.path)\u{0}\($0.size)\u{0}\($0.mtime.bitPattern)" }
+        return CoreSupport.digest(Data(members.joined(separator: "\u{0}").utf8))
+    }
 
-    /// Drops replayed lines. Key `(message.id, requestId)`; a second index on `message.id` alone
-    /// catches a sidechain replaying a parent under a new request id. On a collision the
-    /// non-sidechain line wins, then the larger token total, then the one with a `speed` field.
-    /// Lines without a message id always stay.
-    static func dedup(_ events: [ClaudeUsageEvent]) -> [ClaudeUsageEvent] {
-        var kept: [ClaudeUsageEvent] = []
-        var exact: [ExactKey: Int] = [:]
-        var byMessage: [String: [Int]] = [:]
-        for event in events {
-            guard let id = event.messageID else { kept.append(event); continue }
-            let key = ExactKey(messageID: id, requestID: event.requestID)
-            let hit = exact[key] ?? byMessage[id]?.first { event.sidechain || kept[$0].sidechain }
-            guard let index = hit else {
-                exact[key] = kept.count
-                byMessage[id, default: []].append(kept.count)
-                kept.append(event)
-                continue
+    /// Components are conservative: a hash collision costs another exact comparison.
+    private func groups(_ files: [Found]) -> [[Found]] {
+        var parent = Array(files.indices)
+        func root(_ i: Int) -> Int {
+            var n = i
+            while parent[n] != n {
+                parent[n] = parent[parent[n]]
+                n = parent[n]
             }
-            if replaces(event, kept[index]) {
-                let old = kept[index]
-                if let oldID = old.messageID { exact[ExactKey(messageID: oldID, requestID: old.requestID)] = nil }
-                kept[index] = event
-                exact[key] = index
+            return n
+        }
+        var owner: [UInt64: Int] = [:]
+        for (i, file) in files.enumerated() {
+            records[file.path]?.messages.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                for offset in stride(from: 0, to: bytes.count, by: 8) {
+                    let hash = bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+                    if let previous = owner[hash] {
+                        let a = root(i), b = root(previous)
+                        parent[max(a, b)] = min(a, b)
+                    } else { owner[hash] = i }
+                }
             }
         }
-        return kept
+        var sets: [Int: [Found]] = [:]
+        for (i, file) in files.enumerated() { sets[root(i), default: []].append(file) }
+        return Array(sets.values)
     }
 
-    private static func replaces(_ candidate: ClaudeUsageEvent, _ existing: ClaudeUsageEvent) -> Bool {
-        if candidate.sidechain != existing.sidechain { return existing.sidechain }
-        if candidate.total != existing.total { return candidate.total > existing.total }
-        return candidate.hasSpeed && !existing.hasSpeed
-    }
-
-    private struct Day {
-        var input = 0, output = 0, cacheRead = 0, cacheWrite = 0
-        var cost: Double?
-        var unpriced = Set<String>()
-    }
-
-    private func aggregate(_ events: [ClaudeUsageEvent], table: inout ModelRateTable) -> [ClaudeDailyCost] {
-        var days: [String: Day] = [:]
-        for event in events {
-            let parts = calendar.dateComponents([.year, .month, .day], from: event.time)
-            let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-            var day = days[key] ?? Day()
-            day.input += event.input
-            day.output += event.output
-            day.cacheRead += event.cacheRead
-            day.cacheWrite += event.cacheWrite5m + event.cacheWrite1h
-            if let cost = Self.cost(of: event, table: &table) {
-                day.cost = (day.cost ?? 0) + cost
-            } else if let model = event.model, !model.isEmpty, event.total > 0 {
-                day.unpriced.insert(model)
+    private func build(_ files: [Found], parser: ClaudeLogParser, zone: String, slotStart: Int) throws -> [FileRecord] {
+        let winners = try ClaudeWinnerIndex()
+        var records: [FileRecord] = []
+        var keys: [(file: Int, key: ClaudeUsageBucket)] = []
+        var currentDay: DateInterval?
+        for (index, file) in files.enumerated() {
+            let record = try autoreleasepool {
+                var cwds: [String: String] = [:], messages = Set<UInt64>()
+                var buckets: ClaudeBucketMap = [:], bucketIDs: [ClaudeUsageBucket: Int] = [:]
+                let stamp = try parser.scan(URL(fileURLWithPath: file.path), size: file.size) { event in
+                    if let session = event.session, cwds[session] == nil, let cwd = event.cwd { cwds[session] = cwd }
+                    let time = event.time.timeIntervalSince1970
+                    let day = Int(floor(time / 86_400))
+                    if currentDay == nil || event.time < currentDay!.start || event.time >= currentDay!.end {
+                        currentDay = calendar.dateInterval(of: .day, for: event.time)
+                    }
+                    let key = ClaudeUsageBucket(session: event.session, model: event.model, day: day,
+                        localDay: currentDay?.start.timeIntervalSince1970 ?? calendar.startOfDay(for: event.time).timeIntervalSince1970,
+                        quarter: day >= slotStart ? Int(floor(time / 900)) : nil,
+                        long: event.total - event.output > ModelRate.longContextThreshold, fast: event.fast,
+                        carried: event.costUSD != nil)
+                    guard let id = event.messageID else {
+                        buckets[key, default: ClaudeBucketSum()].add(ClaudeBucketSum(input: event.input, output: event.output,
+                            read: event.cacheRead, write5m: event.cacheWrite5m, write1h: event.cacheWrite1h,
+                            carried: event.costUSD ?? 0, first: time))
+                        return
+                    }
+                    if files.count == 1 {
+                        messages.insert(id.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 })
+                    }
+                    let bucket: Int
+                    if let known = bucketIDs[key] { bucket = known }
+                    else {
+                        bucket = keys.count
+                        bucketIDs[key] = bucket
+                        keys.append((index, key))
+                    }
+                    try winners.add(event, id: id, bucket: bucket)
+                }
+                let metadata = try URL(fileURLWithPath: file.path).resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                guard metadata.fileSize == file.size, metadata.contentModificationDate?.timeIntervalSince1970 == file.mtime
+                else { throw CocoaError(.fileReadCorruptFile) }
+                let hashes = messages.sorted().withUnsafeBytes { Data($0) }
+                return FileRecord(size: file.size, mtime: file.mtime, offset: stamp.offset, calendarID: zone,
+                    slotStart: slotStart, project: stamp.project.flatMap { $0.isEmpty ? nil : $0 }, cwds: cwds,
+                    messages: hashes, buckets: buckets)
             }
-            days[key] = day
+            records.append(record)
+            filesParsed += 1
         }
-        return days.sorted { $0.key < $1.key }.map { key, day in
-            ClaudeDailyCost(date: key, inputTokens: day.input, outputTokens: day.output,
-                            cacheReadTokens: day.cacheRead, cacheWriteTokens: day.cacheWrite,
-                            costUSD: day.cost, unpricedModels: day.unpriced.sorted())
+        try winners.sums { id, value in
+            let (file, key) = keys[id]
+            records[file].buckets[key, default: ClaudeBucketSum()].add(value)
         }
-    }
-
-    /// The line's own `costUSD`, else tokens times the model rate; `<synthetic>` is free.
-    private static func cost(of event: ClaudeUsageEvent, table: inout ModelRateTable) -> Double? {
-        if let carried = event.costUSD { return carried }
-        guard let model = event.model else { return nil }
-        if model == "<synthetic>" { return 0 }
-        return table.resolve(model)?.cost(
-            input: event.input, output: event.output, cacheRead: event.cacheRead,
-            cacheWrite5m: event.cacheWrite5m, cacheWrite1h: event.cacheWrite1h, fast: event.fast)
+        return records
     }
 }
