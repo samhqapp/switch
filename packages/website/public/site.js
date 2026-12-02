@@ -6,7 +6,7 @@
   const base = document.body.dataset.base || '';
   const COLS = [
     ['Downloads', [['Download', DL], ['Homebrew', 'https://github.com/samhqapp/homebrew-tap/blob/main/Casks/switch.rb'], ['Release notes', GH + '/blob/master/docs/release-notes.md'], ['All releases', GH + '/releases']]],
-    ['Project', [['About', base + 'about/'], ['GitHub', GH], ['Report an issue', GH + '/issues'], ['npm package', 'https://www.npmjs.com/package/@smdl/switch']]],
+    ['Project', [['About', base + 'about/'], ['Forum', 'https://forum.samhq.app'], ['GitHub', GH], ['Report an issue', GH + '/issues'], ['npm package', 'https://www.npmjs.com/package/@smdl/switch']]],
     ['Legal', [['Privacy', base + 'privacy/'], ['Terms', base + 'terms/'], ['Security', base + 'security/'], ['MIT License', GH + '/blob/master/LICENSE']]],
   ];
   const ext = u => u.startsWith('http') ? ' target="_blank" rel="noopener"' : '';
