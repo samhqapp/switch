@@ -1,7 +1,7 @@
 # Gate stamps: a gate that passed on a clean tree writes a stamp; with GATE_USE_STAMPS=1 the same gate on the
 # same commit, clean tree, and same script skips. Source it, call `gate_begin <name>` at the top and
 # `gate_pass` at the end. Self-test: bash scripts/gate-stamp.sh --self-test
-gate_stamp_dir="${GATE_STAMP_DIR:-/Volumes/External1TB/data/_custom/orca/workspaces/switch/gate-stamps}"
+gate_stamp_dir="${GATE_STAMP_DIR:-$(cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)/tmp/gate-stamps}"
 gate_name=''
 gate_key=''
 
