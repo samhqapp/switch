@@ -1,6 +1,22 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.13 tidies the Accounts page, reads Antigravity limits the supported way, and
+stays light on very large OpenCode and log files.
+
+- Accounts shows Usage, Activity, and Files as tabs under the selected account, and
+  remembers the last tab you picked.
+- A long accounts list takes at most half the page and scrolls inside its card.
+- Antigravity limits now come only from the `agy` command line tool. If agy is missing
+  or signed in to another account, the account says "Can't read limits" and tells you
+  what to do.
+- A signed-out agy no longer opens a browser from a background refresh.
+- OpenCode token history reads only new messages: a usage pass takes 6-28 ms, down from
+  about 870 ms.
+- A very long error line no longer freezes the event log for seconds.
+- A bad usage figure can no longer make auto switch change accounts.
+- Very large Codex token totals no longer show a negative output share.
+
 Switch 3.12 shows more token history, finds your signed-in tools by itself, and works
 quietly in the background.
 
