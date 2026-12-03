@@ -232,13 +232,6 @@ enum AIManagerBrand {
     return image
   }
 
-  /// True when the id has real artwork, so the monogram fallback is not in use.
-  static func hasProviderArtwork(for providerID: ProviderID, in bundle: Bundle = .main) -> Bool {
-    let name = providerIconName(for: providerID)
-    return providerGlyphNames[providerID.rawValue] != nil || providerGlyphNames[name] != nil
-      || providerBrand(for: providerID) != nil || providerSVGURL(named: name, in: bundle) != nil
-  }
-
   private static func providerSVGURL(named name: String, in bundle: Bundle) -> URL? {
     bundle.url(
       forResource: "ProviderIcon-\(name)", withExtension: "svg",

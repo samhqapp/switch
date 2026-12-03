@@ -44,10 +44,6 @@ struct AddAccountFlow: View {
     model.accountLoginSession == nil ? genericProviderID.flatMap(ProviderCatalog.spec) : nil
   }
 
-  private var stepLabels: [String] {
-    ["Provider", genericSpec?.style == .secret ? "Credentials" : "Sign in", "Done"]
-  }
-
   private var selectedProviderName: String {
     model.selectedProviderID.guiName
   }
@@ -658,7 +654,6 @@ private struct ImportResultPage: View {
 }
 
 extension AccountIdentity {
-  fileprivate var heroName: String { accountLabel }
   fileprivate var displayName: String {
     if providerID == .droid || label != nil { return accountLabel }
     if let email, let workspaceID { return "\(EmailPrivacy.display(email)) · \(workspaceID)" }

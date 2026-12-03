@@ -658,16 +658,6 @@ public actor UsageHistory {
         })
     }
 
-    /// `$GROK_HOME/sessions`, else `~/.grok/sessions`.
-    public static func grokSessionsFolder(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
-    ) -> URL {
-        let base = environment["GROK_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            ?? home.appending(path: ".grok", directoryHint: .isDirectory)
-        return base.appending(path: "sessions", directoryHint: .isDirectory)
-    }
-
     /// Days since 1970-01-01 of a `yyyy-MM-dd` string (UTC).
     static func epochDay(_ day: String) -> Int? {
         let parts = day.split(separator: "-").compactMap { Int($0) }

@@ -252,26 +252,6 @@ private enum TranscriptParser {
         }
     }
 
-    static func resumableState(
-        candidate: CodexTranscript.Candidate,
-        previousSignature: CodexTranscript.FileSignature?,
-        previousState: TranscriptParseState?
-    ) throws -> TranscriptParseState? {
-        guard let previousSignature,
-              let previousState,
-              candidate.signature.byteCount > previousSignature.byteCount,
-              previousState.parsedByteCount == previousSignature.byteCount,
-              previousState.endedAtRecordBoundary,
-              previousState.boundaryByteCount <= previousSignature.byteCount,
-              let digest = try? boundaryDigest(
-                url: candidate.url,
-                endOffset: previousSignature.byteCount,
-                byteCount: previousState.boundaryByteCount),
-              digest == previousState.boundaryDigest
-        else { return nil }
-        return previousState
-    }
-
     static func summary(
         path: String,
         archived: Bool,

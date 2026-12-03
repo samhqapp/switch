@@ -62,23 +62,6 @@ extension AccountManager {
         try providerStore.addSecret(providerID, fields: fields)
     }
 
-    /// The helper's add flow: a key that a saved account holds returns that account (`existing`), and the provider
-    /// checks a new key before it is saved, so a rejected key never reaches the store. A check that fails for
-    /// another reason (offline, provider down) saves the key unverified, as the Mac add does.
-    public func addCheckedProviderAccount(providerID: ProviderID, fields: [String: String]) async throws
-        -> (record: AccountRecord, existing: Bool) {
-        let (spec, values) = try providerStore.secretFields(providerID, fields)
-        if let saved = try providerStore.savedSecret(spec, values) { return (named(saved), true) }
-        do {
-            _ = try await ProviderPaths.$managerPaths.withValue(paths) {
-                try await spec.fetch(ProviderCredential(fields: values))
-            }
-        } catch let error as ProviderError where error.needsSignIn {
-            throw error
-        } catch {}
-        return (try providerStore.addSecret(providerID, fields: values), false)
-    }
-
     @discardableResult
     public func importLiveProviderAccount(providerID: ProviderID) throws -> AccountRecord {
         if providerID == .droid { return try importDroidAccount(name: "Droid 1") }
@@ -234,13 +217,6 @@ extension AccountManager {
         return providerStore.liveIdentity(providerID)
     }
 
-    public func providerCredentialPaths(_ providerID: ProviderID) -> [String] {
-        switch providerID {
-        case .codex: return [paths.defaultHome.appending(path: "auth.json").path]
-        case .grokBuild: return [paths.grokHome.appending(path: "auth.json").path]
-        default: return providerStore.credentialPaths(providerID)
-        }
-    }
 
     /// Whether the opt-in shell function that makes a plain `claude` use the default Claude account is installed.
     public func claudeShellIntegrationInstalled() -> Bool {

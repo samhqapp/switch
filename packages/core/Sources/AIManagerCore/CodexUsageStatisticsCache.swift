@@ -194,22 +194,6 @@ public struct CodexLedgerThreadDay: Sendable, Equatable {
     public var billedOutput: Double = 0
 }
 
-/// A thread's tokens with one model on one day. `threadID` carries the ledger's `codex:` prefix and
-/// `firstEvent` is `<ISO timestamp>:<token total>` of the thread's first counted event.
-public struct CodexLedgerSessionRow: Sendable, Equatable {
-    public let threadID: String
-    public let project: String
-    public let firstEvent: String
-    public let model: String?
-    public let tokens: Int64
-    public let input: Int64
-    public let cached: Int64
-    public let output: Int64
-    public var billedInput: Double = 0
-    public var billedCached: Double = 0
-    public var billedOutput: Double = 0
-}
-
 public struct CodexLedgerAccountDay: Sendable, Equatable {
     public let accountID: String
     public let day: String
@@ -780,34 +764,6 @@ public actor CodexUsageStatisticsCache {
                         input: sqlite3_column_int64(q, 4), cached: sqlite3_column_int64(q, 5),
                         output: sqlite3_column_int64(q, 6), billedInput: sqlite3_column_double(q, 7),
                         billedCached: sqlite3_column_double(q, 8), billedOutput: sqlite3_column_double(q, 9)))
-            }
-            return rows
-        }
-    }
-
-    public func threadSessions(day: String) throws -> [CodexLedgerSessionRow] {
-        guard let activityDatabaseURL, Self.validDay(day) else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { db in
-            let q = try Self.prepare(
-                db,
-                """
-                SELECT u.session,u.project,t.first_event,u.model,u.total,u.input+COALESCE(u.cache_read,0)+COALESCE(u.cache_write,0),
-                       u.cache_read,u.output,u.billed_input,u.billed_cached,u.billed_output
-                FROM token_usage u JOIN activity_threads t ON t.thread_id=u.session
-                WHERE u.provider='codex' AND u.lane='native' AND u.quarter=-1 AND u.day=?
-                """)
-            defer { sqlite3_finalize(q) }
-            Self.bind(day, to: q, at: 1)
-            var rows: [CodexLedgerSessionRow] = []
-            try Self.readRows(db, q) {
-                rows.append(
-                    .init(
-                        threadID: Self.text(q, column: 0)!, project: Self.text(q, column: 1)!,
-                        firstEvent: Self.text(q, column: 2)!, model: Self.optionalText(q, 3),
-                        tokens: sqlite3_column_int64(q, 4), input: sqlite3_column_int64(q, 5),
-                        cached: sqlite3_column_int64(q, 6), output: sqlite3_column_int64(q, 7),
-                        billedInput: sqlite3_column_double(q, 8), billedCached: sqlite3_column_double(q, 9),
-                        billedOutput: sqlite3_column_double(q, 10)))
             }
             return rows
         }

@@ -360,10 +360,6 @@ extension AccountManager {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func containsExternalLink(_ root: URL, sourceRoot: URL) throws -> Bool {
-        try firstExternalLink(root, sourceRoot: sourceRoot) != nil
-    }
-
     func firstExternalLink(_ root: URL, sourceRoot: URL) throws -> URL? {
         guard CoreSupport.entryExists(root) else { return nil }
         let rootValues = try root.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
