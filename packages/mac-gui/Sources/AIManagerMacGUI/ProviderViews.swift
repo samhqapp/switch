@@ -296,9 +296,14 @@ struct ProviderUsagePanel: View {
   /// Newline-joined ids of the rows this account hides (see `HiddenUsageRows`).
   @AppStorage private var hiddenRaw: String
 
-  init(account: AccountRecord, model: AccountViewModel) {
+  /// Which Accounts tab shows the panel: Usage gets the bars card, Activity the facts and the daily
+  /// grid. Nil shows both.
+  let tab: AccountTab?
+
+  init(account: AccountRecord, model: AccountViewModel, tab: AccountTab? = nil) {
     self.account = account
     self.model = model
+    self.tab = tab
     _hiddenRaw = AppStorage(wrappedValue: "", HiddenUsageRows.key(for: account.id))
   }
 
@@ -312,6 +317,11 @@ struct ProviderUsagePanel: View {
 
   var body: some View {
     let content = UsagePanelContent(state: state, needsSignIn: model.needsSignIn(account))
+    if tab != .activity { usageCard(content) }
+    if tab != .usage { activityCards(content) }
+  }
+
+  @ViewBuilder private func usageCard(_ content: UsagePanelContent) -> some View {
     AIMSection("Usage", accessory: {
       if let fetchedAt = content.fetchedAt {
         status(fetchedAt)
@@ -373,6 +383,9 @@ struct ProviderUsagePanel: View {
         emptyWindows
       }
     }
+  }
+
+  @ViewBuilder private func activityCards(_ content: UsagePanelContent) -> some View {
     if !content.facts.isEmpty {
       AIMSection("Usage facts") {
         ForEach(content.facts) { fact in
@@ -611,26 +624,36 @@ struct ProviderSectionRows: View {
 struct ProviderAccountDetail: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
+  /// The Accounts tab to show; nil shows every card.
+  var tab: AccountTab? = nil
   let delete: () -> Void
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
 
   var body: some View {
     AIMDetailPage {
-      ProviderGlancePanel(accountID: account.id)
-      ProviderUsagePanel(account: account, model: model)
-      ClaudeActivityPanel(model: model, providerID: account.identity.providerID, accountID: account.id)
-      AIMSection("Account details") {
-        DetailRow(label: "Saved sign-in", value: account.credentialFile.path)
-        DetailRow(
-          label: "Imported",
-          value: account.importedAt.formatted(date: .abbreviated, time: .shortened))
-        DetailRow(
-          label: "Last switched",
-          value: account.lastUsedAt?.formatted(date: .abbreviated, time: .shortened)
-            ?? "Not switched yet")
+      if tab != .activity && tab != .files {
+        ProviderGlancePanel(accountID: account.id)
       }
+      if tab != .files { ProviderUsagePanel(account: account, model: model, tab: tab) }
+      if tab != .usage && tab != .files {
+        ClaudeActivityPanel(model: model, providerID: account.identity.providerID, accountID: account.id)
+      }
+      if tab == nil || tab == .files { details }
     }
     .modifier(GlanceDragScope(account: account, model: model))
+  }
+
+  private var details: some View {
+    AIMSection("Account details") {
+      DetailRow(label: "Saved sign-in", value: account.credentialFile.path)
+      DetailRow(
+        label: "Imported",
+        value: account.importedAt.formatted(date: .abbreviated, time: .shortened))
+      DetailRow(
+        label: "Last switched",
+        value: account.lastUsedAt?.formatted(date: .abbreviated, time: .shortened)
+          ?? "Not switched yet")
+    }
   }
 }
 

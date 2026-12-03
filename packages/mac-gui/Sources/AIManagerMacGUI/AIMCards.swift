@@ -68,7 +68,8 @@ extension AIMTheme {
     return dynamic(light: base.blended(withFraction: 0.5, of: .black) ?? base, dark: base)
   }
   /// White cards in light; a little lighter than the page in dark.
-  static let card = dynamic(light: .white, dark: .underPageBackgroundColor)
+  static let cardColor = dynamicColor(light: .white, dark: .underPageBackgroundColor)
+  static let card = Color(nsColor: cardColor)
   /// One device pixel (see `aimPixel`). Dark is half the alpha of light: it keeps the look of the old half-point stroke.
   static let cardBorder = dynamic(light: NSColor(white: 0, alpha: 0.10), dark: NSColor(white: 1, alpha: 0.05))
   static let hairline = Color(nsColor: .separatorColor)
