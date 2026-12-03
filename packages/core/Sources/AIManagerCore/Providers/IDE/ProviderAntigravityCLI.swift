@@ -22,9 +22,10 @@ public enum AntigravityLimits {
     public static let notSignedIn =
         "Antigravity only shows limits for the account signed in to agy. Sign in to it in agy to see them."
     public static let notInstalled = "Install agy to see Antigravity limits."
+    public static let signedOut = "Sign in to agy to see Antigravity limits."
 
     /// The tooltip for a usage error that only means "can't read limits", else nil.
-    public static func help(for error: String?) -> String? { [notSignedIn, notInstalled].first { $0 == error } }
+    public static func help(for error: String?) -> String? { [notSignedIn, notInstalled, signedOut].first { $0 == error } }
 }
 
 enum AntigravityCLIUsage {
@@ -93,6 +94,23 @@ enum AntigravityCLIUsage {
         return nil
     }
 
+    /// agy's stderr so far; `append` is true once, when the sign-in prompt first shows up.
+    private final class StderrWatch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var text = ""
+        private var found = false
+        var signedOut: Bool { lock.withLock { found } }
+
+        func append(_ data: Data) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !found, !data.isEmpty else { return false }
+            text += String(decoding: data, as: UTF8.self)
+            found = text.contains("Authentication required")
+            return found
+        }
+    }
+
     /// Runs off the main thread; stdout goes to a temp file so a child that keeps the pipe open cannot hang us.
     static func capture(_ executable: URL, _ arguments: [String], timeout: TimeInterval) async throws -> Data {
         let outURL = FileManager.default.temporaryDirectory.appending(path: "switch-agy-\(UUID().uuidString).json")
@@ -107,9 +125,26 @@ enum AntigravityCLIUsage {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        // PATH holds only agy's own folder, so a signed-out agy cannot reach `open` and pop a browser.
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = executable.deletingLastPathComponent().path
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
+        let errors = Pipe(), stderr = StderrWatch()
+        process.standardError = errors
+        let stop: @Sendable () -> Void = {
+            process.terminate()
+            Task.detached {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+        }
+        // Signed out, agy waits for a browser sign-in until its own timeout; stop it at the first sign of that.
+        errors.fileHandleForReading.readabilityHandler = { handle in
+            if stderr.append(handle.availableData) { stop() }
+        }
+        defer { errors.fileHandleForReading.readabilityHandler = nil }
         var watchdog: Task<Void, Error>?
         // The termination handler, set before run(), fires even when the child exits at once.
         let launched = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
@@ -121,12 +156,11 @@ enum AntigravityCLIUsage {
             }
             watchdog = Task.detached {
                 try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                process.terminate()
-                try await Task.sleep(nanoseconds: 2_000_000_000)
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                stop()
             }
         }
         watchdog?.cancel()
+        if stderr.signedOut { throw ProviderError.unavailable(AntigravityLimits.signedOut) }
         guard launched, process.terminationReason == .exit, process.terminationStatus == 0,
               let data = try? Data(contentsOf: outURL) else {
             throw ProviderError.unavailable("agy could not read Antigravity limits.")

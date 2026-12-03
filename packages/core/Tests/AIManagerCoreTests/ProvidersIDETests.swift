@@ -130,6 +130,32 @@ final class ProvidersIDETests: XCTestCase {
         XCTAssertNil(AntigravityLimits.help(for: "agy could not read Antigravity limits."))
     }
 
+    func testAntigravitySignedOutAgyStopsAtOnce() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "agy-fake-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let agy = dir.appending(path: "agy")
+        // A signed-out agy prints the sign-in prompt, then waits; PATH must not reach `open`.
+        try Data("""
+        #!/bin/sh
+        echo "PATH=$PATH" > "\(dir.path)/path.txt"
+        printf 'Authentication required. Please visit the URL to log in:\\n  https://accounts.google.com/o/oauth2/auth\\n' >&2
+        exec /bin/sleep 60
+        """.utf8).write(to: agy)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agy.path)
+
+        let started = Date()
+        do {
+            _ = try await AntigravityCLIUsage.capture(agy, AntigravityCLIUsage.arguments, timeout: 30)
+            XCTFail("a signed-out agy must not return limits")
+        } catch ProviderError.unavailable(let message) {
+            XCTAssertEqual(message, AntigravityLimits.signedOut)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+        XCTAssertEqual(try String(contentsOf: dir.appending(path: "path.txt"), encoding: .utf8), "PATH=\(dir.path)\n")
+        XCTAssertEqual(AntigravityLimits.help(for: AntigravityLimits.signedOut), AntigravityLimits.signedOut)
+    }
+
     func testAntigravityIdentity() throws {
         let spec = ProviderCatalog.ide[1]
         let token = #"{"token":{"access_token":"a"},"auth_method":"consumer","id_token":"\#(jwt(#"{"email":"u@gmail.com","sub":"99"}"#))"}"#
