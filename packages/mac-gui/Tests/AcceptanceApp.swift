@@ -1436,7 +1436,8 @@ private final class AcceptanceReceipts {
         let fileManager = FileManager.default
         let components = url.pathComponents
         guard url.isFileURL,
-              ["/private/tmp/", "/Volumes/External1TB/tmp/", "/Volumes/External1TB/data/_custom/"].contains(where: { url.path.hasPrefix($0) }),
+              // Any folder under a `tmp` directory (/private/tmp, a repo's tmp/ that gates build in) or an Orca workspace.
+              components.contains("tmp") || url.path.hasPrefix("/Volumes/External1TB/data/_custom/"),
               !components.contains("."),
               !components.contains("..") else { return nil }
 
