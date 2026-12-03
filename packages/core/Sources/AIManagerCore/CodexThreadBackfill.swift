@@ -106,8 +106,10 @@ enum CodexThreadBackfill {
     /// the same model. The total stays exact; a model with no split rollout stays total only (gray).
     static func split(_ tokens: Int64, by ratio: TokenUsageCounts) -> TokenUsageCounts {
         guard let total = ratio.total, total > 0, let input = ratio.input, let read = ratio.cacheRead,
-              let write = ratio.cacheWrite else { return .init(total: tokens) }
-        func share(_ part: Int64) -> Int64 { Int64((Double(tokens) * Double(part) / Double(total)).rounded(.down)) }
+              let write = ratio.cacheWrite, [input, read, write].allSatisfy({ $0 >= 0 }), total - input - read - write >= 0,
+              tokens >= 0 else { return .init(total: tokens) }
+        // Exact 128-bit math: Double lost the low bits above 2^53 and pushed the output share negative.
+        func share(_ part: Int64) -> Int64 { total.dividingFullWidth(tokens.multipliedFullWidth(by: part)).quotient }
         let (i, r, w) = (share(input), share(read), share(write))
         return .init(input: i, output: tokens - i - r - w, cacheRead: r, cacheWrite: w, total: tokens)
     }
