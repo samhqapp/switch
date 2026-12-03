@@ -286,6 +286,42 @@ final class InvariantPropertyTests: XCTestCase {
 
     override func tearDownWithError() throws { try? fm.removeItem(at: root) }
 
+    /// Every kind of secret the event log redacts stays redacted inside random text, and a long run of word
+    /// letters (an error line with no spaces) sanitizes fast. The regexes used to go quadratic on such runs.
+    func testEventLogRedactsEverySecretKindAndStaysFast() {
+        func run(_ chars: String, _ n: Int, _ rng: inout SplitMix64) -> String {
+            String((0..<n).map { _ in chars.randomElement(using: &rng)! })
+        }
+        let alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        property(200) { rng, tag in
+            let secrets: [(text: String, secret: String)] = {
+                let s = [
+                    ["sk-", "pk_", "rk-"].randomElement(using: &rng)! + run(alnum, 24, &rng),
+                    "ghp_" + run(alnum, 36, &rng), "AKIA" + run("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16, &rng),
+                    (0..<3).map { _ in run(alnum + "_-", 16, &rng) }.joined(separator: "."),
+                    "9" + run("0123456789abcdef", 40, &rng),
+                    run(alnum, 8, &rng) + "." + run(alnum, 5, &rng) + "@" + run(alnum, 6, &rng) + ".example.com",
+                ]
+                let bearer = run(alnum, 14, &rng), value = run(alnum, 10, &rng)
+                return s.map { ($0, $0) } + [
+                    ("Bearer " + bearer, bearer),
+                    (["api_key=", "refresh_token: ", "password=", "{\"sessionCookie\":\""].randomElement(using: &rng)! + value, value),
+                ]
+            }()
+            var parts = secrets.map(\.text)
+            for _ in 0..<Int.random(in: 0...12, using: &rng) { parts.append(run(alnum, Int.random(in: 1...20, using: &rng), &rng)) }
+            parts.shuffle(using: &rng)
+            let line = parts.joined(separator: [" ", ", ", "; ", " | ", " (", ") "].randomElement(using: &rng)!)
+            let clean = EventLog.sanitize(line, limit: 4_000)
+            for (_, secret) in secrets { XCTAssertFalse(clean.contains(secret), "\(secret) in \(clean) \(tag)") }
+        }
+        for unit in ["abcXYZ", "a1b2_c3-"] {
+            let start = Date()
+            _ = EventLog.sanitize(String(repeating: unit, count: 10_000 / unit.count + 1))
+            XCTAssertLessThan(Date().timeIntervalSince(start), 0.05, unit)
+        }
+    }
+
     /// Auto switch, checked over every state of a 3-account provider: it never picks the default, never picks an
     /// account at or below the threshold, says `noneLeft` only when nobody is above it, and never switches back.
     func testAutoSwitchExhaustively() {
