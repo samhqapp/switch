@@ -484,35 +484,6 @@ final class ProvidersAuditMajorsTests: XCTestCase {
         XCTAssertFalse(GeminiCLIUsage.consumerShutdown(try json(#"{"currentTier":{"id":"standard-tier"},"ineligibleTiers":[{"reasonCode":"UNSUPPORTED_CLIENT"}]}"#), claims: nil))
     }
 
-    // MARK: Antigravity CLI
-
-    func testAntigravityUntouchedFiveHourPoolReadsNotStarted() throws {
-        let summary = try json("""
-        {"groups":[{"buckets":[
-          {"bucketId":"gemini-5h","remainingFraction":1,"resetTime":"2026-07-02T16:00:00Z"},
-          {"bucketId":"gemini-weekly","remainingFraction":0.9},
-          {"bucketId":"3p-5h","remainingFraction":0.4}]}]}
-        """)
-        let usage = try AntigravityCLIUsage.map(assist: json("{}"), summary: summary, models: nil, claims: nil)
-        XCTAssertEqual(usage.windows.map(\.detail), ["Not started", nil, nil])
-        for (window, expected) in zip(usage.windows, [0.0, 10, 60]) {
-            XCTAssertEqual(window.usedPercent ?? -1, expected, accuracy: 1e-9)
-        }
-    }
-
-    func testAntigravityUnmeasuredSummaryFallsBackToModelQuotas() throws {
-        let unmeasured = try json(#"{"groups":[{"buckets":[{"bucketId":"gemini-5h"},{"bucketId":"future-bucket","remainingFraction":0.2}]}]}"#)
-        XCTAssertTrue(AntigravityCLIUsage.hasSummary(unmeasured))
-        XCTAssertFalse(AntigravityCLIUsage.hasMeasured(unmeasured))
-        let models = try json(#"{"models":{"a":{"displayName":"Gemini 3 Pro","quotaInfo":{"remainingFraction":0.8}}}}"#)
-        let usage = try AntigravityCLIUsage.map(assist: json("{}"), summary: unmeasured, models: models, claims: nil)
-        XCTAssertEqual(usage.windows.map(\.id), ["session"])
-        XCTAssertEqual(usage.windows[0].usedPercent ?? -1, 20, accuracy: 1e-9)
-        // With no models either, the unmeasured summary stays an empty (not failed) answer.
-        XCTAssertTrue(try AntigravityCLIUsage.map(assist: json("{}"), summary: unmeasured, models: nil, claims: nil).windows.isEmpty)
-        XCTAssertThrowsError(try AntigravityCLIUsage.map(assist: json("{}"), summary: nil, models: nil, claims: nil))
-    }
-
     // MARK: OpenRouter
 
     func testOpenRouterCreditsAndKeyRowsAndActivity() throws {

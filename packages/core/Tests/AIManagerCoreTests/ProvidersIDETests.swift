@@ -74,60 +74,66 @@ final class ProvidersIDETests: XCTestCase {
 
     // MARK: Antigravity CLI
 
-    func testAntigravityMapsFourSummaryBucketsByExactId() throws {
-        let summary = try json("""
-        {"groups":[
-          {"displayName":"Claude and other models","buckets":[
-            {"bucketId":"3p-weekly","remainingFraction":1,"resetTime":"2026-07-06T07:00:00Z"},
-            {"bucketId":"3p-5h","remainingFraction":0.4,"resetTime":"2026-07-02T15:30:00Z"}]},
-          {"displayName":"Gemini models","buckets":[
-            {"bucketId":"gemini-5h","remainingFraction":0.75,"resetTime":"2026-07-02T16:00:00Z"},
-            {"bucketId":"gemini-weekly","remainingFraction":0.9},
-            {"bucketId":"gemini-image-5h","remainingFraction":0.1},
-            {"bucketId":"gemini-5h","remainingFraction":0.0}]}]}
-        """)
-        let assist = try json(#"{"paidTier":{"name":"Google AI Pro"},"currentTier":{"id":"standard-tier"}}"#)
-        let usage = try AntigravityCLIUsage.map(assist: assist, summary: summary, models: nil, claims: nil)
+    /// The shape `agy -p "/usage" --output-format json` printed on agy 1.5.21.
+    private let agyUsage = """
+    {"status":"SUCCESS","response":"tab text","usage":{"total_tokens":0},"command":{"name":"usage","data":{
+      "description":"Usage limits","groups":[
+      {"name":"Gemini Models","description":"Models within this group: ...","buckets":[
+        {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.43,"reset_time":"2026-12-08T12:44:54Z"},
+        {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-12-04T01:17:11Z"}]},
+      {"name":"Claude and GPT models","buckets":[
+        {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-08T19:26:36Z"},
+        {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}
+    """
+
+    func testAntigravityMapsAgyUsageCommand() throws {
+        let usage = try AntigravityCLIUsage.map(cli: json(agyUsage), email: "u@gmail.com")
         XCTAssertEqual(usage.windows.map(\.id), ["session", "weekly", "claude-session", "claude-weekly"])
-        for (window, expected) in zip(usage.windows, [25.0, 10, 60, 0]) {
+        for (window, expected) in zip(usage.windows, [0.0, 57, 0, 50]) {
             XCTAssertEqual(window.usedPercent ?? -1, expected, accuracy: 1e-9)
         }
-        XCTAssertEqual(usage.windows[0].windowMinutes, 300)
-        XCTAssertEqual(usage.windows[1].windowMinutes, 10_080)
-        XCTAssertEqual(usage.windows[0].resetsAt, Fmt.iso("2026-07-02T16:00:00Z"))
-        XCTAssertEqual(usage.plan, "Google AI Pro")
+        XCTAssertEqual(usage.windows.map(\.windowMinutes), [300, 10_080, 300, 10_080])
+        XCTAssertEqual(usage.windows[0].resetsAt, Fmt.iso("2026-12-04T01:17:11Z"))
+        XCTAssertEqual(usage.windows[0].detail, "Not started")
+        // An unused bucket's 1970 reset means no reset date, never a past one.
+        XCTAssertNil(usage.windows[2].resetsAt)
+        XCTAssertEqual(usage.email, "u@gmail.com")
+
+        let failed = agyUsage.replacingOccurrences(of: #""status":"SUCCESS""#, with: #""status":"ERROR""#)
+        XCTAssertThrowsError(try AntigravityCLIUsage.map(cli: json(failed), email: nil))
+        XCTAssertThrowsError(try AntigravityCLIUsage.map(cli: json(#"{"status":"SUCCESS","command":{"data":{}}}"#), email: nil))
     }
 
-    func testAntigravityWrappedSummaryAndModelFallback() throws {
-        let wrapped = try json(#"{"response":{"groups":[{"buckets":[{"bucketId":"gemini-5h","remaining":{"remainingFraction":0.5}}]}]}}"#)
-        XCTAssertTrue(AntigravityCLIUsage.hasSummary(wrapped))
-        XCTAssertEqual(try AntigravityCLIUsage.map(assist: json("{}"), summary: wrapped, models: nil, claims: nil).windows.first?.usedPercent, 50)
-
-        let models = try json("""
-        {"models":{"a":{"displayName":"Gemini 3 Pro","quotaInfo":{"remainingFraction":0.8}},
-                   "b":{"displayName":"Gemini 3 Flash","quotaInfo":{"remainingFraction":0.3}},
-                   "c":{"displayName":"Claude Sonnet","quotaInfo":{"remainingFraction":0.5}},
-                   "d":{"displayName":"Claude Opus"},
-                   "e":{"displayName":"Hidden","isInternal":true,"quotaInfo":{"remainingFraction":0}}}}
-        """)
-        let usage = try AntigravityCLIUsage.map(assist: json("{}"), summary: nil, models: models, claims: nil)
-        XCTAssertEqual(usage.windows.map(\.id), ["session", "claude-session"])
-        XCTAssertEqual(usage.windows[0].usedPercent ?? -1, 70, accuracy: 0.001)
-        XCTAssertEqual(usage.windows[1].usedPercent ?? -1, 50, accuracy: 0.001)
+    func testAntigravityMapsBucketsByExactIdFirstWins() throws {
+        let usage = try AntigravityCLIUsage.map(cli: json("""
+        {"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[
+          {"id":"gemini-5h","remaining_fraction":0.75},{"id":"gemini-image-5h","remaining_fraction":0.1},
+          {"id":"gemini-5h","remaining_fraction":0.0},{"id":"3p-weekly"}]}]}}}
+        """), email: nil)
+        XCTAssertEqual(usage.windows.map(\.id), ["session"])
+        XCTAssertEqual(usage.windows[0].usedPercent ?? -1, 25, accuracy: 1e-9)
     }
 
-    func testAntigravityIdentitySecretsAndRejectedClient() throws {
+    func testAntigravitySignedInEmailComesFromTheNewestLogOfThisRun() throws {
+        let logs = FileManager.default.temporaryDirectory.appending(path: "agy-logs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: logs) }
+        let old = logs.appending(path: "cli-old.log"), new = logs.appending(path: "cli-new.log")
+        try Data("I1204 auth email=old@gmail.com".utf8).write(to: old)
+        try FileManager.default.setAttributes([.creationDate: Date().addingTimeInterval(-3_600)], ofItemAtPath: old.path)
+        let started = Date()
+        XCTAssertNil(AntigravityCLIUsage.signedInEmail(logs: logs, since: started))
+        try Data("I1204 auth email=New@Gmail.com".utf8).write(to: new)
+        XCTAssertEqual(AntigravityCLIUsage.signedInEmail(logs: logs, since: started), "new@gmail.com")
+
+        XCTAssertEqual(AntigravityLimits.help(for: AntigravityLimits.notSignedIn), AntigravityLimits.notSignedIn)
+        XCTAssertNil(AntigravityLimits.help(for: "agy could not read Antigravity limits."))
+    }
+
+    func testAntigravityIdentity() throws {
         let spec = ProviderCatalog.ide[1]
         let token = #"{"token":{"access_token":"a"},"auth_method":"consumer","id_token":"\#(jwt(#"{"email":"u@gmail.com","sub":"99"}"#))"}"#
         XCTAssertEqual(spec.identify?(credential(spec.files[0].id, token)), CredentialIdentity(key: "99", email: "u@gmail.com"))
-
-        let secret = "GOCSPX-" + String(repeating: "a", count: 28)
-        let blob = Data("junk\0".utf8) + Data(secret.utf8) + Data("\0GOCSPX-short\0".utf8) + Data(secret.utf8)
-        XCTAssertEqual(AntigravityCLIUsage.secrets(in: blob), [secret])
-
-        let rejected = try json(#"{"ineligibleTiers":[{"reasonCode":"GOOGLE_TOS_NOT_SUPPORTED_BY_CLIENT"}]}"#)
-        XCTAssertTrue(AntigravityCLIUsage.rejectsClient(rejected))
-        XCTAssertFalse(AntigravityCLIUsage.rejectsClient(try json(#"{"currentTier":{"id":"free-tier"}}"#)))
     }
 
     func testLiveCredentialNeverRefreshes() async throws {

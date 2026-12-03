@@ -44,7 +44,8 @@ struct FocusedAccountCard: View {
           AIMHairline(vertical: true).frame(height: 44)
           UsageWindowBlock(
             window: window, providerID: providerID, showsUsed: showsUsed, now: now,
-            note: AccountUsageSummary.reason(for: account, model: model).short)
+            note: AccountUsageSummary.reason(for: account, model: model).short,
+            noteHelp: AccountUsageSummary.reason(for: account, model: model).help)
             .frame(width: Self.usageWidth)
         }
         .accessibilityElement(children: .contain)
@@ -483,8 +484,10 @@ private struct AccountsTableRow: View {
           .frame(width: 104, alignment: .trailing)
           .help(percent + (window.resetsAt.map { " · " + OverviewFormat.compactReset($0, now: now, usedPercent: window.usedPercent) } ?? ""))
         } else {
+          let reason = AccountUsageSummary.reason(for: account, model: model)
           Text(usageReason).aimText(.secondary).lineLimit(1)
-            .help(AccountUsageSummary.reason(for: account, model: model).full)
+            .help(reason.help ?? reason.full)
+          if let help = reason.help { HelpMark(text: help) }
         }
       }
       .accessibilityElement(children: .combine)
@@ -670,6 +673,8 @@ struct UsageWindowBlock: View {
   let showsUsed: Bool
   let now: Date
   var note: String? = nil
+  /// Shown as a small "?" tooltip after the note.
+  var noteHelp: String? = nil
   var spacing: CGFloat = 6
   /// The label of a block with no window.
   static let emptyTitle = "Usage"
@@ -695,7 +700,8 @@ struct UsageWindowBlock: View {
           Text(note ?? "Not checked yet").aimText(.secondary)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Color.secondary.opacity(0.08), in: Capsule()).lineLimit(1)
-            .help(note ?? "Not checked yet")
+            .help(noteHelp ?? note ?? "Not checked yet")
+          if let noteHelp { HelpMark(text: noteHelp) }
         }
       }
       .frame(height: 18)

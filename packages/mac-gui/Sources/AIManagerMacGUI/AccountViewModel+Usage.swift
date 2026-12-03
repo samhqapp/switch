@@ -572,8 +572,8 @@ extension AccountViewModel {
             state.providerError = error as? ProviderError
             state.needsSignIn = failure.needsSignIn
             state.needsKeychainAccess = error as? DroidLoginError == .needsKeychainAccess
-            // Stale numbers never sit beside a sign-in request.
-            if failure.needsSignIn { state.usage = nil }
+            // Stale numbers never sit beside a sign-in request or a "can't read limits" note.
+            if failure.needsSignIn || AntigravityLimits.help(for: failure.message) != nil { state.usage = nil }
         }
         setProviderUsage(id, state)
     }

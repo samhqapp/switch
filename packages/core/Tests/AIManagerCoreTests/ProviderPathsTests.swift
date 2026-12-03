@@ -49,7 +49,6 @@ final class ProviderPathsTests: XCTestCase {
         XCTAssertEqual(WindsurfLocal.databaseURL(home: user, env: [:]).path,
                        user.appending(path: "Library/Application Support/Windsurf/User/globalStorage/state.vscdb").path)
         XCTAssertEqual(HTTP.userAgent, "Switch/3 (macOS)")
-        XCTAssertTrue(AntigravityCLIUsage.userAgent.contains("os_type=darwin;"))
     }
 
     func testDedicatedCLIOverridesKeepTheProviderProfileIndependent() {
