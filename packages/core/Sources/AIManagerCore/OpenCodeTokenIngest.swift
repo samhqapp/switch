@@ -6,7 +6,7 @@ import Foundation
 /// shared: OpenCode records no account. Read only; only the counts and model id are kept.
 public enum OpenCodeTokenIngest {
     static let provider = "opencode"
-    private static let version = 1
+    private static let version = 2
 
     public static func dataFolder(home: URL, environment: [String: String]) -> URL {
         ProviderPaths(home: home, env: environment).root(.openCode)
@@ -20,7 +20,8 @@ public enum OpenCodeTokenIngest {
         var counts: TokenUsageCounts
     }
 
-    static func messages(in database: URL) throws -> [Message] {
+    /// Assistant messages whose row changed at or after `updatedSince` (ms), and the newest `time_updated` seen.
+    static func messages(in database: URL, updatedSince: Int64 = 0) throws -> (messages: [Message], newest: Int64) {
         var db: OpaquePointer?
         guard sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             sqlite3_close(db)
@@ -29,6 +30,7 @@ public enum OpenCodeTokenIngest {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 2_000)
         var found: [String: Message] = [:]
+        var newest: Int64 = 0
         // OpenCode 2 assistant rows hold the whole reply (up to megabytes), with `model` near the start and
         // `tokens` near the end. Reading 1 KB from each end, instead of parsing the row, keeps memory low.
         for (table, assistant, head, tail) in [
@@ -36,14 +38,20 @@ public enum OpenCodeTokenIngest {
             ("session_message", "type = 'assistant'", "substr(data,1,1024)", "substr(data,-1024)"),
         ] {
             var q: OpaquePointer?
-            let sql = "SELECT id, session_id, time_created, \(head), \(tail) FROM \(table) WHERE \(assistant)"
+            // The time test comes first, so rows that did not change never load their large `data`.
+            let sql = """
+                SELECT id, session_id, time_created, \(head), \(tail), time_updated FROM \(table)
+                WHERE time_updated >= ?1 AND \(assistant)
+                """
             // OpenCode 1 has no session_message table.
             guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK else { sqlite3_finalize(q); continue }
             defer { sqlite3_finalize(q) }
+            sqlite3_bind_int64(q, 1, updatedSince)
             while true {
                 let step = sqlite3_step(q)
                 if step == SQLITE_DONE { break }
                 guard step == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
+                newest = max(newest, sqlite3_column_int64(q, 5))
                 guard let id = sqlite3_column_text(q, 0).map({ String(cString: $0) }), found[id] == nil else { continue }
                 let ms = sqlite3_column_double(q, 2)
                 guard ms > 0, let start = sqlite3_column_text(q, 3).map({ String(cString: $0) }),
@@ -65,7 +73,7 @@ public enum OpenCodeTokenIngest {
                                     model: model, counts: counts)
             }
         }
-        return found.values.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+        return (found.values.sorted { ($0.date, $0.id) < ($1.date, $1.id) }, newest)
     }
 
     /// The JSON object under `"key":{` in a slice of a row, found by matching braces outside strings.
@@ -119,11 +127,22 @@ public enum OpenCodeTokenIngest {
                 guard let main = stamp(database) else { continue }
                 let wal = stamp(URL(fileURLWithPath: database.path + "-wal"))
                 let source = "native:db:" + database.path
-                let cursor = TokenUsageCursor(size: main.0, modified: max(main.1, wal?.1 ?? main.1), offset: 0, version: version,
-                                              boundary: "\(wal?.0 ?? -1)")
-                guard known[source] != cursor else { continue }
+                let modified = max(main.1, wal?.1 ?? main.1)
+                // Boundary: "<wal size> <file number> <newest time_updated read, ms>".
+                let walSize = "\(wal?.0 ?? -1)"
+                let file = "\((try? FileManager.default.attributesOfItem(atPath: database.path))?[.systemFileNumber] ?? 0)"
+                let old = known[source]
+                let saved = old?.version == version ? old?.boundary?.split(separator: " ").map(String.init) ?? [] : []
+                let sameFile = saved.count == 3 && saved[1] == file && main.0 >= (old?.size ?? 0)
+                if sameFile, old?.size == main.0, old?.modified == modified, saved[0] == walSize { continue }
+                // Tokens grow while a reply runs, so rows are found by `time_updated`. The 5-minute overlap catches a
+                // row stamped just before a slower write committed. A replaced or shrunk file is read in full.
+                let resume = sameFile ? Int64(saved[2]) : nil
+                let read = try messages(in: database, updatedSince: resume.map { max(0, $0 - 300_000) } ?? 0)
+                let cursor = TokenUsageCursor(size: main.0, modified: modified, offset: 0, version: version,
+                                              boundary: "\(walSize) \(file) \(max(read.newest, resume ?? 0))")
                 var rows: [TokenUsageRow] = []
-                for message in try messages(in: database) where message.date.timeIntervalSince1970 >= since {
+                for message in read.messages where message.date.timeIntervalSince1970 >= since {
                     let day = ClaudeCostScanner.utcDayName(Int(floor(message.date.timeIntervalSince1970 / 86_400)))
                     var row = TokenUsageRow(day: day, model: message.model, counts: message.counts,
                         coverage: NativeTokenIngest.coverage(message.counts), eventID: message.id,
@@ -137,7 +156,7 @@ public enum OpenCodeTokenIngest {
                     }
                 }
                 guard try await ledger.replaceTokenUsage(provider: provider, updates: [.init(accountID: nil, source: source,
-                    rows: rows, cursor: cursor, previous: known[source])], observedAt: now)
+                    rows: rows, cursor: cursor, previous: old, append: resume != nil, replaceEvents: true)], observedAt: now)
                 else { throw AIManagerError.sourceChanged }
             } catch { failure = error }
         }

@@ -325,8 +325,13 @@ extension CodexUsageStatisticsCache {
                 for u in updates {
                     let account = try Self.accountKey(u.accountID, provider: provider)
                     if !u.append { try Self.deleteSource(db, provider: provider, source: u.source) }
+                    if u.append, u.replaceEvents {
+                        for event in Set(u.rows.compactMap(\.eventID)) {
+                            try Self.deleteSource(db, provider: provider, source: u.source, event: event)
+                        }
+                    }
                     for row in u.rows {
-                        if u.append, let event = row.eventID,
+                        if u.append, !u.replaceEvents, let event = row.eventID,
                             try Self.containsEvent(
                                 db, provider: provider, source: u.source, event: event, slot: row.quarter != nil)
                         {
@@ -343,11 +348,13 @@ extension CodexUsageStatisticsCache {
         }
     }
 
-    static func deleteSource(_ db: OpaquePointer, provider: String, source: String) throws {
-        let q = try prepare(db, "DELETE FROM token_usage WHERE provider=? AND source=? AND lane='native'")
+    static func deleteSource(_ db: OpaquePointer, provider: String, source: String, event: String? = nil) throws {
+        let q = try prepare(
+            db, "DELETE FROM token_usage WHERE provider=? AND source=? AND lane='native'" + (event == nil ? "" : " AND event=?"))
         defer { sqlite3_finalize(q) }
         bind(provider, to: q, at: 1)
         bind(source, to: q, at: 2)
+        if let event { bind(event, to: q, at: 3) }
         guard sqlite3_step(q) == SQLITE_DONE else { throw databaseError(db, "Could not replace source contributions") }
     }
 

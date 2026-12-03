@@ -172,6 +172,61 @@ final class HistoryGapsTests: XCTestCase {
         }
     }
 
+    func testOpenCodeIncrementalPassMatchesAFullRescan() async throws {
+        let folder = root.appending(path: "opencode"), file = folder.appending(path: "opencode.db")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ms = Int64(now.timeIntervalSince1970 * 1000) - 7_200_000
+        var touch = 0.0
+        func exec(_ sql: String) throws {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(file.path, &db), SQLITE_OK)
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+            sqlite3_close(db)
+            touch += 1
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(touch)], ofItemAtPath: file.path)
+        }
+        func row(_ id: String, _ created: Int64, _ updated: Int64, _ input: Int) -> String {
+            "INSERT OR REPLACE INTO session_message VALUES('\(id)','s','assistant',0,\(created),\(updated),"
+                + #"'{"model":{"id":"m"},"tokens":{"input":\#(input),"output":1}}');"#
+        }
+        func snapshot(_ store: CodexUsageStatisticsCache) async throws -> [String] {
+            try await store.historyRows(from: day, through: day)
+                .map { "\($0.quarter ?? -1) \($0.point.model ?? "") \($0.point.counts)" }.sorted()
+        }
+        try exec("""
+            CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER,
+              time_updated INTEGER, data TEXT);
+            \(row("a", ms, ms, 10))
+            """)
+        let store = try ledger()
+        try await OpenCodeTokenIngest.ingest(folder, into: store, now: now)
+        // A reply that kept running (same row, more tokens, later time_updated) and a new reply.
+        try exec(row("a", ms, ms + 60_000, 30) + row("b", ms + 120_000, ms + 120_000, 5))
+        try await OpenCodeTokenIngest.ingest(folder, into: store, now: now)
+        let full = try CodexUsageStatisticsCache(databaseURL: root.appending(path: "full/account.sqlite"),
+                                                 activityDatabaseURL: root.appending(path: "full/daily.sqlite"))
+        try await OpenCodeTokenIngest.ingest(folder, into: full, now: now)
+        let incremental = try await snapshot(store)
+        let rescan = try await snapshot(full)
+        XCTAssertEqual(incremental, rescan)
+        var total = try await totals(store, "opencode")
+        XCTAssertEqual(total, ["shared:opencode": 31 + 6])
+
+        // A row stamped before the watermark is not read again, which shows the pass is incremental.
+        try exec(row("old", ms, ms - 3_600_000, 100))
+        try await OpenCodeTokenIngest.ingest(folder, into: store, now: now)
+        total = try await totals(store, "opencode")
+        XCTAssertEqual(total, ["shared:opencode": 37])
+        // A replaced database file (new file number) is read in full again.
+        let copy = folder.appending(path: "copy.tmp")
+        try FileManager.default.copyItem(at: file, to: copy)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: copy, to: file)
+        try await OpenCodeTokenIngest.ingest(folder, into: store, now: now)
+        total = try await totals(store, "opencode")
+        XCTAssertEqual(total, ["shared:opencode": 37 + 101])
+    }
+
     // MARK: Grok Build
 
     func testGrokTurnsAfterTheFirstSignInGoToThatUsersAccount() async throws {
