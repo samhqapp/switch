@@ -21,7 +21,8 @@ public struct UsageWindow: Codable, Equatable, Sendable, Identifiable {
                 windowMinutes: Int? = nil, detail: String? = nil) {
         self.id = id
         self.title = title
-        self.usedPercent = usedPercent.map { max($0, 0) }
+        // NaN (a 0/0 or a "NaN" string) is no figure; max(NaN, 0) keeps it and auto switch read it as 0% left.
+        self.usedPercent = usedPercent.flatMap { $0.isNaN ? nil : max($0, 0) }
         self.resetsAt = resetsAt
         self.windowMinutes = windowMinutes
         self.detail = detail
