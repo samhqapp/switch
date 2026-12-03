@@ -2,10 +2,11 @@
 import { readFile, writeFile, mkdtemp, rm, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFileSync } from 'node:child_process';
 
-const root = '/Volumes/External1TB/data/_custom/orca/workspaces/switch/switch-build/lint';
 const folder = dirname(fileURLToPath(import.meta.url));
+const gitCommon = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: folder, encoding: 'utf8' }).trim();
+const root = join(dirname(gitCommon), 'tmp/switch-build/lint');
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const area = node => node.frame.width * node.frame.height;
 const contains = (outer, inner) => {

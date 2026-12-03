@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 source "$root/scripts/gate-stamp.sh"
 gate_begin installer
-work="$(mktemp -d "${AGENT_DATA_DIR:-${TMPDIR:-/tmp}}/switch-installer-check.XXXXXX")"
+work="$(mktemp -d "${TMPDIR:-/tmp}/switch-installer-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/mock" "$work/assets" "$work/cli" "$work/app/Switch.app/Contents"
 cat > "$work/cli/ai-manager" <<'SH'
