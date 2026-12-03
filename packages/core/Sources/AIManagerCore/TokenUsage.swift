@@ -103,10 +103,12 @@ public struct TokenUsageSourceUpdate: Sendable {
     public let cursor: TokenUsageCursor
     public let previous: TokenUsageCursor?
     public let append: Bool
+    /// With `append`: a row whose event is already saved replaces it instead of being skipped (a record that grew).
+    public let replaceEvents: Bool
 
     public init(
         accountID: String?, source: String, rows: [TokenUsageRow],
-        cursor: TokenUsageCursor, previous: TokenUsageCursor?, append: Bool = false
+        cursor: TokenUsageCursor, previous: TokenUsageCursor?, append: Bool = false, replaceEvents: Bool = false
     ) {
         self.accountID = accountID
         self.source = source
@@ -114,5 +116,6 @@ public struct TokenUsageSourceUpdate: Sendable {
         self.cursor = cursor
         self.previous = previous
         self.append = append
+        self.replaceEvents = replaceEvents
     }
 }
