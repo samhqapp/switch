@@ -571,13 +571,16 @@ struct AIMTableRow<Content: View>: View {
   /// hover site of its own; its fill reads the hovered id in a tiny view.
   var hoverID: UUID? = nil
   @ViewBuilder var content: Content
+  @Environment(\.aimScrollGutter) private var scrollGutter
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
     let wash = indent > 0 ? AIMTheme.cardInset - 8 : 6
+    // In a scroll area the fill ends 6 pt before the overlay bar strip; the content moves in with it.
+    let trailingWash = scrollGutter > 0 ? max(wash, scrollGutter + 6) : wash
     HStack(spacing: AIMColumns.gap) { content }
       .padding(.leading, AIMTheme.cardInset + indent)
-      .padding(.trailing, AIMTheme.cardInset)
+      .padding(.trailing, AIMTheme.cardInset + trailingWash - wash)
       .frame(height: AIMTheme.rowHeight)
       .frame(maxWidth: .infinity)
       .background(alignment: .center) {
@@ -586,8 +589,9 @@ struct AIMTableRow<Content: View>: View {
           shape.fill(AIMTheme.focusTint).opacity(focused && !highlighted ? 1 : 0)
           shape.fill(AIMTheme.rowHighlight).opacity(highlighted ? 1 : 0)
         }
+        .uiLint(.highlight)
         .padding(.leading, wash + indent)
-        .padding(.trailing, wash)
+        .padding(.trailing, trailingWash)
         .padding(.vertical, AIMTheme.highlightInset)
         .animation(AIMMotion.fade(AIMMotion.hover), value: highlighted)
         .allowsHitTesting(false)

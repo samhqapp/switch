@@ -172,6 +172,22 @@ async function main() {
         findings.push({ rule: 'card-inset', selector, actual: `top ${top.toFixed(1)} pt, bottom ${bottom.toFixed(1)} pt` });
       }
     }
+    // An overlay scroll bar draws over the trailing strip of its scroll area: no row fill or control
+    // may reach into that strip, or the bar paints on top of it.
+    for (const scroll of nodes.filter(node => node.tags.some(tag => tag.name === 'scroll-gutter'))) {
+      const width = scroll.tags.find(tag => tag.name === 'scroll-gutter').width;
+      const strip = scroll.frame.x + scroll.frame.width - width;
+      for (const node of nodes.filter(node => node !== scroll && contains(scroll, node) &&
+          (node.kind === 'control' || node.tags.some(tag => tag.name === 'highlight')))) {
+        const end = node.frame.x + node.frame.width;
+        if (end > strip + 0.5) {
+          const selector = `scroll-gutter@${node.source}`;
+          selectors.set(selector, `${node.source ?? ''} in the scroll area at ${scroll.source ?? ''}`.trim());
+          findings.push({ rule: 'scroll-gutter', selector,
+            actual: `ends ${(end - strip).toFixed(1)} pt inside the ${width} pt scroll bar strip; end rows and fills before it (AIMTableRow reads aimScrollGutter)` });
+        }
+      }
+    }
     console.log(`${doc.page} ${doc.appearance}: ${findings.length ? `FAIL ${findings.length} geometry findings` : 'PASS geometry'} (${nodes.length} measured items)`);
     for (const finding of findings) console.log(`${finding.rule} | ${finding.selector} | ${finding.actual ?? finding.message} | ${selectors.get(finding.selector) ?? 'unknown source'}`);
     process.exitCode = findings.length ? 1 : 0;

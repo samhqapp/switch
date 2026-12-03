@@ -604,8 +604,10 @@ struct AIMScrollView<Content: View>: View {
     #endif
     ScrollView(.vertical) {
       content.environment(\.aimAnimatesAppearance, false).environment(\.uiLintClip, lintClip)
+        .environment(\.aimScrollGutter, gutter)
         .background(AIMScrollBinder(model: model, name: name, gutter: gutter, fade: edgeFade))
     }
+    .uiLint(.scrollGutter(gutter))
     // `.hidden` still reserves a 17 pt legacy scroller strip beside the page; `.never` reserves none.
     .scrollIndicators(.never)
     .modifier(UILintClipReader(clip: $lintClip))

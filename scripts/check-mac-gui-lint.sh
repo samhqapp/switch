@@ -66,8 +66,15 @@ if [[ "$uneven_status" != 1 ]] || ! printf '%s\n' "$uneven" | rg -q '^card-inset
    printf '%s\n' "$uneven" | rg '^[-a-z]+ \|' | rg -q -v '^card-inset '; then
   printf '%s\n' 'SELF_CHECK_FAIL: UNEVEN must fail with card-inset only.' >&2; exit 2
 fi
+gutter_status=0
+gutter="$(node "$repo_root/packages/mac-gui/ui-lint/mirror.mjs" "$AI_MANAGER_BUILD_PATH/ui-lint-self-check/GUTTER.json")" || gutter_status=$?
+printf '%s\n' "$gutter"
+if [[ "$gutter_status" != 1 ]] || ! printf '%s\n' "$gutter" | rg -q '^scroll-gutter ' ||
+   printf '%s\n' "$gutter" | rg '^[-a-z]+ \|' | rg -q -v '^scroll-gutter '; then
+  printf '%s\n' 'SELF_CHECK_FAIL: GUTTER must fail with scroll-gutter only.' >&2; exit 2
+fi
 node "$repo_root/packages/mac-gui/ui-lint/mirror.mjs" "$AI_MANAGER_BUILD_PATH/ui-lint-self-check/GOOD.json"
-printf '%s\n' 'SELF_CHECK_PASS: BAD catches inset mismatch; UNEVEN catches card padding; GOOD passes.'
+printf '%s\n' 'SELF_CHECK_PASS: BAD catches inset mismatch; UNEVEN catches card padding; GUTTER catches a fill under the scroll bar; GOOD passes.'
 
 products="$AI_MANAGER_BUILD_PATH/ui-lint-core"
 mkdir -p "$products"
