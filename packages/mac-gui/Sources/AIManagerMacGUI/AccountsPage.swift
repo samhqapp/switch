@@ -3,6 +3,12 @@ import AppKit
 import SwiftUI
 import SwitchAppModel
 
+/// The selected account's parts below its card, one at a time. The last pick is remembered.
+enum AccountTab: String, CaseIterable {
+  case usage = "Usage", activity = "Activity", files = "Files"
+  static let key = "accountsTab"
+}
+
 /// The account list (drag to reorder) beside the selected account's detail.
 struct AccountsPage: View {
   @ObservedObject var model: AccountViewModel
@@ -10,51 +16,63 @@ struct AccountsPage: View {
   @State private var pendingDeletion: AccountRecord?
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
+  @AppStorage(AccountTab.key) private var tab = AccountTab.usage
 
   private var accounts: [AccountRecord] {
     AccountSearch.filter(model.status?.accounts ?? [], query: query, hideEmails: hideEmails)
   }
 
   var body: some View {
-    // Only the page scrolls: the table shows every row.
-    AIMScrollPage {
-      TimelineView(.periodic(from: .now, by: 60)) { context in
-        AccountsTableCard(
-          accounts: accounts, query: query, model: model,
-          focusedID: model.selectedAccountID, now: context.date, hideEmails: hideEmails,
-          showsUsed: showsUsed,
-          focus: { model.selectedAccountID = $0 },
-          delete: { prepareDeletion(of: $0) },
-          loading: !model.hasLoaded || (model.isBusy && model.status?.accounts.isEmpty != false),
-          onMove: query.isEmpty
-            ? { id, target in Task { await model.moveAccount(id, to: target) } } : nil,
-          contextMenu: { AnyView(accountContextMenu(for: $0)) })
-      }
-      AccountsSettingsMatches(query: query, accountCount: accounts.count)
-      if let account = model.selectedAccount {
-        // The Overview's focused-account card, for the selected account.
+    // The page scrolls; a long table also scrolls inside its card, so it takes at most half the page.
+    // GeometryReader gives the height in the first layout pass, so the table never jumps to its cap.
+    GeometryReader { page in
+      let pageHeight = page.size.height
+      AIMScrollPage {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-          FocusedAccountCard(
-            account: account, model: model, now: context.date, hideEmails: hideEmails,
-            showsUsed: showsUsed, delete: { prepareDeletion(of: account) })
+          AccountsTableCard(
+            accounts: accounts, query: query, model: model,
+            focusedID: model.selectedAccountID, now: context.date, hideEmails: hideEmails,
+            showsUsed: showsUsed,
+            focus: { model.selectedAccountID = $0 },
+            delete: { prepareDeletion(of: $0) },
+            loading: !model.hasLoaded || (model.isBusy && model.status?.accounts.isEmpty != false),
+            onMove: query.isEmpty
+              ? { id, target in Task { await model.moveAccount(id, to: target) } } : nil,
+            contextMenu: { AnyView(accountContextMenu(for: $0)) },
+            maxRowsHeight: max(AIMTheme.rowHeight * 3, pageHeight / 2 - Self.tableTitleHeight))
         }
-        .aimFadeOnChange(account.id)
-        Group {
-          if account.usesGenericDetail {
-            ProviderAccountDetail(account: account, model: model) {
-              prepareDeletion(of: account)
-            }
-          } else {
-            AccountDetail(account: account, model: model) {
-              prepareDeletion(of: account)
+        AccountsSettingsMatches(query: query, accountCount: accounts.count)
+        if let account = model.selectedAccount {
+          // The Overview's focused-account card, for the selected account.
+          TimelineView(.periodic(from: .now, by: 60)) { context in
+            FocusedAccountCard(
+              account: account, model: model, now: context.date, hideEmails: hideEmails,
+              showsUsed: showsUsed, delete: { prepareDeletion(of: account) })
+          }
+          .aimFadeOnChange(account.id)
+          HStack {
+            AIMSegmentedPicker(options: AccountTab.allCases, selection: $tab,
+              accessibilityLabel: "Account section", label: \.rawValue, segmentWidth: 110)
+            Spacer(minLength: 0)
+          }
+          Group {
+            if account.usesGenericDetail {
+              ProviderAccountDetail(account: account, model: model, tab: tab) {
+                prepareDeletion(of: account)
+              }
+            } else {
+              AccountDetail(account: account, model: model, tab: tab) {
+                prepareDeletion(of: account)
+              }
             }
           }
+          .aimFadeOnChange(account.id)
+          .aimFadeOnChange(tab)
+        } else if !model.hasLoaded || model.isBusy {
+          AIMCard(title: "Account") { AIMLoadingRows(count: 2) }
+        } else {
+          EmptyAccountView(model: model)
         }
-        .aimFadeOnChange(account.id)
-      } else if !model.hasLoaded || model.isBusy {
-        AIMCard(title: "Account") { AIMLoadingRows(count: 2) }
-      } else {
-        EmptyAccountView(model: model)
       }
     }
     .environment(\.aimPageFadeKey, query)
@@ -73,6 +91,9 @@ struct AccountsPage: View {
       if AIMPlace.accountsFocusRestored { AIMPlace.saveAccountsFocus(id) }
     }
   }
+
+  /// The Accounts card's title row above its rows, so the whole card stays within half the page.
+  static let tableTitleHeight: CGFloat = 44
 
   /// A search that filters the selected account out moves the detail cards to the first match.
   /// A cleared query or an empty result leaves the selection alone.
@@ -206,6 +227,7 @@ private struct EmptyAccountView: View {
 private struct AccountDetail: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
+  let tab: AccountTab
   let delete: () -> Void
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   private var issues: [LinkedSettingsDivergence] {
@@ -213,19 +235,31 @@ private struct AccountDetail: View {
   }
   var body: some View {
     AIMDetailPage {
-      // The card hides itself when the popover shows no bars for this account.
-      ProviderGlancePanel(accountID: account.id)
-      ProviderUsagePanel(account: account, model: model)
-      if account.identity.providerID == .claudeCode {
-        ClaudeActivityPanel(model: model)
-      } else if account.identity.providerID != .droid {
-        ClaudeActivityPanel(model: model, providerID: account.identity.providerID, accountID: account.id)
+      repair
+      switch tab {
+      case .usage:
+        // The card hides itself when the popover shows no bars for this account.
+        ProviderGlancePanel(accountID: account.id)
+        ProviderUsagePanel(account: account, model: model, tab: .usage)
+        if account.identity.providerID == .droid { DroidUsageKeyPanel(account: account, model: model) }
+      case .activity:
+        ProviderUsagePanel(account: account, model: model, tab: .activity)
+        if account.identity.providerID == .claudeCode {
+          ClaudeActivityPanel(model: model)
+        } else if account.identity.providerID == .droid {
+          ClaudeActivityPanel(model: model, providerID: .droid)
+          if !model.droidMissions.isEmpty { DroidMissionsCard(model: model) }
+        } else {
+          ClaudeActivityPanel(model: model, providerID: account.identity.providerID, accountID: account.id)
+        }
+      case .files:
+        files
       }
-      if account.identity.providerID == .droid {
-        ClaudeActivityPanel(model: model, providerID: .droid)
-        if !model.droidMissions.isEmpty { DroidMissionsCard(model: model) }
-        DroidUsageKeyPanel(account: account, model: model)
-      }
+    }
+    .modifier(GlanceDragScope(account: account, model: model))
+  }
+
+  @ViewBuilder private var files: some View {
       AIMSection("Account details") {
         DetailRow(label: account.identity.providerID == .claudeCode ? "Profile config" : "Saved auth",
                   value: account.credentialFile.path)
@@ -244,6 +278,10 @@ private struct AccountDetail: View {
           value: account.lastUsedAt?.formatted(date: .abbreviated, time: .shortened)
             ?? "Not launched yet")
       }
+  }
+
+  /// Shows on every tab: broken account data comes before anything else.
+  @ViewBuilder private var repair: some View {
       if !issues.isEmpty {
         AIMSection("Account data needs repair") {
           ForEach(issues) { issue in
@@ -266,8 +304,6 @@ private struct AccountDetail: View {
           }
         }
       }
-    }
-    .modifier(GlanceDragScope(account: account, model: model))
   }
 }
 

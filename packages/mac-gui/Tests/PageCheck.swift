@@ -122,6 +122,9 @@ private final class WheelTestDocument: NSView {
           // Pick the direction with more room, including a document less than 60 pt taller than its viewport.
           let sign: Int32 = top > travel / 2 ? 1 : -1
           let point = scroll.convert(NSPoint(x: x, y: scroll.bounds.midY), to: nil)
+          // A scroll area inside this one (the capped Accounts list) owns a wheel over it; it gets its own check.
+          if let inner = AIMHostingView.visible(in: root).flatMap({ AIMHostingView.smallestScrollView(in: $0, at: point) }),
+             inner !== scroll, inner.isDescendant(of: scroll) { continue }
           guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: unit, wheelCount: 1, wheel1: amount * sign, wheel2: 0, wheel3: 0)
           else { failures.append("\(label) wheel: could not create its event"); continue }
           cg.location = CGPoint(x: point.x, y: screenHeight - point.y)

@@ -390,6 +390,14 @@ extension EnvironmentValues {
   private(set) var viewport: CGFloat = 0
   var name = ""
   var gutter = AIMScroller.gutter
+  /// The color behind the scroll area; set, the content fades into it at each edge with more content.
+  var fadeColor: NSColor?
+  private lazy var fades: [AIMScrollEdgeFade] = [true, false].map { top in
+    let fade = AIMScrollEdgeFade()
+    fade.top = top
+    fade.alphaValue = 0
+    return fade
+  }
   let scroller: AIMScroller = {
     let scroller = AIMScroller()
     scroller.scrollerStyle = .legacy
@@ -460,6 +468,7 @@ extension EnvironmentValues {
     if abs(next.2 - viewport) > 0.1 { viewport = next.2 }
     if !name.isEmpty { AIMPlace.scroll[name] = next.0 }
     syncScroller(in: scrollView)
+    syncFades(in: scrollView)
     if user { scroller.reveal() }
   }
 
@@ -477,6 +486,28 @@ extension EnvironmentValues {
     if abs(scroller.knobProportion - proportion) > 0.0001 { scroller.knobProportion = proportion }
     let value = travel > 0 ? min(max(offset / travel, 0), 1) : 0
     if abs(scroller.doubleValue - value) > 0.0001 { scroller.doubleValue = value }
+  }
+
+  /// Shows the top fade once the content scrolled down, and the bottom fade until it reaches the end.
+  private func syncFades(in scrollView: NSScrollView) {
+    guard let fadeColor else { return }
+    let height = AIMScrollEdgeFade.depth
+    let shows = [canScroll && offset > 0.5, canScroll && offset < travel - 0.5]
+    for (fade, show) in zip(fades, shows) {
+      if fade.superview !== scrollView { scrollView.addSubview(fade, positioned: .below, relativeTo: scroller) }
+      if fade.color != fadeColor { fade.color = fadeColor }
+      let atMinY = fade.top == scrollView.isFlipped
+      let frame = NSRect(x: 0, y: atMinY ? 0 : scrollView.bounds.height - height,
+                         width: scrollView.bounds.width, height: height)
+      if fade.frame != frame { fade.frame = frame }
+      let alpha: CGFloat = show ? 1 : 0
+      guard fade.alphaValue != alpha else { continue }
+      if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !AIMMotion.isLive {
+        fade.alphaValue = alpha
+      } else {
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; fade.animator().alphaValue = alpha }
+      }
+    }
   }
 
   /// The bar was dragged (or its track clicked): scroll there. A click on the track jumps to the click.
@@ -506,10 +537,12 @@ private struct AIMScrollBinder: NSViewRepresentable {
   let model: AIMScrollBarModel
   let name: String
   let gutter: CGFloat
+  var fade: NSColor? = nil
 
   func makeNSView(context: Context) -> Probe {
     model.name = name
     model.gutter = gutter
+    model.fadeColor = fade
     let view = Probe()
     view.model = model
     return view
@@ -559,20 +592,39 @@ private struct AIMScrollBinder: NSViewRepresentable {
 struct AIMScrollView<Content: View>: View {
   var name = ""
   var gutter: CGFloat = AIMScroller.gutter
+  /// The color behind the scroll area: content fades into it over 20 pt at each edge with more content.
+  var edgeFade: NSColor? = nil
   @ViewBuilder var content: Content
   // The model is not observable: this view must not re-run its body on a scroll tick.
   @State private var model = AIMScrollBarModel()
+  @State private var lintClip: CGRect?
   var body: some View {
     #if AI_MANAGER_PREVIEW
     let _ = { AIMScrollBodyRuns.count += 1 }()
     #endif
     ScrollView(.vertical) {
-      content.environment(\.aimAnimatesAppearance, false)
-        .background(AIMScrollBinder(model: model, name: name, gutter: gutter))
+      content.environment(\.aimAnimatesAppearance, false).environment(\.uiLintClip, lintClip)
+        .background(AIMScrollBinder(model: model, name: name, gutter: gutter, fade: edgeFade))
     }
     // `.hidden` still reserves a 17 pt legacy scroller strip beside the page; `.never` reserves none.
     .scrollIndicators(.never)
+    .modifier(UILintClipReader(clip: $lintClip))
     .aimAppear()
+  }
+}
+
+/// A 20 pt fade into the color behind a scroll area, on an edge with more content past it. An AppKit view
+/// over the scroll view, like the bar, so it sits above the content and takes no clicks or layout space.
+final class AIMScrollEdgeFade: NSView {
+  static let depth: CGFloat = 20
+  var color: NSColor = .clear { didSet { needsDisplay = true } }
+  /// True for the top edge: the solid color sits at the top.
+  var top = true { didSet { needsDisplay = true } }
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    let ends = [color, color.withAlphaComponent(0)]
+    NSGradient(colors: top ? ends : ends.reversed())?.draw(in: bounds, angle: 90)
   }
 }
 

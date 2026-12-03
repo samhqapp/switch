@@ -157,6 +157,8 @@ struct AccountsTableCard: View {
   var loading = false
   var onMove: ((UUID, UUID) -> Void)? = nil
   var contextMenu: ((AccountRecord) -> AnyView)? = nil
+  /// Taller rows scroll inside the card, so a long list leaves room for the account below it.
+  var maxRowsHeight: CGFloat? = nil
 
   static let group = "accounts"
   @State private var hover = AccountsRowHover()
@@ -166,7 +168,8 @@ struct AccountsTableCard: View {
   @State private var serviceReorder = ServiceReorderState()
 
   var body: some View {
-    AIMCard(title: "Accounts", bottomInset: 0) {
+    let cap = maxRowsHeight.flatMap { AccountsRowLayout(groups: groups).height > $0 ? $0 : nil }
+    AIMCard(title: "Accounts", scrolls: cap != nil, bottomInset: 0) {
       if loading && accounts.isEmpty {
         AIMLoadingRows(count: 1, rowHeight: AIMTheme.groupHeaderHeight)
         AIMLoadingRows(count: 2, indent: AIMTheme.groupIndent)
@@ -174,6 +177,11 @@ struct AccountsTableCard: View {
       } else if accounts.isEmpty {
         Text(query.isEmpty ? "No accounts yet." : "No accounts match “\(query)”.")
           .aimText(.secondary).aimRow().padding(.bottom, AIMTheme.tableEndInset)
+      } else if let cap {
+        AIMScrollView(name: "accounts-list", edgeFade: AIMTheme.cardColor) {
+          rows.accessibilityElement(children: .contain).accessibilityLabel("Accounts")
+        }
+        .frame(height: cap)
       } else {
         rows
           .accessibilityElement(children: .contain)

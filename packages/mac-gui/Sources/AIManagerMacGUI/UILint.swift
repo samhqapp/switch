@@ -19,6 +19,27 @@ extension EnvironmentValues {
         get { self[UILintSuppressedKey.self] }
         set { self[UILintSuppressedKey.self] = newValue }
     }
+    /// The global frame of the scroll area around this view; lint records only what shows inside it.
+    var uiLintClip: CGRect? {
+        get { self[UILintClipKey.self] }
+        set { self[UILintClipKey.self] = newValue }
+    }
+}
+private struct UILintClipKey: EnvironmentKey { static let defaultValue: CGRect? = nil }
+
+/// Reads a scroll area's global frame into `clip`, only while lint records.
+struct UILintClipReader: ViewModifier {
+    @Binding var clip: CGRect?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if AI_MANAGER_PREVIEW
+        if uiLintEnabled {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { clip = $0 }
+        } else { content }
+        #else
+        content
+        #endif
+    }
 }
 
 extension View {
@@ -101,6 +122,7 @@ private struct UILintRecorder: ViewModifier {
     var tint: Color? = nil
     @State private var id = UUID()
     @Environment(\.uiLintSuppressed) private var suppressed
+    @Environment(\.uiLintClip) private var clip
 
     func body(content: Content) -> some View {
         if suppressed { content } else { recorded(content) }
@@ -112,6 +134,7 @@ private struct UILintRecorder: ViewModifier {
                 Color.clear
                     .onAppear { record(geometry.frame(in: .global)) }
                     .onChange(of: geometry.frame(in: .global)) { _, frame in record(frame) }
+                    .onChange(of: clip) { record(geometry.frame(in: .global)) }
                     .onDisappear {
                         UILintStore.shared.items.removeValue(forKey: id)
                         UILintStore.shared.colors.removeValue(forKey: id)
@@ -122,6 +145,12 @@ private struct UILintRecorder: ViewModifier {
 
     @MainActor private func record(_ frame: CGRect) {
         let store = UILintStore.shared
+        // Content scrolled out of view, or cut by the scroll area's edge, is not on screen.
+        if let clip, !clip.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
+            store.items.removeValue(forKey: id)
+            store.colors.removeValue(forKey: id)
+            return
+        }
         var names: [[String: Any]] = []
         var item: [String: Any] = ["kind": role == nil ? "view" : "text", "source": source,
             "frame": ["x": frame.minX, "y": frame.minY, "width": frame.width, "height": frame.height]]
