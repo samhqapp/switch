@@ -17,7 +17,6 @@ private enum AboutMetrics {
   static let windowButtonsTop: CGFloat = 20
   static let windowGutter: CGFloat = 24
   static let footerBottom: CGFloat = 18
-  static let updateGlyphGap: CGFloat = 5
   static let fieldHeight: CGFloat = 230
   static let fieldBlurIcon: CGFloat = 460
   static let fieldBlur: CGFloat = 60

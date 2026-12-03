@@ -312,11 +312,3 @@ struct RecentBackupsCard: View {
     AIManagerNavigation.request.post(.maintenance)
   }
 }
-
-/// The Overview's older name for the card.
-struct MaintenanceStatusCard: View {
-  @ObservedObject var model: AccountViewModel
-  let openBackup: () -> Void
-
-  var body: some View { RecentBackupsCard(model: model, openBackup: openBackup) }
-}

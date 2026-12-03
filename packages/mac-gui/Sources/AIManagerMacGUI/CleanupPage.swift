@@ -149,7 +149,6 @@ struct CleanupPage: View {
     let removed = Set(picked.filter { !$0.isRewrite }.map(\.path))
     return picked.filter { !$0.isRewrite || !removed.contains($0.path) }
   }
-  private var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
   private var hasSelection: Bool { !selection.isEmpty || (useSamples && !visibleSamples.isEmpty) }
 
   var body: some View {

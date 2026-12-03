@@ -213,7 +213,6 @@ enum AIMTheme {
   static let pageMargin: CGFloat = 20
   static let sectionSpacing: CGFloat = 16
   static let rowSpacing: CGFloat = 8
-  static let accountListWidth: CGFloat = 260
   /// Width of the toolbar's "Search accounts…" field.
   static let toolbarSearchWidth: CGFloat = 300
 
@@ -739,11 +738,6 @@ struct AIMIcon: View {
 // MARK: - Containers
 
 extension View {
-  /// The shared container surface: the system grouped fill with rounded corners.
-  func aimContainer() -> some View {
-    background(AIMTheme.container, in: RoundedRectangle(cornerRadius: AIMTheme.radius))
-  }
-
   /// A row inside a container: 8 points of vertical space.
   func aimRow() -> some View {
     padding(.horizontal, AIMTheme.sectionSpacing).padding(.vertical, AIMTheme.rowSpacing)

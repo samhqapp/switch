@@ -598,20 +598,6 @@ struct AIMSheetTextFieldStyle: TextFieldStyle {
   }
 }
 
-/// A page that does not scroll as a whole (Conversations): the header, then the content.
-struct AIMFixedPage<Content: View>: View {
-  @ViewBuilder var content: Content
-  @Environment(\.aimPageHeader) private var header
-
-  var body: some View {
-    VStack(spacing: 0) {
-      header
-      content.padding(.top, AIMTheme.cardGap)
-    }
-    .padding([.horizontal, .bottom], AIMTheme.pageMargin)
-  }
-}
-
 // MARK: - Search field
 
 /// The 300 pt "Search accounts…" field with a ⌘K hint.
@@ -754,35 +740,6 @@ struct AIMDateField: View {
           .datePickerStyle(.graphical).labelsHidden().padding(8)
       }
     }
-  }
-}
-
-/// A stable multi-select chip: a check and a quiet fill mark the selected state.
-struct AIMChipToggleStyle: ToggleStyle {
-  @Environment(\.isEnabled) private var isEnabled
-  @Environment(\.isFocused) private var focused
-
-  func makeBody(configuration: Configuration) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-    Button { configuration.isOn.toggle() } label: {
-      HStack(spacing: 5) {
-        Image(systemName: "checkmark").frame(width: 10).opacity(configuration.isOn ? 1 : 0)
-          .accessibilityHidden(true)
-        configuration.label
-      }
-        .aimFont(.body)
-        .foregroundStyle(.primary)
-        .frame(width: 98, height: 24)
-        .background(shape.fill(configuration.isOn ? AIMTheme.checkboxSelection : Color.clear))
-        .overlay(shape.fill(focused ? AIMTheme.focusTint : Color.clear))
-        .aimBorder(configuration.isOn ? Color.clear : AIMTheme.line.opacity(0.35), in: shape)
-        .contentShape(shape)
-        .uiLint(.control)
-    }
-    .buttonStyle(.plain)
-    .animation(AIMMotion.fade(0.15), value: configuration.isOn)
-    .opacity(isEnabled ? 1 : 0.45)
-    .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
   }
 }
 

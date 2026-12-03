@@ -61,12 +61,6 @@ extension AIMTheme {
     light: NSColor(srgbRed: 246 / 255, green: 246 / 255, blue: 246 / 255, alpha: 1), dark: .windowBackgroundColor)
   static let page = Color(nsColor: pageColor)
   static let linkColor = Color(nsColor: .linkColor)
-
-  /// Text in a tint (green, orange) darkened in light so it keeps 4.5:1 contrast on its fill.
-  static func legible(_ tint: Color) -> Color {
-    let base = NSColor(tint)
-    return dynamic(light: base.blended(withFraction: 0.5, of: .black) ?? base, dark: base)
-  }
   /// White cards in light; a little lighter than the page in dark.
   static let card = dynamic(light: .white, dark: .underPageBackgroundColor)
   /// One device pixel (see `aimPixel`). Dark is half the alpha of light: it keeps the look of the old half-point stroke.
@@ -264,26 +258,6 @@ extension AIMCard where Accessory == EmptyView {
     self.init(
       title: title, note: note, divider: divider, edges: edges, well: well, scrolls: scrolls,
       bottomInset: bottomInset, file: file, line: line, accessory: { EmptyView() }, content: content)
-  }
-}
-
-/// An accent "View … →" link for a card's title row.
-struct AIMCardLink: View {
-  let title: String
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: 4) {
-        Text(title).help(title)
-        Image(systemName: "arrow.right")
-      }
-      .aimFont(.body)
-      .foregroundStyle(AIMTheme.linkColor)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(title)
   }
 }
 
@@ -752,22 +726,6 @@ struct AIMButtonLabelStyle: LabelStyle {
       configuration.icon
       configuration.title
     }
-  }
-}
-
-/// A square icon-only button with an accessible name and a tooltip.
-struct AIMSquareButton: View {
-  let icon: AIMIcon.Name
-  let label: String
-  var disabled = false
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) { AIMIcon(name: icon) }
-      .buttonStyle(AIMPushButtonStyle(square: true))
-      .disabled(disabled)
-      .help(label)
-      .accessibilityLabel(label)
   }
 }
 

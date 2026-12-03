@@ -1059,13 +1059,6 @@ struct AIManagerCLI {
         }
     }
 
-    static func chooseAccount(_ accounts: [AccountRecord]) -> AccountRecord? {
-        guard !accounts.isEmpty else { print("No imported accounts."); return nil }
-        print("Account number:", terminator: " ")
-        guard let value = readLine(), let index = Int(value), accounts.indices.contains(index - 1) else { print("Invalid account."); return nil }
-        return accounts[index - 1]
-    }
-
     static func printPlan(_ plan: ImportPlan) {
         print("Account: \(displayName(plan.identity))")
         print("Mode: \(plan.mode == .authOnly ? "auth only" : "auth, settings, and chats")")

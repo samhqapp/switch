@@ -21,12 +21,6 @@ struct AIManagerStoredWindowPlacement: Codable, Equatable {
   /// The window size, kept so a resizable window reopens at the size the user left it.
   var width: Double? = nil
   var height: Double? = nil
-
-  var displayFrame: NSRect {
-    NSRect(
-      x: displayFrameX, y: displayFrameY,
-      width: displayFrameWidth, height: displayFrameHeight)
-  }
 }
 
 enum AIManagerWindowRestoreOutcome: Equatable {

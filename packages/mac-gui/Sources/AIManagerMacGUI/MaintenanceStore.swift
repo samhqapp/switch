@@ -533,11 +533,6 @@ private extension CleanupSource {
   }
 }
 
-/// Lets the panel code reuse the core's link-resolving path rule without exposing it.
-enum CoreSupportBridge {
-  static func canonical(_ url: URL) -> URL { url.resolvingSymlinksInPath().standardizedFileURL }
-}
-
 /// Passes about ten progress updates a second from the engine's worker to the main actor.
 private final class ProgressBox: @unchecked Sendable {
   private let lock = NSLock()
