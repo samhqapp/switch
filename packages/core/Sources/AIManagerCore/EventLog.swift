@@ -280,15 +280,18 @@ public final class EventLog: @unchecked Sendable {
     // MARK: Sanitizer
 
     // Over-redacting is fine; leaking is not. Order matters: emails and key=value pairs go first.
+    // Patterns that start with a word run open with `(?:(?<![run class])|\G)`: a match may start only where the run
+    // starts (or where the last match ended). Without it the engine retries from every letter of a long run, which
+    // is quadratic (a 4,000-letter line took 4 s). Same matches, since a match inside a run also matches from its start.
     private static let patterns: [(NSRegularExpression, String)] = [
-        (#"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#, "<redacted>"),
+        (#"(?:(?<![A-Za-z0-9._%+\-])|\G)[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"#, "<redacted>"),
         (#"(?i)\b(?:bearer|basic|digest)\s+[^\s,;"'}&]+"#, "<redacted>"),
-        (#"(?i)([A-Za-z0-9_\-]*(?:key|token|secret|password|passwd|authorization|cookie|session))["']?\s*[=:]\s*["']?[^\s,;"'}&]+"#, "$1=<redacted>"),
+        (#"(?i)((?:(?<![A-Za-z0-9_\-])|\G)[A-Za-z0-9_\-]*(?:key|token|secret|password|passwd|authorization|cookie|session))["']?\s*[=:]\s*["']?[^\s,;"'}&]+"#, "$1=<redacted>"),
         (#"\b(?:sk|pk|rk)[-_][A-Za-z0-9_\-]{8,}"#, "<redacted>"),
         (#"\b(?:gh[pousr]_|github_pat_|xox[abprs]-|AKIA)[A-Za-z0-9_\-]{8,}"#, "<redacted>"),
-        (#"[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#, "<redacted>"),
+        (#"(?:(?<![A-Za-z0-9_\-])|\G)[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"#, "<redacted>"),
         // A long base64 or hex run; the lookahead keeps long class names (no digit or +/=) intact.
-        (#"(?=[A-Za-z0-9+/_\-]*[0-9+/=])[A-Za-z0-9+/_\-]{32,}={0,2}"#, "<redacted>"),
+        (#"(?:(?<![A-Za-z0-9+/_\-])|\G)(?=[A-Za-z0-9+/_\-]*[0-9+/=])[A-Za-z0-9+/_\-]{32,}={0,2}"#, "<redacted>"),
     ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
 
     /// Replaces credential-like and email-like text with `<redacted>`, flattens newlines, and caps the length.
