@@ -567,6 +567,7 @@ struct UsageUnavailableRow: View {
 
 struct EmptyUsageHeader: View {
   let reason: String
+  var help: String? = nil
   let isRefreshing: Bool
   let disabled: Bool
   let refresh: () -> Void
@@ -575,7 +576,8 @@ struct EmptyUsageHeader: View {
   var body: some View {
     HStack(spacing: AIMTheme.rowSpacing) {
       Text(reason).aimText(.secondary).lineLimit(1).truncationMode(.middle)
-        .frame(maxWidth: .infinity, alignment: .trailing).help(reason)
+        .frame(maxWidth: .infinity, alignment: .trailing).help(help ?? reason)
+      if let help { HelpMark(text: help) }
       AIMIconButton(icon: .refresh, label: "Check again", disabled: disabled || isRefreshing, action: refresh)
       AIMIconButton(icon: .copy, label: "Copy reason", action: copy)
     }

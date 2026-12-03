@@ -473,6 +473,11 @@ struct ProviderAccountStore {
     }
 
     func resolveExecutable(_ command: String) -> URL? {
+        Self.resolveExecutable(command, home: paths.userHome, environment: environment, fileManager: fileManager)
+    }
+
+    static func resolveExecutable(_ command: String, home: URL, environment: [String: String],
+                                  fileManager: FileManager = .default) -> URL? {
         func usable(_ url: URL) -> Bool {
             var isDirectory: ObjCBool = false
             return fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory)
@@ -483,12 +488,12 @@ struct ProviderAccountStore {
             return usable(url) ? url : nil
         }
         let directories = [
-            paths.userHome.appending(path: ".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin",
-            paths.userHome.appending(path: ".npm-global/bin").path,
-            paths.userHome.appending(path: ".bun/bin").path,
+            home.appending(path: ".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin",
+            home.appending(path: ".npm-global/bin").path,
+            home.appending(path: ".bun/bin").path,
         ]
         // Gemini.app ships agy as a helper; an installed standalone CLI still wins.
-        let bundled = command == "agy" ? ["/Applications", paths.userHome.appending(path: "Applications").path]
+        let bundled = command == "agy" ? ["/Applications", home.appending(path: "Applications").path]
             .map { URL(fileURLWithPath: $0).appending(path: "Gemini.app/Contents/Helpers/agy") } : []
         return (executableCandidates(named: command, environment: environment)
             + directories.map { URL(fileURLWithPath: $0).appending(path: command) } + bundled).first(where: usable)

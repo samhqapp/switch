@@ -316,9 +316,10 @@ struct ProviderUsagePanel: View {
       if let fetchedAt = content.fetchedAt {
         status(fetchedAt)
       } else {
-        let reason = AccountUsageSummary.reason(for: account, model: model).full
-        EmptyUsageHeader(reason: reason, isRefreshing: isRefreshing, disabled: model.isBusy,
-          refresh: refresh, copy: { model.copyWarnings([reason]) })
+        let reason = AccountUsageSummary.reason(for: account, model: model)
+        EmptyUsageHeader(reason: reason.help == nil ? reason.full : reason.short, help: reason.help,
+          isRefreshing: isRefreshing, disabled: model.isBusy,
+          refresh: refresh, copy: { model.copyWarnings([reason.full]) })
       }
     }) {
       if let note = model.droidChatsNote(for: account) {

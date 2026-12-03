@@ -490,6 +490,15 @@ struct Badge: View {
   }
 }
 
+/// A small "?" after a short note; its tooltip says the full reason.
+struct HelpMark: View {
+  let text: String
+
+  var body: some View {
+    Image(systemName: "questionmark.circle").aimText(.secondary).help(text).accessibilityLabel(text)
+  }
+}
+
 // MARK: - Focus
 
 /// A click or a selection never draws a focus ring. Keyboard focus is a subtle tint in the

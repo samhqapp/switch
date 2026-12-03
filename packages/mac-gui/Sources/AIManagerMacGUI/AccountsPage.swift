@@ -371,6 +371,8 @@ enum AccountUsageSummary {
   struct EmptyReason {
     let short: String
     let full: String
+    /// Shown as a small "?" tooltip beside `short`.
+    var help: String? = nil
   }
 
   @MainActor static func reason(for account: AccountRecord, model: AccountViewModel) -> EmptyReason {
@@ -382,6 +384,9 @@ enum AccountUsageSummary {
       return EmptyReason(short: "Allow access to see usage", full: "Allow access to see usage")
     }
     if let failure = model.usageError(for: account) {
+      if let help = AntigravityLimits.help(for: failure) {
+        return EmptyReason(short: AntigravityLimits.short, full: "\(AntigravityLimits.short). \(help)", help: help)
+      }
       return EmptyReason(short: "Couldn't check", full: "Couldn't check usage: \(failure)")
     }
     if state?.usage?.availability == .noPlan {
