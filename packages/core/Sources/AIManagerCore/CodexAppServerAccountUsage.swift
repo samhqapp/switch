@@ -496,9 +496,15 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
         let processBox = ProcessBox()
         return try await withTaskCancellationHandler {
             do {
-                return try await Task.detached(priority: .utility) {
-                    try Self.run(launch: launch, limits: limits, processBox: processBox)
-                }.value
+                // The read blocks in poll() for up to the timeout, so it runs on a dispatch thread,
+                // never on Swift's small cooperative pool that every other async task shares.
+                return try await withCheckedThrowingContinuation { continuation in
+                    DispatchQueue.global(qos: .utility).async {
+                        continuation.resume(with: Result {
+                            try Self.run(launch: launch, limits: limits, processBox: processBox)
+                        })
+                    }
+                }
             } catch {
                 if processBox.isCancelled { throw CodexAppServerError.cancelled }
                 throw error
