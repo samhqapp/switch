@@ -588,6 +588,11 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
             NotificationCenter.default.post(name: AIManagerNavigation.focusSearch, object: nil)
         }
         MaintenanceExtras.prepare()
+        // `--cleanup-all` picks "All tools" in the Cleanup source picker, then waits for its scans.
+        if CommandLine.arguments.contains("--cleanup-all") {
+            model.maintenance.sourceID = MaintenanceStore.allSourcesID
+            try? await Task.sleep(for: .milliseconds(6_000))
+        }
         await MaintenanceExtras.unplugDrive(model: model)
         try? await Task.sleep(for: .milliseconds(220))
         window?.contentView?.layoutSubtreeIfNeeded()

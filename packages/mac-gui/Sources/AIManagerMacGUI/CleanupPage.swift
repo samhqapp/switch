@@ -65,13 +65,58 @@ struct CleanupRowBox<Content: View>: View {
 }
 
 /// A reviewed cleanup: exact items and bytes, waiting for one confirmation.
+/// "All tools" reviews each tool on its own, so it holds one plan per tool.
 struct CleanupReview {
-  struct Group: Identifiable { let id: String; let title: String; let count: Int; let bytes: Int64 }
-  let plan: ConversationCleanupPlan?
+  struct Group: Identifiable {
+    let id: String; let kind: String; let source: CleanupSource; let title: String; let count: Int; let bytes: Int64
+  }
+  let plans: [(source: CleanupSource, plan: ConversationCleanupPlan)]
   let groups: [Group]
   let samples: [CleanupUsageSample]
-  var itemCount: Int { plan?.items.count ?? 0 }
-  var bytes: Int64 { (plan?.bytes ?? 0) }
+  var entries: [CleanupEntry] { plans.flatMap { part in part.plan.items.map { CleanupEntry(source: part.source, item: $0) } } }
+  var itemCount: Int { plans.reduce(0) { $0 + $1.plan.items.count } }
+  var bytes: Int64 { plans.reduce(0) { $0 + $1.plan.bytes } }
+}
+
+/// One cleanup row with its tool. Item ids are paths inside a tool home, so two tools can share one;
+/// the entry id carries the tool too.
+@dynamicMemberLookup
+struct CleanupEntry: Identifiable, Hashable {
+  let source: CleanupSource
+  let item: CleanupItem
+  var id: String { source.id + "|" + item.id }
+  subscript<T>(dynamicMember path: KeyPath<CleanupItem, T>) -> T { item[keyPath: path] }
+}
+
+/// A scanned category with its tool. With "All tools" picked, its id and title name the tool.
+@dynamicMemberLookup
+struct CleanupGroup: Identifiable {
+  let source: CleanupSource
+  let category: CleanupCategory
+  let id: String
+  let title: String
+  let items: [CleanupEntry]
+  let selectable: [CleanupEntry]
+  /// The scanner's category id ("logs", "conversations"), the same for every tool.
+  var kind: String { category.id }
+
+  init(source: CleanupSource, category: CleanupCategory, labeled: Bool) {
+    self.source = source
+    self.category = category
+    id = labeled ? "\(source.id)/\(category.id)" : category.id
+    title = labeled ? "\(source.title) · \(category.title)" : category.title
+    items = category.items.map { CleanupEntry(source: source, item: $0) }
+    selectable = items.filter { $0.protectedReason == nil }
+  }
+
+  subscript<T>(dynamicMember path: KeyPath<CleanupCategory, T>) -> T { category[keyPath: path] }
+}
+
+/// A trash batch with the tool whose trash holds it: Restore and Remove act on that tool.
+struct CleanupTrashEntry: Identifiable {
+  let source: CleanupSource
+  let batch: ConversationCleanupBatch
+  var id: String { source.id + "|" + batch.id.uuidString }
 }
 
 struct CleanupPage: View {
@@ -85,9 +130,12 @@ struct CleanupPage: View {
   @AppStorage("cleanupTitle") private var titleQuery = ""
   @FocusState private var titleFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var scan: CleanupScan?
-  @State private var scannedSourceID: String?
-  @State private var trash: [ConversationCleanupBatch] = []
+  /// Nil until the first scan ends.
+  @State private var groups: [CleanupGroup]?
+  @State private var totalBytes: Int64 = 0
+  @State private var untouchedText: String?
+  @State private var scannedKey: String?
+  @State private var trash: [CleanupTrashEntry] = []
   @State private var samples: [CleanupUsageSample] = []
   @State private var sizes = RebuildableCacheSizes(usageBytes: 0)
   @State private var selection: Set<String> = []
@@ -99,9 +147,13 @@ struct CleanupPage: View {
   @State private var review: CleanupReview?
   @State private var showReviewItems = false
   @State private var confirming = false
-  @State private var removingBatch: ConversationCleanupBatch?
+  @State private var removingBatch: CleanupTrashEntry?
 
-  private var source: CleanupSource? { store.cleanupSource }
+  private var targets: [CleanupSource] { store.cleanupTargets }
+  private var all: Bool { store.cleanupAll }
+  private var targetKey: String { targets.map(\.id).joined(separator: ",") }
+  private var toolName: String { all ? "All tools" : targets.first?.title ?? "This tool" }
+  private var hasCodex: Bool { targets.contains { $0.tool == .codex } }
   private var busy: Bool { loading || model.isBusy }
   private var range: CleanupDateRange {
     get { CleanupDateRange(rawValue: rangeRaw) ?? .olderMonth }
@@ -124,9 +176,9 @@ struct CleanupPage: View {
 
   private func matches(_ date: Date) -> Bool { range.contains(date, now: anchor, from: from, through: through) }
   /// Old app versions and the like are not dated by use, so every range shows them.
-  private func visible(_ category: CleanupCategory) -> [CleanupItem] {
+  private func visible(_ category: CleanupGroup) -> [CleanupEntry] {
     let items = category.ageBased ? category.selectable.filter { matches($0.updatedAt) } : category.selectable
-    return ["conversations", "archived", "agents"].contains(category.id) ? items.filter(conversationFilter.matches) : items
+    return ["conversations", "archived", "agents"].contains(category.kind) ? items.filter { conversationFilter.matches($0.item) } : items
   }
   private var projects: Set<String> {
     get { Set((try? JSONDecoder().decode([String].self, from: projectsData)) ?? []) }
@@ -135,40 +187,40 @@ struct CleanupPage: View {
   private var conversationFilter: ConversationCleanupFilter {
     ConversationCleanupFilter(projects: projects, title: titleQuery)
   }
-  private var conversations: [CleanupItem] {
-    (scan?.categories ?? []).filter { ["conversations", "archived", "agents"].contains($0.id) }.flatMap(\.items)
+  private var conversations: [CleanupEntry] {
+    (groups ?? []).filter { ["conversations", "archived", "agents"].contains($0.kind) }.flatMap(\.items)
   }
-  private var matchingConversations: [CleanupItem] {
-    conversations.filter { matches($0.updatedAt) && conversationFilter.matches($0) }
+  private var matchingConversations: [CleanupEntry] {
+    conversations.filter { matches($0.updatedAt) && conversationFilter.matches($0.item) }
   }
   private var visibleSamples: [CleanupUsageSample] { samples.filter { matches($0.fetchedAt) } }
-  private var shownCategories: [CleanupCategory] { (scan?.categories ?? []).filter { !visible($0).isEmpty } }
+  private var shownCategories: [CleanupGroup] { (groups ?? []).filter { !visible($0).isEmpty } }
   /// A chat picked for removal drops its own pasted-images row, so one file is never handled twice.
-  private var selectedItems: [CleanupItem] {
-    let picked = (scan?.categories ?? []).flatMap { visible($0) }.filter { selection.contains($0.id) }
-    let removed = Set(picked.filter { !$0.isRewrite }.map(\.path))
-    return picked.filter { !$0.isRewrite || !removed.contains($0.path) }
+  private var selectedItems: [CleanupEntry] {
+    let picked = (groups ?? []).flatMap { visible($0) }.filter { selection.contains($0.id) }
+    let removed = Set(picked.filter { !$0.isRewrite }.map { $0.source.id + "|" + $0.path })
+    return picked.filter { !$0.isRewrite || !removed.contains($0.source.id + "|" + $0.path) }
   }
   private var hasSelection: Bool { !selection.isEmpty || (useSamples && !visibleSamples.isEmpty) }
 
   var body: some View {
     VStack(spacing: AIMTheme.cardGap) {
       controls
-      if source == nil && (!store.isLoaded || !model.hasLoaded) {
+      if targets.isEmpty && (!store.isLoaded || !model.hasLoaded) {
         AIMSection { AIMSectionLoadingRows() }
-      } else if source == nil {
+      } else if targets.isEmpty {
         AIMSection { Text("No supported tool was found on this Mac.").aimText(.secondary) }
-      } else if scan == nil && error == nil {
+      } else if groups == nil && error == nil {
         AIMSection("Files") { AIMSectionLoadingRows() }
-      } else if scan == nil {
+      } else if groups == nil {
         EmptyView()
       } else {
         cleanupCards
       }
       errorCard
     }
-    .task(id: source?.id) {
-      if scan == nil || scannedSourceID != source?.id { await reload() }
+    .task(id: targetKey) {
+      if groups == nil || scannedKey != targetKey { await reload() }
     }
     .onChange(of: rangeRaw) { _, _ in resetSelection() }
     .onChange(of: fromTime) { _, _ in resetSelection() }
@@ -196,7 +248,7 @@ struct CleanupPage: View {
         },
         cancel: { removingBatch = nil }
       ) {
-        AIMSheetMessage(text: "\(batch.items.count.formatted()) items (\(MaintenanceStore.size(batch.bytes))) leave the trash. This cannot be undone.")
+        AIMSheetMessage(text: "\(batch.batch.items.count.formatted()) items (\(MaintenanceStore.size(batch.batch.bytes))) leave the trash. This cannot be undone.")
       }
     }
   }
@@ -258,8 +310,9 @@ struct CleanupPage: View {
             VStack(alignment: .leading, spacing: 2) {
               Text(item.title).aimText(.body).lineLimit(1)
                 .help(item.title)
-              Text(item.project ?? "No project").aimText(.secondary).lineLimit(1).truncationMode(.middle)
-                .help(item.project ?? "No project")
+              let place = all ? "\(item.source.title) · \(item.project ?? "No project")" : item.project ?? "No project"
+              Text(place).aimText(.secondary).lineLimit(1).truncationMode(.middle)
+                .help(place)
             }
             Spacer()
             Text(item.updatedAt.formatted(date: .abbreviated, time: .shortened)).aimText(.secondary).monospacedDigit()
@@ -282,7 +335,7 @@ struct CleanupPage: View {
     .disabled(busy)
   }
 
-  private func categoryBlock(_ category: CleanupCategory) -> some View {
+  private func categoryBlock(_ category: CleanupGroup) -> some View {
     let items = visible(category)
     let open = expanded.contains(category.id)
     let tier: CleanupTier = category.risk == .safe ? .safe : .work
@@ -292,6 +345,7 @@ struct CleanupPage: View {
         CleanupCheck(state: state(of: items), label: category.title) { toggle(items) }
         Image(systemName: tier.rowSymbol).aimFont(.section).foregroundStyle(tier.color)
           .frame(width: 18).help(tier.title).accessibilityLabel(tier.title)
+        if all { ProviderMark(providerID: category.source.providerID, size: 20) }
         VStack(alignment: .leading, spacing: 2) {
           Text(category.title).aimText(.body).lineLimit(1)
             .help(category.title)
@@ -314,7 +368,7 @@ struct CleanupPage: View {
     }
   }
 
-  private func projectRows(_ category: CleanupCategory, _ items: [CleanupItem]) -> some View {
+  private func projectRows(_ category: CleanupGroup, _ items: [CleanupEntry]) -> some View {
     let groups = Dictionary(grouping: items, by: { $0.project ?? "" })
       .map { (path: $0.key, items: $0.value) }
       .sorted { ($0.items.map(\.updatedAt).max() ?? .distantPast) > ($1.items.map(\.updatedAt).max() ?? .distantPast) }
@@ -343,7 +397,7 @@ struct CleanupPage: View {
     .transition(.opacity)
   }
 
-  @ViewBuilder private func itemRows(_ items: [CleanupItem], indent: CGFloat, key: String) -> some View {
+  @ViewBuilder private func itemRows(_ items: [CleanupEntry], indent: CGFloat, key: String) -> some View {
     if items.count <= 12 {
       VStack(spacing: 0) { ForEach(items) { itemRow($0, indent: indent) } }.transition(.opacity)
     } else {
@@ -355,7 +409,7 @@ struct CleanupPage: View {
     }
   }
 
-  private func itemRow(_ item: CleanupItem, indent: CGFloat) -> some View {
+  private func itemRow(_ item: CleanupEntry, indent: CGFloat) -> some View {
     CleanupRowBox(indent: indent) {
       CleanupCheck(state: selection.contains(item.id) ? .on : .off, label: item.title) { toggle([item]) }
       Text(item.title).aimText(.body).lineLimit(1).truncationMode(.middle).help("\(item.title)\n\(item.path)")
@@ -436,24 +490,25 @@ struct CleanupPage: View {
           .frame(width: Self.sizeWidth, alignment: .trailing)
           .help(MaintenanceStore.size(review.bytes))
       }
-      if let plan = review.plan {
+      if !review.plans.isEmpty {
         Button { withAnimation(AIMMotion.move(reduceMotion: reduceMotion)) { showReviewItems.toggle() } } label: {
           HStack(spacing: 6) {
             AIMIcon(name: .chevron).aimFont(.secondary).rotationEffect(.degrees(showReviewItems ? 90 : 0))
-            Text(showReviewItems ? "Hide the exact items" : "Show the exact \(plan.items.count.formatted()) items")
+            Text(showReviewItems ? "Hide the exact items" : "Show the exact \(review.itemCount.formatted()) items")
           }
           .aimText(.body).foregroundStyle(AIMTheme.linkColor)
         }
         .buttonStyle(.plain)
         if showReviewItems {
-          AIMVirtualList(items: plan.items, fixedRowHeight: 30) { item in
+          let entries = review.entries
+          AIMVirtualList(items: entries, fixedRowHeight: 30) { item in
             AnyView(HStack {
-              AIMCopyablePath(path: item.path).help(item.title)
+              AIMCopyablePath(path: item.path).help(all ? "\(item.source.title) · \(item.title)" : item.title)
               Spacer()
               Text(MaintenanceStore.size(item.bytes)).aimText(.secondary).monospacedDigit()
             }.padding(.horizontal, 4))
           }
-          .frame(height: min(CGFloat(plan.items.count), 8) * 30)
+          .frame(height: min(CGFloat(entries.count), 8) * 30)
           .transition(.opacity)
         }
       }
@@ -469,11 +524,14 @@ struct CleanupPage: View {
 
   private func reviewNote(_ review: CleanupReview) -> String {
     var note = "Items move to Switch's recoverable trash inside the tool folder. Moving does not free disk space until you remove them for good."
-    if review.groups.contains(where: { $0.id == "images" }) {
+    if review.groups.contains(where: { $0.kind == "images" }) {
       note += " A chat that loses its pasted images keeps a copy without them; the original waits in the trash."
     }
-    if source?.tool != .codex, review.groups.contains(where: { ["conversations", "archived"].contains($0.id) }) {
-      note += " Usage totals for \(source?.title ?? "this tool") are read from its saved chats, so removed chats lower them."
+    let lowered = review.groups.filter { $0.source.tool != .codex && ["conversations", "archived"].contains($0.kind) }
+      .map(\.source.title).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+    if !lowered.isEmpty {
+      let names = ListFormatter.localizedString(byJoining: lowered)
+      note += " Usage totals for \(names) are read from \(lowered.count == 1 ? "its" : "their") saved chats, so removed chats lower them."
     }
     return note
   }
@@ -487,12 +545,12 @@ struct CleanupPage: View {
 
   // MARK: Selection helpers
 
-  private func state(of items: [CleanupItem]) -> CleanupCheckState {
+  private func state(of items: [CleanupEntry]) -> CleanupCheckState {
     let count = items.reduce(0) { $0 + (selection.contains($1.id) ? 1 : 0) }
     return count == 0 ? .off : (count == items.count ? .on : .mixed)
   }
 
-  private func toggle(_ items: [CleanupItem]) {
+  private func toggle(_ items: [CleanupEntry]) {
     let ids = items.map(\.id)
     if state(of: items) == .on { selection.subtract(ids) } else { selection.formUnion(ids) }
     selectionRevision &+= 1
@@ -508,7 +566,7 @@ struct CleanupPage: View {
   }
 
   private func defaultSelection() -> Set<String> {
-    Set((scan?.categories ?? []).filter(\.preselected).flatMap { visible($0) }.map(\.id))
+    Set((groups ?? []).filter(\.preselected).flatMap { visible($0) }.map(\.id))
   }
 
   private func resetSelection() {
@@ -520,49 +578,88 @@ struct CleanupPage: View {
 
   // MARK: Actions
 
+  /// Scans each picked tool with its own scanner. With "All tools", one tool that fails to scan
+  /// shows its error and the others still list.
   private func reload() async {
-    guard let source else { return }
+    let sources = targets, key = targetKey, labeled = all
+    guard !sources.isEmpty else { return }
     loading = true
     defer { loading = false }
     error = nil
     review = nil
+    var nextGroups: [CleanupGroup] = [], nextTrash: [CleanupTrashEntry] = [], total: Int64 = 0
+    var notes: [String] = [], failures: [String] = [], scanned = 0
+    for source in sources {
+      do {
+        let scan = try await model.cleanupScan(source)
+        let batches = try await model.cleanupTrash(source)
+        scanned += 1
+        nextGroups += scan.categories.map { CleanupGroup(source: source, category: $0, labeled: labeled) }
+        nextTrash += batches.map { CleanupTrashEntry(source: source, batch: $0) }
+        total += scan.totalBytes
+        if let text = scan.untouchedText { notes.append(labeled ? "\(source.title): \(text)" : text) }
+      } catch {
+        failures.append(labeled ? "\(source.title): \(error.localizedDescription)" : error.localizedDescription)
+      }
+    }
     do {
-      let next = try await model.cleanupScan(source)
-      trash = try await model.cleanupTrash(source)
-      samples = source.tool == .codex ? try await model.cleanupSamples() : []
-      sizes = source.tool == .codex ? await model.rebuildableCacheSizes() : RebuildableCacheSizes(usageBytes: 0)
-      anchor = Date()
-      scan = next
-      scannedSourceID = source.id
-      resetSelection()
-    } catch { self.error = error.localizedDescription }
+      let codex = sources.contains { $0.tool == .codex }
+      samples = codex ? try await model.cleanupSamples() : []
+      sizes = codex ? await model.rebuildableCacheSizes() : RebuildableCacheSizes(usageBytes: 0)
+    } catch { failures.append(error.localizedDescription) }
+    // The pick changed while this scan ran; the scan for the new pick owns the page now.
+    guard key == targetKey else { return }
+    if !failures.isEmpty { self.error = failures.joined(separator: " ") }
+    // Every tool failed: keep what the page showed before, as a single tool's failed scan always did.
+    guard scanned > 0 else { return }
+    if labeled { nextTrash.sort { $0.batch.createdAt > $1.batch.createdAt } }
+    anchor = Date()
+    groups = nextGroups
+    trash = nextTrash
+    totalBytes = total
+    untouchedText = notes.isEmpty ? nil : notes.joined(separator: " ")
+    scannedKey = key
+    resetSelection()
   }
 
   private func makeReview() async {
-    guard let source else { return }
+    guard !targets.isEmpty else { return }
     loading = true
     defer { loading = false }
     error = nil
     do {
       let items = selectedItems
-      let plan = items.isEmpty ? nil : try await model.reviewCleanup(source, items)
-      let byID = Dictionary(uniqueKeysWithValues: (scan?.categories ?? []).flatMap { category in
-        category.items.map { ($0.id, category) }
-      })
-      let groups = Dictionary(grouping: items, by: { byID[$0.id]?.id ?? "" }).compactMap { key, values -> CleanupReview.Group? in
-        guard let title = (scan?.categories ?? []).first(where: { $0.id == key })?.title else { return nil }
-        return CleanupReview.Group(id: key, title: title, count: values.count, bytes: values.reduce(0) { $0 + $1.bytes })
+      // Each tool reviews its own items against its own home, the same as when it is picked alone.
+      var plans: [(source: CleanupSource, plan: ConversationCleanupPlan)] = []
+      for source in targets {
+        let mine = items.filter { $0.source.id == source.id }.map(\.item)
+        if !mine.isEmpty { plans.append((source, try await model.reviewCleanup(source, mine))) }
+      }
+      let byID = Dictionary((groups ?? []).flatMap { group in group.items.map { ($0.id, group) } }, uniquingKeysWith: { a, _ in a })
+      let reviewGroups = Dictionary(grouping: items, by: { byID[$0.id]?.id ?? "" }).compactMap { key, values -> CleanupReview.Group? in
+        guard let group = (groups ?? []).first(where: { $0.id == key }) else { return nil }
+        return CleanupReview.Group(id: key, kind: group.kind, source: group.source, title: group.title, count: values.count,
+                                   bytes: values.reduce(0) { $0 + $1.bytes })
       }.sorted { $0.bytes > $1.bytes }
       showReviewItems = false
       review = CleanupReview(
-        plan: plan, groups: groups, samples: useSamples ? visibleSamples : [])
+        plans: plans, groups: reviewGroups, samples: useSamples ? visibleSamples : [])
     } catch { self.error = error.localizedDescription }
   }
 
   private func apply() async {
-    guard let source, let review else { return }
+    guard let review else { return }
+    // Usage readings belong to Codex, so they go with the Codex part (or alone when no Codex file was picked).
+    var sources = review.plans.map(\.source)
+    if !review.samples.isEmpty, let codex = targets.first(where: { $0.tool == .codex }), !sources.contains(codex) {
+      sources.append(codex)
+    }
     do {
-      try await model.applyCleanup(source, plan: review.plan, samples: review.samples)
+      for source in sources {
+        try await model.applyCleanup(source, plan: review.plans.first { $0.source == source }?.plan,
+                                     samples: source.tool == .codex ? review.samples : [])
+      }
+      if sources.count > 1 { model.notice = Self.notice(review) }
       self.review = nil
       await reload()
     } catch {
@@ -572,16 +669,22 @@ struct CleanupPage: View {
     }
   }
 
-  private func restore(_ batch: ConversationCleanupBatch) async {
-    guard let source else { return }
-    do { try await model.restoreCleanup(source, batch.id); await reload() }
+  /// One notice for a cleanup across tools; each tool's own call would only name its part.
+  static func notice(_ review: CleanupReview) -> String {
+    let count = review.itemCount
+    var text = "\(count.formatted()) \(count == 1 ? "item" : "items") (\(MaintenanceStore.size(review.bytes))) moved to the trash"
+    if !review.samples.isEmpty { text += "; \(review.samples.count.formatted()) usage samples cleared" }
+    return text + "."
+  }
+
+  private func restore(_ entry: CleanupTrashEntry) async {
+    do { try await model.restoreCleanup(entry.source, entry.batch.id); await reload() }
     catch { self.error = error.localizedDescription }
   }
 
-  private func remove(_ batch: ConversationCleanupBatch) async {
-    guard let source else { return }
+  private func remove(_ entry: CleanupTrashEntry) async {
     removingBatch = nil
-    do { try await model.emptyCleanup(source, batch.id); await reload() }
+    do { try await model.emptyCleanup(entry.source, entry.batch.id); await reload() }
     catch { self.error = error.localizedDescription }
   }
 }
@@ -673,14 +776,14 @@ struct CleanupTierBar: View {
 }
 
 extension CleanupPage {
-  private func bytes(_ categories: [CleanupCategory]) -> Int64 {
+  private func bytes(_ categories: [CleanupGroup]) -> Int64 {
     // A pasted-images row shrinks a chat that its Conversations row already counts, so totals skip it.
-    categories.filter { $0.id != "images" }.flatMap { visible($0) }.reduce(0) { $0 + $1.bytes }
+    categories.filter { $0.kind != "images" }.flatMap { visible($0) }.reduce(0) { $0 + $1.bytes }
   }
-  private func categories(_ tier: CleanupTier) -> [CleanupCategory] {
+  private func categories(_ tier: CleanupTier) -> [CleanupGroup] {
     shownCategories.filter { tier == .safe ? $0.risk == .safe : $0.risk != .safe }
   }
-  private var trashBytes: Int64 { trash.reduce(0) { $0 + $1.bytes } }
+  private var trashBytes: Int64 { trash.reduce(0) { $0 + $1.batch.bytes } }
   private func items(_ count: Int) -> String { "\(count.formatted()) \(count == 1 ? "item" : "items")" }
 
   /// The trash as the last, red group: Restore stays plain, Remove for good is the red action.
@@ -695,16 +798,18 @@ extension CleanupPage {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 12)
         }
-        ForEach(Array(trash.enumerated()), id: \.element.id) { index, batch in
+        ForEach(Array(trash.enumerated()), id: \.element.id) { index, entry in
+          let batch = entry.batch
           if index > 0 { AIMRowSeparator() }
           HStack(spacing: AIMTheme.sectionSpacing) {
+            if all { ProviderMark(providerID: entry.source.providerID, size: 20) }
             VStack(alignment: .leading, spacing: 2) {
-              Text("\(items(batch.items.count)) · \(MaintenanceStore.size(batch.bytes))").aimText(.body)
+              Text("\(all ? entry.source.title + " · " : "")\(items(batch.items.count)) · \(MaintenanceStore.size(batch.bytes))").aimText(.body)
               Text("Moved \(batch.createdAt.formatted(date: .abbreviated, time: .shortened))").aimText(.secondary).monospacedDigit()
             }
             Spacer()
-            AIMButton(title: "Restore", icon: .refresh, disabled: busy) { Task { await restore(batch) } }
-            Button(role: .destructive) { removingBatch = batch } label: {
+            AIMButton(title: "Restore", icon: .refresh, disabled: busy) { Task { await restore(entry) } }
+            Button(role: .destructive) { removingBatch = entry } label: {
               Label("Remove for good", systemImage: "trash").foregroundStyle(AIMTheme.red)
             }
             .buttonStyle(AIMPushButtonStyle()).disabled(busy)
@@ -719,12 +824,12 @@ extension CleanupPage {
 
   /// The selection line split by tier, so the cost of the cleanup shows before Review.
   private var tierSelectionCard: some View {
-    let risk = Dictionary((scan?.categories ?? []).flatMap { c in c.items.map { ($0.id, c.risk) } }, uniquingKeysWith: { a, _ in a })
+    let risk = Dictionary((groups ?? []).flatMap { c in c.items.map { ($0.id, c.risk) } }, uniquingKeysWith: { a, _ in a })
     let picked = selectedItems
     let safe = picked.filter { risk[$0.id] == .safe }.reduce(0) { $0 + $1.bytes }
     let work = picked.filter { risk[$0.id] != .safe }.reduce(0) { $0 + $1.bytes }
     return AIMSection {
-      if let untouched = scan?.untouchedText {
+      if let untouched = untouchedText {
         HStack(spacing: 6) { AIMIcon(name: .info); Text(untouched) }.aimText(.secondary)
       }
       HStack(spacing: 16) {
@@ -751,12 +856,12 @@ extension CleanupPage {
     let safeList = categories(.safe)
     let safeBytes = bytes(safeList)
     let workBytes = bytes(categories(.work))
-    let total = scan?.totalBytes ?? 0
+    let total = totalBytes
     AIMCard(bottomInset: 0) {
       HStack(alignment: .center, spacing: AIMTheme.sectionSpacing) {
         VStack(alignment: .leading, spacing: 8) {
           Text("\(MaintenanceStore.size(safeBytes)) can be freed safely").aimText(.title).monospacedDigit()
-          Text("\(source?.title ?? "This tool") uses \(MaintenanceStore.size(total)). Logs, caches and old copies come back by themselves.")
+          Text("\(all ? "\(targets.count) tools use" : "\(toolName) uses") \(MaintenanceStore.size(total)). Logs, caches and old copies come back by themselves.")
             .aimText(.secondary)
           CleanupTierBar(parts: [(.safe, safeBytes), (.work, workBytes), (nil, max(0, total - safeBytes - workBytes))])
             .padding(.top, 2)
@@ -789,7 +894,7 @@ extension CleanupPage {
     }) {
       if shownCategories.isEmpty {
         HStack {
-          Text(range.nothingText(tool: source?.title ?? "This tool", total: total)).aimText(.secondary)
+          Text(range.nothingText(tool: all ? "All tools together" : toolName, total: total)).aimText(.secondary)
           Spacer()
           if range != .all { AIMButton(title: "Show all time") { range = .all } }
         }
@@ -805,7 +910,7 @@ extension CleanupPage {
       }
     }
     .disabled(busy)
-    if source?.tool == .codex, !samples.isEmpty { cacheCard }
+    if hasCodex, !samples.isEmpty { cacheCard }
     conversationCard
     tierSelectionCard
     if !trash.isEmpty { trashGroup }
