@@ -659,7 +659,7 @@ struct CleanupPage: View {
         try await model.applyCleanup(source, plan: review.plans.first { $0.source == source }?.plan,
                                      samples: source.tool == .codex ? review.samples : [])
       }
-      if sources.count > 1 { model.notice = Self.notice(review) }
+      if sources.count > 1 { model.announceCleanup(Self.notice(review)) }
       self.review = nil
       await reload()
     } catch {
