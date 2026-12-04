@@ -118,13 +118,13 @@ Local history and cloud access are separate. Droid cloud missions stay with thei
 Run without a global install:
 
 ```bash
-npx --yes @smdl/switch
+npx --yes @samhq/switch
 ```
 
 Or install and update globally:
 
 ```bash
-npm install --global @smdl/switch@latest
+npm install --global @samhq/switch@latest
 switch
 ```
 

@@ -23,7 +23,7 @@ Version: X.Y.Z  ·  Milestone: X.Y.Z
 
 - [ ] `scripts/release-macos.sh --notarized vX.Y.Z` (or `--xcode`): signed, notarized,
       tag, and GitHub Release with ZIP, DMG, and checksums
-- [ ] npm: `scripts/prepare-npm-tui.sh`, publish `@smdl/switch@X.Y.Z`, then `npm view @smdl/switch version`
+- [ ] npm: `scripts/prepare-npm-tui.sh`, publish `@samhq/switch@X.Y.Z`, then `npm view @samhq/switch version`
 - [ ] GitHub Release notes copied from `docs/release-notes.md`
 
 ## After the tag
@@ -32,4 +32,4 @@ Version: X.Y.Z  ·  Milestone: X.Y.Z
       `packages/website/public/` (`site.js`, `index.html`, download toasts, security page), `docs/development.md`
 - [ ] README updated if features or screenshots changed
 - [ ] apps.samhq `releases.json` entry for `switch` (repo `app_backend`, `docs/clients.md` "Adding an app")
-- [ ] Fresh install check: `install.sh` and `npm install -g @smdl/switch` report X.Y.Z; the installed app runs
+- [ ] Fresh install check: `install.sh` and `npm install -g @samhq/switch` report X.Y.Z; the installed app runs
