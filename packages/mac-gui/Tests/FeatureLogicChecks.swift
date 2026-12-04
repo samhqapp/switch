@@ -75,7 +75,7 @@ enum FeatureLogicChecks {
         try expect(titles("Menü shortcut") == titles("menu shortcut") && titles("Menü shortcut").first == SettingsCopy.menuShortcut,
                    "Search is not diacritic insensitive: \(titles("Menü shortcut"))")
         // The whole Appearance section matches its name; the row titled Appearance leads.
-        try expect(titles("appear").first == "Appearance" && titles("appear").count == 4, "Search misses a title prefix")
+        try expect(titles("appear").first == "Appearance" && titles("appear").count == 5, "Search misses a title prefix")
         // A title that starts with the query ranks before a title that only contains it, and both
         // before a match in help or keywords.
         let ranked = titles("reset")
