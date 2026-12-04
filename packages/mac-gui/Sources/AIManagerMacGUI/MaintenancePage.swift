@@ -66,7 +66,10 @@ struct MaintenanceSourcePicker: View {
   var body: some View {
     Button { open.toggle() } label: {
       HStack(spacing: 8) {
-        if let source = store.cleanupSource {
+        if store.cleanupAll {
+          AllToolsMark(size: 18)
+          Text("All tools").lineLimit(1)
+        } else if let source = store.cleanupSource {
           ProviderMark(providerID: source.providerID, size: 18)
           Text(source.title).lineLimit(1)
             .help(source.title)
@@ -79,10 +82,10 @@ struct MaintenanceSourcePicker: View {
     .buttonStyle(AIMPushButtonStyle())
     .disabled(store.sources.isEmpty)
     .accessibilityLabel("Source")
-    .accessibilityValue(store.cleanupSource?.title ?? "None")
+    .accessibilityValue(store.cleanupAll ? "All tools" : store.cleanupSource?.title ?? "None")
     .popover(isPresented: $open, arrowEdge: .bottom) {
-      MaintenanceSourcePanel(store: store) { source in
-        store.sourceID = source.id
+      MaintenanceSourcePanel(store: store) { id in
+        store.sourceID = id
         open = false
       }
     }
@@ -92,7 +95,8 @@ struct MaintenanceSourcePicker: View {
 /// The list in the picker: a search field on top, then one row for each source.
 struct MaintenanceSourcePanel: View {
   @ObservedObject var store: MaintenanceStore
-  let pick: (CleanupSource) -> Void
+  /// Gets a source id, or `MaintenanceStore.allSourcesID` for "All tools".
+  let pick: (String) -> Void
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   @AppStorage(EmailPrivacy.privacyModeKey) private var privacyMode = false
   @State private var query = ""
@@ -102,10 +106,11 @@ struct MaintenanceSourcePanel: View {
   static let rowHeight: CGFloat = 48
 
   private var choices: [CleanupSource] { store.cleanupSources }
-  private var chosen: CleanupSource? { store.cleanupSource }
+  private var chosenID: String? { store.cleanupAll ? MaintenanceStore.allSourcesID : store.cleanupSource?.id }
+  private var text: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
+  private var showsAll: Bool { choices.count > 1 && (text.isEmpty || "all tools".contains(text)) }
 
   private var shown: [CleanupSource] {
-    let text = query.trimmingCharacters(in: .whitespaces).lowercased()
     guard !text.isEmpty else { return choices }
     return choices.filter { source in
       [source.title, source.detail, source.accountEmail ?? ""].contains { $0.lowercased().contains(text) }
@@ -126,13 +131,17 @@ struct MaintenanceSourcePanel: View {
       .aimFieldChrome(focused: focused)
       .padding(8)
       AIMHairline()
-      if shown.isEmpty {
+      let rows = shown.count + (showsAll ? 1 : 0)
+      if rows == 0 {
         Text("No source matches.").aimText(.secondary).frame(maxWidth: .infinity, minHeight: Self.rowHeight)
       } else {
         AIMScrollView {
-          VStack(spacing: 0) { ForEach(shown) { row($0) } }.padding(.vertical, 4)
+          VStack(spacing: 0) {
+            if showsAll { allRow }
+            ForEach(shown) { row($0) }
+          }.padding(.vertical, 4)
         }
-        .frame(height: min(CGFloat(shown.count), 7) * Self.rowHeight + 8)
+        .frame(height: min(CGFloat(rows), 7) * Self.rowHeight + 8)
       }
     }
     .frame(width: Self.width)
@@ -140,8 +149,21 @@ struct MaintenanceSourcePanel: View {
     .onAppear { focused = true }
   }
 
+  private var allRow: some View {
+    let selected = chosenID == MaintenanceStore.allSourcesID
+    return PickerRow(selected: selected) { pick(MaintenanceStore.allSourcesID) } content: {
+      AllToolsMark(size: 28)
+      VStack(alignment: .leading, spacing: 2) {
+        Text("All tools").aimText(.body).lineLimit(1)
+        Text("\(choices.count) tools").aimText(.secondary).lineLimit(1)
+      }
+      Spacer(minLength: 0)
+      if selected { AIMIcon(name: .check).aimFont(.body).foregroundStyle(AIMTheme.passiveIcon) }
+    }
+  }
+
   private func row(_ source: CleanupSource) -> some View {
-    PickerRow(selected: source.id == chosen?.id) { pick(source) } content: {
+    PickerRow(selected: source.id == chosenID) { pick(source.id) } content: {
       ProviderMark(providerID: source.providerID, size: 28)
       VStack(alignment: .leading, spacing: 2) {
         Text(source.title).aimText(.body).lineLimit(1)
@@ -150,13 +172,30 @@ struct MaintenanceSourcePanel: View {
           .help(detail(source))
       }
       Spacer(minLength: 0)
-      if source.id == chosen?.id { AIMIcon(name: .check).aimFont(.body).foregroundStyle(AIMTheme.passiveIcon) }
+      if source.id == chosenID { AIMIcon(name: .check).aimFont(.body).foregroundStyle(AIMTheme.passiveIcon) }
     }
   }
 
   private func detail(_ source: CleanupSource) -> String {
     guard let email = source.accountEmail else { return source.detail }
     return "\(source.detail) · \(EmailPrivacy.display(email, hide: hideEmails, privacy: privacyMode))"
+  }
+}
+
+/// The "All tools" tile: drawn like a provider mark, with a stack glyph.
+struct AllToolsMark: View {
+  var size: CGFloat = 24
+
+  var body: some View {
+    let tile = RoundedRectangle(cornerRadius: size * 0.22)
+    Image(systemName: "square.stack.3d.up.fill").resizable().scaledToFit().padding(size * 0.22)
+      .frame(width: size, height: size)
+      .foregroundStyle(.primary)
+      .background(AIMTheme.chatOtherSurface)
+      .clipShape(tile)
+      .aimBorder(AIMTheme.line, in: tile)
+      .uiLint(.item)
+      .accessibilityHidden(true)
   }
 }
 

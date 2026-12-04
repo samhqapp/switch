@@ -103,7 +103,7 @@ final class MaintenanceStore: ObservableObject {
         shared = SharedBackupSettings(schedule: .daily, keep: 10, includeLogins: false)
       }
       isLoaded = true
-      if sourceID == nil || !sources.contains(where: { $0.id == sourceID }) { sourceID = sources.first?.id }
+      if sourceID != Self.allSourcesID, sourceID == nil || !sources.contains(where: { $0.id == sourceID }) { sourceID = sources.first?.id }
     }
     #endif
     // Only the account fields the sources read: a usage check that rewrites verification does
@@ -164,6 +164,12 @@ final class MaintenanceStore: ObservableObject {
     guard let chosen = source else { return choices.first }
     return choices.first { $0.id == chosen.id } ?? choices.first { $0.tool == chosen.tool } ?? choices.first
   }
+
+  /// The remembered pick for "All tools" in the Cleanup picker. No tool home has this id.
+  static let allSourcesID = "all"
+  var cleanupAll: Bool { sourceID == Self.allSourcesID && !cleanupSources.isEmpty }
+  /// What Cleanup scans: every tool for "All tools", else the one picked.
+  var cleanupTargets: [CleanupSource] { cleanupAll ? cleanupSources : (cleanupSource.map { [$0] } ?? []) }
 
   func refreshSources() {
     #if AI_MANAGER_PREVIEW
