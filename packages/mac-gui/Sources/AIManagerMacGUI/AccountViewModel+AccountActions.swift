@@ -419,13 +419,8 @@ extension AccountViewModel {
     }
 
     func canDeleteAccount(_ accountID: UUID) -> Bool {
-        guard let current = status,
-              let account = current.accounts.first(where: { $0.id == accountID }) else { return false }
-        // Generic providers and the in-place `~/.claude` login keep their live files; the core only clears the default.
-        return account.usesGenericDetail
-            || (account.identity.providerID == .claudeCode && account.home.lastPathComponent == ".claude")
-            || current.defaultAccountID(for: account.identity.providerID) != accountID
-            || deletionReplacement(for: accountID) != nil
+        // A default with no replacement is still removable; the core then only clears the default.
+        status?.accounts.contains { $0.id == accountID } == true
     }
 
     func deletionReplacement(for accountID: UUID) -> AccountRecord? {
@@ -446,10 +441,6 @@ extension AccountViewModel {
 
     func deleteAccount(_ accountID: UUID) async {
         guard let account = status?.accounts.first(where: { $0.id == accountID }) else { return }
-        guard canDeleteAccount(accountID) else {
-            errorMessage = "No saved account is available as a replacement."
-            return
-        }
         let replacement = status?.defaultAccountID(for: account.identity.providerID) == accountID
             ? deletionReplacement(for: accountID)?.id : nil
         if let manager {

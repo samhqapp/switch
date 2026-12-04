@@ -1,3 +1,4 @@
+import CSQLite
 import Foundation
 import XCTest
 @testable import AIManagerCore
@@ -140,5 +141,64 @@ final class NativeTokenIngestTests: XCTestCase {
         XCTAssertEqual(finished.reduce(0) { $0 + $1.point.tokens }, 162)
         XCTAssertEqual(finished.first { $0.point.model == "g2" }?.point.counts, .init(output: 2, total: 52))
         XCTAssertEqual(Set(finished.compactMap(\.point.accountID)), ["shared:grok-build"])
+    }
+
+    /// Stats are Switch's own copy: they stay after the account is removed, after Cleanup trashes and
+    /// empties the chats, and after the tool's whole folder is gone.
+    func testStatsSurviveAccountRemovalCleanupAndMissingToolFolder() async throws {
+        let user = root.appending(path: "user"), profile = root.appending(path: "profile")
+        let copilotHome = root.appending(path: "copilot"), database = CopilotTokenIngest.database(home: copilotHome)
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: true)
+        try write(claude("a", model: "m", input: 40), profile.appending(path: "projects/-work/a.jsonl"))
+        try write(claude("b", model: "m", input: 60), profile.appending(path: "projects/-work/b.jsonl"))
+        func copilot(_ sql: String) throws {
+            try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(database.path, &db), SQLITE_OK)
+            defer { sqlite3_close(db) }
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        }
+        try copilot("""
+            CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+              turn_index INTEGER, model TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+              cache_write_tokens INTEGER, reasoning_tokens INTEGER, initiator TEXT, created_at TEXT, event_id TEXT);
+            INSERT INTO assistant_usage_events (session_id, model, input_tokens, output_tokens, cache_read_tokens,
+              cache_write_tokens, reasoning_tokens, created_at, event_id) VALUES
+              ('s1', 'g', 10, 2, 0, 0, 0, '2026-03-10T08:00:00Z', 'e1'), ('s2', 'g', 20, 0, 0, 0, 0, '2026-03-10T09:00:00Z', 'e2');
+            """)
+        let store = try ledger()
+        func total(signedIn: Bool) async throws -> Int64 {
+            let scan = ClaudeCostScanner(roots: [profile.appending(path: "projects")],
+                                         cacheURL: ClaudeCostScanner.cacheURL(in: root), pricing: { [:] })
+            var sources = UsageHistorySources(claude: scan, claudeHomes: signedIn ? [account: profile] : [:],
+                                              accounts: signedIn ? ["claude-code": [account], "copilot": [account]] : [:])
+            sources.copilotDatabase = database
+            sources.copilotAccountID = signedIn ? account : nil
+            try await UsageHistory.ingestNative(sources, into: store, now: now)
+            return try await store.historyRows(from: day, through: day).reduce(0) { $0 + $1.point.tokens }
+        }
+        let seeded = try await total(signedIn: true)
+        XCTAssertEqual(seeded, 132)
+        // (a) The account is removed: the next scan no longer knows it.
+        let afterRemoval = try await total(signedIn: false)
+        XCTAssertEqual(afterRemoval, seeded, "removing the account keeps its stats")
+        // (b) Cleanup moves one chat to trash and empties it; a Copilot chat is deleted from its database.
+        let source = CleanupSource(id: "claude:\(account)", tool: .claude, title: "Claude Code", detail: "",
+                                   providerID: .claudeCode, accountID: UUID(uuidString: account), home: profile, userHome: user)
+        let items = try XCTUnwrap(CleanupScanner(source: source, processes: [], openFiles: []).scan()
+            .categories.first { $0.id == "conversations" }?.items.filter { $0.path.hasSuffix("a.jsonl") })
+        XCTAssertEqual(items.count, 1)
+        let cleanup = ConversationCleanup(home: profile, userHome: user)
+        let batch = try cleanup.moveToTrash(try cleanup.review(items))
+        try cleanup.permanentlyRemove(batch.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: profile.appending(path: "projects/-work/a.jsonl").path))
+        try copilot("DELETE FROM assistant_usage_events WHERE session_id='s2';")
+        let afterCleanup = try await total(signedIn: false)
+        XCTAssertEqual(afterCleanup, seeded, "removed chats keep their stats")
+        // (c) The tools' whole folders are gone.
+        try FileManager.default.removeItem(at: profile)
+        try FileManager.default.removeItem(at: copilotHome)
+        let afterFolders = try await total(signedIn: false)
+        XCTAssertEqual(afterFolders, seeded, "a missing tool folder keeps its stats")
     }
 }

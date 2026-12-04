@@ -187,7 +187,7 @@ struct MockAccountViewModelCheck {
         await model.deleteAccount(demoDefault)
         precondition(model.status?.defaultAccountID == demoReplacement.id)
         precondition(model.selectedAccountID == demoReplacement.id)
-        precondition(!model.canDeleteAccount(demoReplacement.id))
+        precondition(model.canDeleteAccount(demoReplacement.id), "The only default must stay deletable")
 
         // Generic providers: add, import, sign in, dashboard, reorder across providers.
         model.reset(to: .demo)

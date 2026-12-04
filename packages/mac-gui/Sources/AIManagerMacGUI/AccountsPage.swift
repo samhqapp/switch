@@ -574,7 +574,7 @@ struct AccountDeletionAlert: ViewModifier {
   }
 
   static func message(for account: AccountRecord, model: AccountViewModel) -> String {
-    let removal = "Remove this account's saved sign-in from Switch. Conversations and settings stay."
+    let removal = "Remove this account's saved sign-in from Switch. Conversations, settings, and usage stats stay."
     if model.status?.isDefault(account) == true,
        let replacement = model.deletionReplacement(for: account.id) {
       return "\(removal) \(replacement.identity.accountLabel) will become the default for new \(account.identity.providerID.guiName) sessions."
@@ -634,12 +634,9 @@ struct AccountRenameAlert: ViewModifier {
 }
 
 extension AccountViewModel {
-  /// Starts the delete confirmation, or explains why the account cannot be deleted.
+  /// Starts the delete confirmation.
   func requestDeletion(of account: AccountRecord, into pending: Binding<AccountRecord?>) {
-    guard canDeleteAccount(account.id) else {
-      errorMessage = "No saved account is available as a replacement."
-      return
-    }
+    guard canDeleteAccount(account.id) else { return }
     pending.wrappedValue = account
   }
 }

@@ -757,9 +757,6 @@ struct AIManagerCLI {
                     && $0.verification.state != .needsSignIn
                     && $0.verification.state != .unsupported
             }
-            if isDefault && replacement == nil {
-                return "Add another \(providerName(account.identity.providerID)) account before deleting its default."
-            }
             let replacementText = replacement.map {
                 " \(displayName($0.identity)) will become the provider default."
             } ?? ""
