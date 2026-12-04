@@ -68,23 +68,26 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertEqual(status.accounts.first?.verification.state, .needsSignIn)
     }
 
-    func testDefaultDeletionRequiresExplicitReplacement() async throws {
+    func testDefaultDeletionWithoutReplacementClearsDefaultAndKeepsLiveLogin() async throws {
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let first = try await importAccount("first", manager: manager)
         let second = try await importAccount("second", manager: manager)
         _ = try await manager.switchDefault(to: first.id)
+        let liveAuth = paths.defaultHome.appending(path: "auth.json")
+        let live = try Data(contentsOf: liveAuth)
 
-        await XCTAssertThrowsDeletionError(
-            try await manager.deleteAccount(accountID: first.id)
-        ) { error in
-            XCTAssertEqual(error as? AIManagerError, .defaultAccountReplacementRequired)
-        }
+        let result = try await manager.deleteAccount(accountID: first.id)
 
+        XCTAssertNil(result.replacementDefaultAccountID)
         let status = try await manager.status()
-        XCTAssertEqual(status.defaultAccountID, first.id)
-        XCTAssertEqual(Set(status.accounts.map(\.id)), [first.id, second.id])
-        XCTAssertTrue(CoreSupport.entryExists(first.home))
-        XCTAssertTrue(CoreSupport.entryExists(first.credentialFile))
+        XCTAssertNil(status.defaultAccountID)
+        XCTAssertEqual(status.accounts.map(\.id), [second.id])
+        XCTAssertFalse(CoreSupport.entryExists(first.home))
+        XCTAssertFalse(CoreSupport.entryExists(first.credentialFile))
+        XCTAssertEqual(try Data(contentsOf: liveAuth), live, "the tool's own sign-in stays")
+        _ = try await manager.deleteAccount(accountID: second.id)
+        let empty = try await manager.status()
+        XCTAssertTrue(empty.accounts.isEmpty, "discovery must not adopt the deleted live login again")
     }
 
     func testDefaultDeletionActivatesExplicitReplacementThenDeletes() async throws {

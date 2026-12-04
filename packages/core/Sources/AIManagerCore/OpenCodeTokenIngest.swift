@@ -156,7 +156,8 @@ public enum OpenCodeTokenIngest {
                     }
                 }
                 guard try await ledger.replaceTokenUsage(provider: provider, updates: [.init(accountID: nil, source: source,
-                    rows: rows, cursor: cursor, previous: old, append: resume != nil, replaceEvents: true)], observedAt: now)
+                    // Always merge by event: a session removed from the database (a deleted chat) keeps its saved stats.
+                    rows: rows, cursor: cursor, previous: old, append: true, replaceEvents: true)], observedAt: now)
                 else { throw AIManagerError.sourceChanged }
             } catch { failure = error }
         }

@@ -527,11 +527,8 @@ struct CleanupPage: View {
     if review.groups.contains(where: { $0.kind == "images" }) {
       note += " A chat that loses its pasted images keeps a copy without them; the original waits in the trash."
     }
-    let lowered = review.groups.filter { $0.source.tool != .codex && ["conversations", "archived"].contains($0.kind) }
-      .map(\.source.title).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-    if !lowered.isEmpty {
-      let names = ListFormatter.localizedString(byJoining: lowered)
-      note += " Usage totals for \(names) are read from \(lowered.count == 1 ? "its" : "their") saved chats, so removed chats lower them."
+    if review.groups.contains(where: { ["conversations", "archived"].contains($0.kind) }) {
+      note += " Switch keeps its own copy of usage stats, so removed chats keep their totals."
     }
     return note
   }

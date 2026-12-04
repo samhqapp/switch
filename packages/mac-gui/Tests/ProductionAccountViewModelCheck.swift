@@ -700,8 +700,11 @@ struct ProductionAccountViewModelCheck {
         try expect(try Data(contentsOf: config) == Data("preserve shared settings".utf8),
                    "Default deletion changed shared settings")
         await model.deleteAccount(accounts[2].id)
-        try expect(!model.canDeleteAccount(accounts[1].id),
-                   "The only remaining default can be deleted without a fallback")
+        try expect(model.canDeleteAccount(accounts[1].id), "The only remaining default must stay deletable")
+        await model.deleteAccount(accounts[1].id)
+        try expect(model.errorMessage == nil && model.status?.defaultAccountID == nil
+                   && model.status?.accounts.contains { $0.id == accounts[1].id } == false,
+                   "Deleting the only default failed: \(model.errorMessage ?? "it stayed")")
     }
 
     @MainActor

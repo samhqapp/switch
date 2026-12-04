@@ -371,10 +371,10 @@ struct ClaudeCodeProfiles {
         guard let account = index.accounts.first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
         // The in-place `~/.claude` login belongs to plain `claude`: forget it, never sign out or remove it.
         let live = isLive(account.home)
-        if index.defaultID == id, !live || replacement != nil {
-            guard let replacement, replacement != id,
-                  index.accounts.contains(where: { $0.id == replacement }) else {
-                throw AIManagerError.defaultAccountReplacementRequired
+        // Without a replacement the default is cleared and plain `claude` uses `~/.claude` again.
+        if index.defaultID == id, let replacement {
+            guard replacement != id, index.accounts.contains(where: { $0.id == replacement }) else {
+                throw AIManagerError.invalidReplacementAccount
             }
         }
         if !live {

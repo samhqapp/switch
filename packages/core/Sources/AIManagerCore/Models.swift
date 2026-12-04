@@ -740,7 +740,6 @@ public enum AIManagerError: LocalizedError, Equatable {
     case credentialConflict
     case recoveryRequired
     case accountNotFound
-    case defaultAccountReplacementRequired
     case invalidReplacementAccount
     case cliNotFound
     case operationFailed(String)
@@ -759,7 +758,6 @@ public enum AIManagerError: LocalizedError, Equatable {
         case .credentialConflict: "Credential copies diverged. Sign in again or resolve the conflict."
         case .recoveryRequired: "Finish recovery before starting another change."
         case .accountNotFound: "Account not found."
-        case .defaultAccountReplacementRequired: "Choose another saved account before deleting the default account."
         case .invalidReplacementAccount: "The replacement account must be a different saved account."
         case .cliNotFound: "Codex CLI was not found."
         case .operationFailed(let value): value

@@ -155,10 +155,8 @@ extension AccountManager {
                 throw AIManagerError.invalidReplacementAccount
             }
         }
-        if initialDefaultAccountID == accountID {
-            guard let replacementDefaultAccountID else {
-                throw AIManagerError.defaultAccountReplacementRequired
-            }
+        // Without a replacement the default is only cleared: the tool's own live sign-in stays as it is.
+        if initialDefaultAccountID == accountID, let replacementDefaultAccountID {
             _ = try await switchDefault(to: replacementDefaultAccountID)
         }
 
@@ -169,9 +167,8 @@ extension AccountManager {
                 throw AIManagerError.accountNotFound
             }
             let account = registry.accounts[index]
-            guard registry.defaultAccountID(for: account.identity.providerID) != accountID else {
-                throw AIManagerError.defaultAccountReplacementRequired
-            }
+            let wasDefault = registry.defaultAccountID(for: account.identity.providerID) == accountID
+            if wasDefault, replacementDefaultAccountID != nil { throw AIManagerError.sourceChanged }
             try validateDeleteTargets(account)
 
             let operationID = UUID()
@@ -226,6 +223,7 @@ extension AccountManager {
             }
 
             registry.accounts.remove(at: index)
+            if wasDefault { registry.setDefaultAccountID(nil, for: account.identity.providerID) }
             try saveRegistry(registry)
             operation.phase = .registryCommitted
             try saveOperation(operation)

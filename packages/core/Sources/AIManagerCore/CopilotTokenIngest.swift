@@ -132,8 +132,9 @@ public enum CopilotTokenIngest {
         }
         guard let after = stamp(url), after.size == before.size, after.modified == before.modified,
               after.wal == before.wal else { throw AIManagerError.sourceChanged }
+        // Merge by event: a call removed from the database (a deleted chat) keeps its saved stats.
         let update = TokenUsageSourceUpdate(accountID: accountID, source: source, rows: rows, cursor: cursor,
-                                            previous: previous)
+                                            previous: previous, append: true, replaceEvents: true)
         guard try await ledger.replaceTokenUsage(provider: provider, updates: [update], observedAt: now)
         else { throw AIManagerError.sourceChanged }
     }
