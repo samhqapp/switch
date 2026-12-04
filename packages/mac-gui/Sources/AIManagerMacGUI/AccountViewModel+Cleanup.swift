@@ -34,6 +34,9 @@ extension AccountViewModel {
         throw AIManagerError.operationFailed("Cleanup is unavailable.")
     }
 
+    /// One notification for an All tools cleanup, in place of each tool's own.
+    func announceCleanup(_ text: String) { notice = text }
+
     func applyCleanup(_ source: CleanupSource, plan: ConversationCleanupPlan?, samples: [CleanupUsageSample]) async throws {
         guard !isBusy else { throw AIManagerError.operationFailed("Cleanup is unavailable while another action is running.") }
         isBusy = true
