@@ -1,6 +1,21 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.14 cleans every tool at once, lets you remove any account, and shows numbers
+the way you pick.
+
+- Cleanup has an All tools choice: one scan of every tool on one page. Each row names
+  its tool, and trash and restore still work per tool.
+- You can remove any account, even the only saved account of a tool. Its usage stats
+  stay after you remove the account, a chat, or a whole tool folder.
+- Removed Copilot and OpenCode chats keep their tokens in your history.
+- Settings > Number format: US English (1.2M, 3.4B) by default, or System to follow
+  your Mac's region. Prices always show in US dollars.
+- The command line tool now installs as `@samhq/switch`. The old `@smdl/switch` package
+  is retired.
+- Table rows in a scrolling list stay clear of the scroll bar.
+- The menu bar item no longer shows a usage tooltip when you hover it.
+
 Switch 3.13 tidies the Accounts page, reads Antigravity limits the supported way, and
 stays light on very large OpenCode and log files.
 
