@@ -13,9 +13,13 @@ enum AIMTextRole {
 private struct LintCard: View {
     let bad: Bool
     var uneven = false
+    var gutter = false
     var body: some View {
         VStack(spacing: 16) {
             row.padding(.horizontal, 16)
+            // A row fill in a scroll area: GUTTER reaches into the 10 pt bar strip, GOOD stops 6 pt before it.
+            Color.gray.frame(height: 10).uiLint(.highlight).padding(.trailing, gutter ? 4 : 16)
+                .uiLint(.scrollGutter(10)).padding(.horizontal, 16)
             row.padding(.horizontal, bad ? 10 : 16)
         }
         .padding(.top, 16)
@@ -38,13 +42,13 @@ private struct LintCard: View {
         HiddenHarness.install()
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for (name, bad, uneven) in [("BAD", true, false), ("UNEVEN", false, true), ("GOOD", false, false)] {
+        for (name, bad, uneven, gutter) in [("BAD", true, false, false), ("UNEVEN", false, true, false), ("GUTTER", false, false, true), ("GOOD", false, false, false)] {
             UILintStore.shared.items.removeAll()
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 180),
                 styleMask: [.borderless], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: .aqua)
             UILintStore.shared.appearance = window.effectiveAppearance
-            let view = NSHostingView(rootView: LintCard(bad: bad, uneven: uneven).frame(maxWidth: .infinity, maxHeight: .infinity))
+            let view = NSHostingView(rootView: LintCard(bad: bad, uneven: uneven, gutter: gutter).frame(maxWidth: .infinity, maxHeight: .infinity))
             window.contentView = view
             window.orderOut(nil)
             let deadline = Date().addingTimeInterval(0.5)

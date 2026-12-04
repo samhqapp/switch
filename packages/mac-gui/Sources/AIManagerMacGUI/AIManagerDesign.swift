@@ -309,8 +309,15 @@ private struct AIMAppear: ViewModifier {
 }
 
 private struct AIMAnimatesAppearanceKey: EnvironmentKey { static let defaultValue = true }
+private struct AIMScrollGutterKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 
 extension EnvironmentValues {
+  /// The width of the overlay scroll bar strip at the trailing edge of the `AIMScrollView` around
+  /// this view (0 outside one). The bar draws over content, so rows keep their fills out of it.
+  var aimScrollGutter: CGFloat {
+    get { self[AIMScrollGutterKey.self] }
+    set { self[AIMScrollGutterKey.self] = newValue }
+  }
   /// Scroll content can appear at any offset; only its shared container fades in.
   var aimAnimatesAppearance: Bool {
     get { self[AIMAnimatesAppearanceKey.self] }

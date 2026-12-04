@@ -9,6 +9,10 @@ enum UILintTag: Hashable {
     case item
     /// A card whose content scrolls to its edges, so the padding check skips it.
     case scrolls
+    /// A scroll area whose overlay bar draws over its trailing `width` points.
+    case scrollGutter(CGFloat)
+    /// A row's hover or selection fill.
+    case highlight
     case align(String, UILintEdge)
 }
 
@@ -164,6 +168,8 @@ private struct UILintRecorder: ViewModifier {
             case .number: names.append(["name": "number"])
             case .item: names.append(["name": "item"])
             case .scrolls: names.append(["name": "scrolls"])
+            case .scrollGutter(let width): names.append(["name": "scroll-gutter", "width": width])
+            case .highlight: names.append(["name": "highlight"])
             case .align(let group, let edge): names.append(["name": "align", "group": group, "edge": edge.rawValue])
             }
         }
