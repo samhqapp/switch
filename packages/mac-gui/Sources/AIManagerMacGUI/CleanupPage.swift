@@ -229,14 +229,14 @@ struct CleanupPage: View {
     .onChange(of: titleQuery) { _, _ in resetSelection() }
     .sheet(isPresented: $confirming) {
       AIMAppSheet(
-        icon: .app, title: "Move \(review?.itemCount.formatted() ?? "0") items to the trash?", actionTitle: "Move to trash",
+        icon: .app, title: "Move \(review?.itemCount.grouped ?? "0") items to the trash?", actionTitle: "Move to trash",
         action: {
           confirming = false
           Task { await apply() }
         },
         cancel: { confirming = false }
       ) {
-        AIMSheetMessage(text: "\(MaintenanceStore.size(review?.bytes ?? 0)) (\((review?.bytes ?? 0).formatted()) bytes) move to Switch's recoverable trash. Restore brings them back. Nothing is deleted for good.")
+        AIMSheetMessage(text: "\(MaintenanceStore.size(review?.bytes ?? 0)) (\((review?.bytes ?? 0).grouped) bytes) move to Switch's recoverable trash. Restore brings them back. Nothing is deleted for good.")
       }
     }
     .sheet(item: $removingBatch) { batch in
@@ -248,7 +248,7 @@ struct CleanupPage: View {
         },
         cancel: { removingBatch = nil }
       ) {
-        AIMSheetMessage(text: "\(batch.batch.items.count.formatted()) items (\(MaintenanceStore.size(batch.batch.bytes))) leave the trash. This cannot be undone.")
+        AIMSheetMessage(text: "\(batch.batch.items.count.grouped) items (\(MaintenanceStore.size(batch.batch.bytes))) leave the trash. This cannot be undone.")
       }
     }
   }
@@ -278,7 +278,7 @@ struct CleanupPage: View {
     let items = matchingConversations
     let choices = Set(conversations.map { $0.project ?? "" }).sorted()
     return AIMSection("Delete conversations by filter", accessory: {
-      Text("\(items.count.formatted()) conversations · \(MaintenanceStore.size(items.reduce(0) { $0 + $1.bytes }))")
+      Text("\(items.count.grouped) conversations · \(MaintenanceStore.size(items.reduce(0) { $0 + $1.bytes }))")
         .aimText(.secondary).monospacedDigit()
     }) {
       HStack(spacing: AIMTheme.rowSpacing) {
@@ -324,7 +324,7 @@ struct CleanupPage: View {
       HStack {
         Text("Conversation dates are the last file update.").aimText(.secondary)
         Spacer()
-        AIMButton(title: "Review \(items.count.formatted()) conversations", disabled: busy || items.isEmpty) {
+        AIMButton(title: "Review \(items.count.grouped) conversations", disabled: busy || items.isEmpty) {
           selection = Set(items.map(\.id))
           selectionRevision &+= 1
           useSamples = false
@@ -436,8 +436,8 @@ struct CleanupPage: View {
   private static let sizeWidth: CGFloat = 80
 
   private func countColumn(_ count: Int) -> some View {
-    Text("\(count.formatted()) \(count == 1 ? "item" : "items")").aimText(.secondary).monospacedDigit().frame(width: Self.countWidth, alignment: .trailing)
-      .help("\(count.formatted()) \(count == 1 ? "item" : "items")")
+    Text("\(count.grouped) \(count == 1 ? "item" : "items")").aimText(.secondary).monospacedDigit().frame(width: Self.countWidth, alignment: .trailing)
+      .help("\(count.grouped) \(count == 1 ? "item" : "items")")
   }
   private func sizeColumn(_ bytes: Int64) -> some View {
     Text(MaintenanceStore.size(bytes)).aimText(.body).monospacedDigit().lineLimit(1)
@@ -454,7 +454,7 @@ struct CleanupPage: View {
     AIMSection("Switch's own cache", accessory: {
       Text(MaintenanceStore.size(sizes.usageBytes)).aimText(.secondary).monospacedDigit()
     }) {
-      Toggle("Usage readings · \(visibleSamples.count.formatted()) in this range", isOn: Binding(
+      Toggle("Usage readings · \(visibleSamples.count.grouped) in this range", isOn: Binding(
         get: { useSamples && !visibleSamples.isEmpty }, set: { useSamples = $0; review = nil }))
         .toggleStyle(AIMCheckboxToggleStyle()).disabled(visibleSamples.isEmpty)
       Text("These caches rebuild when needed. Daily activity totals stay saved.").aimText(.secondary)
@@ -494,7 +494,7 @@ struct CleanupPage: View {
         Button { withAnimation(AIMMotion.move(reduceMotion: reduceMotion)) { showReviewItems.toggle() } } label: {
           HStack(spacing: 6) {
             AIMIcon(name: .chevron).aimFont(.secondary).rotationEffect(.degrees(showReviewItems ? 90 : 0))
-            Text(showReviewItems ? "Hide the exact items" : "Show the exact \(review.itemCount.formatted()) items")
+            Text(showReviewItems ? "Hide the exact items" : "Show the exact \(review.itemCount.grouped) items")
           }
           .aimText(.body).foregroundStyle(AIMTheme.linkColor)
         }
@@ -672,8 +672,8 @@ struct CleanupPage: View {
   /// One notice for a cleanup across tools; each tool's own call would only name its part.
   static func notice(_ review: CleanupReview) -> String {
     let count = review.itemCount
-    var text = "\(count.formatted()) \(count == 1 ? "item" : "items") (\(MaintenanceStore.size(review.bytes))) moved to the trash"
-    if !review.samples.isEmpty { text += "; \(review.samples.count.formatted()) usage samples cleared" }
+    var text = "\(count.grouped) \(count == 1 ? "item" : "items") (\(MaintenanceStore.size(review.bytes))) moved to the trash"
+    if !review.samples.isEmpty { text += "; \(review.samples.count.grouped) usage samples cleared" }
     return text + "."
   }
 
@@ -784,14 +784,14 @@ extension CleanupPage {
     shownCategories.filter { tier == .safe ? $0.risk == .safe : $0.risk != .safe }
   }
   private var trashBytes: Int64 { trash.reduce(0) { $0 + $1.batch.bytes } }
-  private func items(_ count: Int) -> String { "\(count.formatted()) \(count == 1 ? "item" : "items")" }
+  private func items(_ count: Int) -> String { "\(count.grouped) \(count == 1 ? "item" : "items")" }
 
   /// The trash as the last, red group: Restore stays plain, Remove for good is the red action.
   private var trashGroup: some View {
     AIMCard(bottomInset: 0) {
       VStack(spacing: 0) {
         CleanupTierHeader(tier: .trash, size: MaintenanceStore.size(trashBytes),
-                          detail: "\(trash.count.formatted()) \(trash.count == 1 ? "batch" : "batches")")
+                          detail: "\(trash.count.grouped) \(trash.count == 1 ? "batch" : "batches")")
         AIMHairline()
         if trash.isEmpty {
           Text("The trash is empty.").aimText(.secondary)
@@ -833,7 +833,7 @@ extension CleanupPage {
         HStack(spacing: 6) { AIMIcon(name: .info); Text(untouched) }.aimText(.secondary)
       }
       HStack(spacing: 16) {
-        Text(hasSelection ? "\(picked.count.formatted()) items selected" : "Nothing selected").aimText(.body)
+        Text(hasSelection ? "\(picked.count.grouped) items selected" : "Nothing selected").aimText(.body)
         dot(.safe, "\(MaintenanceStore.size(safe)) safe")
         dot(.work, "\(MaintenanceStore.size(work)) of your work")
         Spacer()

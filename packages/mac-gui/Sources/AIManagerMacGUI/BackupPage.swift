@@ -104,7 +104,7 @@ struct BackupPage: View {
     let supported = store.checklistSources.filter { $0.backupService != nil }
     let checked = supported.filter { store.isChecked($0) }.count
     return AIMSection("What to back up", accessory: {
-      Text("\(checked.formatted()) of \(supported.count.formatted()) checked").aimText(.secondary).monospacedDigit()
+      Text("\(checked.grouped) of \(supported.count.grouped) checked").aimText(.secondary).monospacedDigit()
         .aimRolling(checked)
     }) {
       ForEach(store.checklistSources) { source in row(source) }
@@ -251,7 +251,7 @@ struct BackupPage: View {
     let running = store.sets.first { $0.id == store.runningSetID }
     let name = running.map { set in store.checklistSources.first { $0.id == set.toolKey }?.title ?? set.name } ?? ""
     let step = store.runPosition.count > 1 ? " (\(store.runPosition.index + 1) of \(store.runPosition.count))" : ""
-    return "Backing up \(name)\(step) · \((store.progress?.files ?? 0).formatted()) files · \(MaintenanceStore.size(store.progress?.bytes ?? 0))"
+    return "Backing up \(name)\(step) · \((store.progress?.files ?? 0).grouped) files · \(MaintenanceStore.size(store.progress?.bytes ?? 0))"
   }
 
   private var scheduleLine: String {
@@ -285,7 +285,7 @@ struct BackupPage: View {
     let all = store.history
     let rows = Array(all.prefix(Self.historyLimit))
     return AIMCard(title: "History", divider: true, scrolls: true, bottomInset: AIMTheme.tableEndInset, accessory: {
-      Text("\(all.count.formatted()) kept").aimText(.secondary).monospacedDigit().aimRolling(all.count)
+      Text("\(all.count.grouped) kept").aimText(.secondary).monospacedDigit().aimRolling(all.count)
     }) {
       if !store.isLoaded && rows.isEmpty {
         AIMLoadingRows().padding(.bottom, AIMTheme.tableEndInset)
@@ -327,9 +327,9 @@ struct BackupPage: View {
       Text(snapshot.date.formatted(date: .abbreviated, time: .shortened)).aimText(.body).monospacedDigit()
         .frame(width: Self.dateWidth, alignment: .leading)
         .help(snapshot.date.formatted(date: .abbreviated, time: .shortened))
-      Text(snapshot.files.formatted()).aimText(.body).monospacedDigit()
+      Text(snapshot.files.grouped).aimText(.body).monospacedDigit()
         .frame(width: Self.filesWidth, alignment: .trailing)
-        .help(snapshot.files.formatted())
+        .help(snapshot.files.grouped)
       Text(MaintenanceStore.size(snapshot.totalBytes)).aimText(.body).monospacedDigit()
         .frame(width: Self.sizeWidth, alignment: .trailing)
         .help(MaintenanceStore.size(snapshot.totalBytes))
@@ -425,7 +425,7 @@ struct BackupRestoreSheet: View {
       VStack(alignment: .leading, spacing: AIMTheme.sectionSpacing) {
         VStack(alignment: .leading, spacing: 2) {
           Text("Restore a backup").aimText(.section)
-          Text("\(request.set.name) · \(request.snapshot.date.formatted(date: .abbreviated, time: .shortened)) · \(request.snapshot.files.formatted()) files")
+          Text("\(request.set.name) · \(request.snapshot.date.formatted(date: .abbreviated, time: .shortened)) · \(request.snapshot.files.grouped) files")
             .aimText(.secondary).monospacedDigit()
         }
         AIMSegmentedPicker(
@@ -441,7 +441,7 @@ struct BackupRestoreSheet: View {
                   Text(BackupLabels.name(group.id) ?? group.id).aimText(.body).lineLimit(1).truncationMode(.middle)
                     .help(BackupLabels.name(group.id) ?? group.id)
                   Spacer()
-                  Text("\(group.files.formatted()) files · \(MaintenanceStore.size(group.bytes))")
+                  Text("\(group.files.grouped) files · \(MaintenanceStore.size(group.bytes))")
                     .aimText(.secondary).monospacedDigit()
                 }
               }

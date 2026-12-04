@@ -1528,7 +1528,7 @@ private struct TerminalMenu {
                 $0 == tokenPeriod ? "• \($0.label)" : "  \($0.label)"
             }.joined(separator: "│") + "]")
             lines.append("\(tokenPeriod.label.lowercased())      : "
-                + "\(tokenPeriod.tokens(in: dailyUsage, endingAt: Date()).formatted()) tokens")
+                + "\(tokenPeriod.tokens(in: dailyUsage, endingAt: Date()).grouped) tokens")
         }
         return lines
     }

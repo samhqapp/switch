@@ -448,7 +448,7 @@ final class MaintenanceStore: ObservableObject {
         if cancelled { self.model?.notice = "Backup cancelled." }
         else if tools > 0 {
           let each = tools > 1 ? "\(tools) tools: " : ""
-          self.model?.notice = "Backed up \(each)\(files.formatted()) files. \(Self.size(fresh)) of new data."
+          self.model?.notice = "Backed up \(each)\(files.grouped) files. \(Self.size(fresh)) of new data."
         }
       }
       self.runningSetID = nil
@@ -471,7 +471,7 @@ final class MaintenanceStore: ObservableObject {
     defer { isRestoring = false }
     do {
       let result = try await engine.restore(snapshot, set: set, items: items, to: folder)
-      var text = "Restored \(result.restored.formatted()) files"
+      var text = "Restored \(result.restored.grouped) files"
       if let folder { text += " to \(folder.lastPathComponent)" }
       model?.notice = text + "."
     } catch { model?.errorMessage = error.localizedDescription }

@@ -149,8 +149,8 @@ public struct CleanupScan: Sendable {
         let counts = Dictionary(grouping: reasons, by: { $0 }).map { (reason: $0.key, count: $0.value.count) }
             .sorted { ($0.count, $1.reason) > ($1.count, $0.reason) }
         let named = counts.map { Self.label($0.reason) }
-        let parts = counts.count == 1 ? named[0] : zip(counts, named).map { "\($0.count.formatted()) \($1)" }.joined(separator: ", ")
-        return "\(reasons.count.formatted()) \(reasons.count == 1 ? "item stays" : "items stay") untouched: \(parts)."
+        let parts = counts.count == 1 ? named[0] : zip(counts, named).map { "\($0.count.grouped) \($1)" }.joined(separator: ", ")
+        return "\(reasons.count.grouped) \(reasons.count == 1 ? "item stays" : "items stay") untouched: \(parts)."
     }
 
     private static func label(_ reason: String) -> String {
