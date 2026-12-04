@@ -300,8 +300,9 @@ final class LiveLoginDiscoveryTests: XCTestCase {
         try liveCodex("a@example.test")
         let manager = try manager()
         let account = try await first(manager)
-        // The only default needs a replacement, so this delete fails.
-        await XCTAssertThrowsErrorAsync(try await manager.deleteAccount(accountID: account.id))
+        // A replacement that is not a saved account makes this delete fail.
+        await XCTAssertThrowsErrorAsync(
+            try await manager.deleteAccount(accountID: account.id, replacementDefaultAccountID: UUID()))
         let removed = paths.applicationSupport.appending(path: "provider-accounts/removed-logins.json")
         let keys = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: removed))) ?? []
         XCTAssertTrue(keys.isEmpty, "a failed delete leaves no removal key")
