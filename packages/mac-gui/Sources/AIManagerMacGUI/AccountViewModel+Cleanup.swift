@@ -61,9 +61,9 @@ extension AccountViewModel {
         var parts: [String] = []
         if let plan {
             let bytes = ByteCountFormatter.string(fromByteCount: plan.bytes, countStyle: .file)
-            parts.append("\(plan.items.count.formatted()) \(plan.items.count == 1 ? "item" : "items") (\(bytes)) moved to the trash")
+            parts.append("\(plan.items.count.grouped) \(plan.items.count == 1 ? "item" : "items") (\(bytes)) moved to the trash")
         }
-        if samples > 0 { parts.append("\(samples.formatted()) usage samples cleared") }
+        if samples > 0 { parts.append("\(samples.grouped) usage samples cleared") }
         return parts.isEmpty ? "Cleanup finished." : parts.joined(separator: "; ") + "."
     }
 

@@ -772,6 +772,11 @@ public struct JSON: @unchecked Sendable {
 
 // MARK: - Formatting and parsing helpers
 
+public extension BinaryInteger {
+    /// A count grouped in the Settings number format, "1,234,567" by default.
+    var grouped: String { formatted(IntegerFormatStyle<Self>(locale: Fmt.locale())) }
+}
+
 public enum Fmt {
     /// `Int(value)` without its trap: nil for NaN, infinity and anything outside Int's range.
     public static func int(_ value: Double) -> Int? {
@@ -785,11 +790,20 @@ public enum Fmt {
         return Int(value)
     }
 
-    public static func number(_ value: Double, digits: Int = 0) -> String {
+    /// Settings "Number format": "system" follows the Mac's region (en_IN shows "1.2 Cr"); anything
+    /// else, the default, is US English ("12M", "1,234,567"). Dates and money are not affected.
+    public static let numberFormatKey = "numberFormat"
+    public static let usEnglish = Locale(identifier: "en_US")
+
+    public static func locale(defaults: UserDefaults = .standard, system: Locale = .autoupdatingCurrent) -> Locale {
+        defaults.string(forKey: numberFormatKey) == "system" ? system : usEnglish
+    }
+
+    public static func number(_ value: Double, digits: Int = 0, locale: Locale = Fmt.locale()) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.maximumFractionDigits = value.rounded() == value ? 0 : max(digits, 2)
-        formatter.locale = Locale(identifier: "en_US")
+        formatter.locale = locale
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 
@@ -807,7 +821,7 @@ public enum Fmt {
         // Round to the requested precision and group the whole part.
         let fixed = String(format: "%.\(digits)f", abs(value))
         let parts = fixed.split(separator: ".", maxSplits: 1)
-        let whole = Double(parts[0]).map { number($0) } ?? String(parts[0])
+        let whole = Double(parts[0]).map { number($0, locale: usEnglish) } ?? String(parts[0])
         var fraction = parts.count > 1 ? String(parts[1]) : ""
         while fraction.count > 2, fraction.hasSuffix("0") { fraction.removeLast() }
         return (value < 0 ? "-" : "") + formatter.currencySymbol + whole + "." + fraction

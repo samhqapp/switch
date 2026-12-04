@@ -397,7 +397,7 @@ enum MenuBarPresentation {
   static func tokenCaption(_ usage: MenuBarUsageSnapshot) -> String? {
     guard let tokens = usage.tokens, tokens > 0, let period = usage.tokenPeriodLabel else { return nil }
     let price = usage.apiPrice.map {
-      "≈\($0.inputEquivalent(for: tokens).formatted(.currency(code: "USD").precision(.fractionLength(0)))) API"
+      "≈\($0.inputEquivalent(for: tokens).formatted(.currency(code: "USD").precision(.fractionLength(0)).locale(Fmt.usEnglish))) API"
     }
     return ["\(compactTokens(tokens)) \(period)", price].compactMap { $0 }.joined(separator: " · ")
   }

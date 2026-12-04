@@ -129,7 +129,7 @@ enum UsagePresentation {
   }
 
   static func exactTokens(_ value: Int64) -> String {
-    value.formatted(.number)
+    value.grouped
   }
 
   static func activityWeeks(for days: [ActivityDay]) -> [[ActivityDay?]] {
@@ -149,17 +149,18 @@ enum UsagePresentation {
     return result.isEmpty ? nil : result
   }
 
-  static func formatTokens(_ value: Int64) -> String {
-    value.formatted(.number.notation(.compactName))
+  static func formatTokens(_ value: Int64, locale: Locale = Fmt.locale()) -> String {
+    value.formatted(.number.notation(.compactName).locale(locale))
   }
 
+  /// Always US dollars in US style, whatever the number format.
   static func formatCurrency(_ value: Double) -> String {
     if value >= 1_000 {
       return "$" + (value / 1_000).formatted(
-        .number.precision(.fractionLength(0...1))) + "K"
+        .number.precision(.fractionLength(0...1)).locale(Fmt.usEnglish)) + "K"
     }
     return "$" + value.formatted(
-      .number.precision(.fractionLength(value < 10 ? 0...2 : 0...0)))
+      .number.precision(.fractionLength(value < 10 ? 0...2 : 0...0)).locale(Fmt.usEnglish))
   }
 
   private static func formatDays(_ value: Int64) -> String {

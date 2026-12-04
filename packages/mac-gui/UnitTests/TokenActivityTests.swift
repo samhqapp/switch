@@ -122,10 +122,14 @@ final class TokenActivityTests: XCTestCase {
         split(wave * 70_000, wave * 20_000, wave * 30_000, 0), cost: Double(wave) * 0.41, service: "openrouter"))
     }
     model.tokenActivity = ClaudeActivity.summarize(ledger: points, now: today)
-    let cards: [(String, ProviderID)] = [("codex", .codex), ("grok", .grokBuild), ("openrouter", ProviderID(rawValue: "openrouter"))]
+    let cards: [(String, ProviderID)] = [("codex", .codex), ("grok", .grokBuild), ("openrouter", ProviderID(rawValue: "openrouter")),
+                                         ("settings-numbers", .codex)]
     for (name, provider) in cards {
       for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-        let view = ClaudeActivityPanel(model: model, providerID: provider, accountID: api)
+        let card = name == "settings-numbers"
+          ? AnyView(SettingsPage(model: model, query: "number format").frame(height: 240))
+          : AnyView(ClaudeActivityPanel(model: model, providerID: provider, accountID: api))
+        let view = card
           .padding(20).frame(width: 680).background(Color(nsColor: .windowBackgroundColor))
         let host = NSHostingView(rootView: view)
         host.appearance = NSAppearance(named: appearance)
@@ -137,5 +141,22 @@ final class TokenActivityTests: XCTestCase {
           .write(to: URL(filePath: folder).appending(path: "activity-\(name)-\(look).png"))
       }
     }
+  }
+
+  func testNumberFormatIsUSEnglishUnlessSystemIsPicked() throws {
+    let suite = "numberFormat.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let india = Locale(identifier: "en_IN")
+    func tokens(_ value: Int64) -> String {
+      UsagePresentation.formatTokens(value, locale: Fmt.locale(defaults: defaults, system: india))
+    }
+    XCTAssertEqual(tokens(12_000_000), "12M")
+    XCTAssertEqual(tokens(3_400_000_000), "3.4B")
+    XCTAssertEqual(Fmt.number(12_345_678, locale: Fmt.locale(defaults: defaults, system: india)), "12,345,678")
+    defaults.set("system", forKey: Fmt.numberFormatKey)
+    XCTAssertEqual(tokens(12_000_000), "1.2Cr")
+    XCTAssertEqual(tokens(1_200_000), "12L")
+    XCTAssertEqual(UsagePresentation.formatCurrency(1_234), "$1.2K")
   }
 }

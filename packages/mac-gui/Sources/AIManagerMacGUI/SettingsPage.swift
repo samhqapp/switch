@@ -27,6 +27,7 @@ struct SettingsPage: View {
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showUsageAsUsed = false
   @AppStorage(ResetDisplay.exactKey) private var resetIsExact = false
   @AppStorage(ResetDisplay.hourFormatKey) private var hourFormat = HourFormat.auto
+  @AppStorage(Fmt.numberFormatKey) private var numberFormat = "us"
   @AppStorage(PopoverRefreshPreference.key) private var refreshOnOpen = false
   @AppStorage(AutoSwitchPreferences.enabledKey) private var autoSwitch = false
   @AppStorage(AutoSwitchPreferences.thresholdKey) private var autoSwitchThreshold = AutoSwitch.thresholds[0]
@@ -37,6 +38,11 @@ struct SettingsPage: View {
   @AppStorage(UsageReminder.weeklyDaysKey) private var reminderWeeklyDays = UsageReminder.defaultWeeklyDays
   @AppStorage(UsageReminder.monthlyDaysKey) private var reminderMonthlyDays = UsageReminder.defaultMonthlyDays
   private static func daysText(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }
+  /// "System (12L, 340Cr)" on an English (India) Mac: the same two numbers in the Mac's own style.
+  static var systemNumberLabel: String {
+    let sample = [1_200_000, 3_400_000_000].map { UsagePresentation.formatTokens($0, locale: .autoupdatingCurrent) }
+    return "System (\(sample.joined(separator: ", ")))"
+  }
   @FocusState private var resumeFocused: Bool
   @State private var confirmsReset = false
   @State private var resetCount = 0
@@ -145,6 +151,17 @@ struct SettingsPage: View {
             } label: {
               Text(SettingsCopy.timeFormat)
               settingDetail(SettingsCopy.timeFormatHelp)
+            }
+          }
+          if filter.shows("numbers") {
+            LabeledContent {
+              AIMPopUp(
+                options: ["us", "system"], selection: $numberFormat,
+                accessibilityLabel: SettingsCopy.numberFormat,
+                label: { $0 == "system" ? Self.systemNumberLabel : "US English (1.2M, 3.4B)" })
+            } label: {
+              Text(SettingsCopy.numberFormat)
+              settingDetail(SettingsCopy.numberFormatHelp)
             }
           }
         }

@@ -65,7 +65,7 @@ enum SettingsReset {
     UsagePercentagePreferences.showsUsedKey, ProviderStatusPoller.enabledKey, EmailPrivacy.key,
     QuotaNotificationSettings.almostOutKey, QuotaNotificationSettings.paceKey,
     QuotaNotificationSettings.availableAgainKey, QuotaNotificationSettings.signInAgainKey,
-    ResetDisplay.exactKey, ResetDisplay.hourFormatKey, PopoverRefreshPreference.key,
+    ResetDisplay.exactKey, ResetDisplay.hourFormatKey, Fmt.numberFormatKey, PopoverRefreshPreference.key,
     GlobalShortcutPreferences.key, SwitchAbout.animationKey,
     UsageReminder.scopeKey, UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey,
   ] + AutoSwitchPreferences.keys

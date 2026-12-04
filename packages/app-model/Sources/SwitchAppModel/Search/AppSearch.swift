@@ -41,6 +41,8 @@ public enum SettingsSearch {
             keywords: "countdown exact clock"),
       Entry(id: "hours", section: "Appearance", title: c.timeFormat, help: c.timeFormatHelp,
             keywords: "12 24 hour clock"),
+      Entry(id: "numbers", section: "Appearance", title: c.numberFormat, help: c.numberFormatHelp,
+            keywords: "number locale region million billion lakh crore cr india tokens"),
       Entry(id: "domain", section: "Accounts", title: "Show full email addresses",
             help: "Show the full address, including the domain ending such as .com or .co.uk.",
             keywords: "privacy mask hide"),
@@ -173,6 +175,8 @@ public enum SettingsCopy {
   public static let resetTimesHelp = "Show a countdown or the exact time. Click any reset text to switch."
   public static let timeFormat = "Time format"
   public static let timeFormatHelp = "Hour style for exact reset times."
+  public static let numberFormat = "Number format"
+  public static let numberFormatHelp = "How token counts read. Prices always show in US dollars."
   public static let menuShortcut = "Menu shortcut"
   public static let menuShortcutHelp = "Open or close the menu popover from anywhere. Off until you record one."
   public static let version = "Version"

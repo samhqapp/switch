@@ -9,4 +9,9 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(usage.help, "Accounts without their own choice show cached usage in Menubar.")
         XCTAssertEqual(usage.section, "Menu bar")
     }
+
+    func testNumberFormatRowIsFoundByCrore() {
+        XCTAssertEqual(SettingsSearch.visibleIDs("crore"), ["numbers"])
+        XCTAssertTrue(SettingsSearch.visibleIDs("number format")?.contains("numbers") == true)
+    }
 }
