@@ -218,7 +218,7 @@ struct OverviewDaySheet: View {
     VStack(alignment: .leading, spacing: 2) {
       Text(label).aimText(.secondary).lineLimit(1)
         .help(label)
-      Text(value ?? " ").aimText(.title).monospacedDigit().lineLimit(1).aimRolling(value, alignment: .leading)
+      Text(value ?? " ").aimText(.title).monospacedDigit().lineLimit(1).aimRolling(value)
         .help(value ?? "")
     }
     .accessibilityElement(children: .combine)
