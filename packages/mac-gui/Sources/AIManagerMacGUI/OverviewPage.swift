@@ -519,7 +519,7 @@ private struct StatTile: View {
         .help(label)
       Text(value ?? "–").aimText(.title).monospacedDigit().lineLimit(1)
         .help(value ?? "–")
-        .aimRolling(value, alignment: .leading).uiLint(.number)
+        .aimRolling(value).uiLint(.number)
         .opacity(loading ? 0 : 1)
         .overlay(alignment: .leading) {
           if loading { AIMSkeleton().frame(width: 100, height: 17) }

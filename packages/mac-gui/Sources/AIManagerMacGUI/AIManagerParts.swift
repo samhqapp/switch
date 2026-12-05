@@ -965,7 +965,7 @@ struct AIMStepper: View {
       end("minus", "Decrease", enabled: value > range.lowerBound) { value -= 1 }
       divider
       Text(label(value)).aimFont(.body).monospacedDigit().lineLimit(1)
-        .aimRolling(value, alignment: .center)
+        .contentTransition(.numericText()).animation(AIMMotion.fade(AIMMotion.state), value: value)
         .frame(width: valueWidth).help(label(value))
       divider
       end("plus", "Increase", enabled: value < range.upperBound) { value += 1 }

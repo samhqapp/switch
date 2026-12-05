@@ -794,9 +794,9 @@ struct MenuBarLine: View {
           "\(UsagePercentagePreferences.displayedPercentage(forUsed: $0, showsUsed: showsUsed))%"
         } ?? "—")
           .aimText(.secondary, tint: P.secondaryInk).monospacedDigit()
-          .aimRolling(line.used.map {
-            UsagePercentagePreferences.displayedPercentage(forUsed: $0, showsUsed: showsUsed)
-          })
+          .contentTransition(reduceMotion ? .opacity : .numericText())
+          .animation(.easeOut(duration: 0.24), value: line.used)
+          .animation(.easeOut(duration: 0.24), value: showsUsed)
           .frame(width: P.percentWidth, alignment: .trailing)
           .help(line.used.map { "\(UsagePercentagePreferences.displayedPercentage(forUsed: $0, showsUsed: showsUsed))%" } ?? "—")
         Text(line.resetsAt.map {
