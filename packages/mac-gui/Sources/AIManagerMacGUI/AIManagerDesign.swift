@@ -260,6 +260,7 @@ enum AIMMotion {
   static let hover = 0.12
   static let fill = 0.35
   static let roll = 0.30
+  static let rollDistance: CGFloat = 6
   static let slide = 0.25
   static let appear = 0.25
   static let pressedScale: CGFloat = 0.97
@@ -281,14 +282,38 @@ enum AIMMotion {
   }
 }
 
-private struct AIMRolling<Value: Equatable>: ViewModifier {
+/// The new value rises 6 pt into place as the old one leaves upward, both fading. Never `.numericText`: on the
+/// menu bar panel's CoreGraphics layers it rasterizes every digit again at each frame's scale and blur, and
+/// CoreGraphics keeps each copy (MacPowerToys: 74 to 411 MB in 40 s of an open panel). Opacity and a whole-pixel
+/// offset reuse the same glyph images every frame.
+private struct AIMRolling<Value: Hashable>: ViewModifier {
   let value: Value
+  let alignment: Alignment
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   func body(content: Content) -> some View {
-    content
-      .contentTransition(reduceMotion ? .opacity : .numericText())
-      .animation(AIMMotion.fade(AIMMotion.roll), value: value)
+    let roll = AnyTransition.asymmetric(
+      insertion: .modifier(active: AIMPixelRoll(y: AIMMotion.rollDistance), identity: AIMPixelRoll(y: 0)),
+      removal: .modifier(active: AIMPixelRoll(y: -AIMMotion.rollDistance), identity: AIMPixelRoll(y: 0)))
+    // The ZStack holds the leaving and the arriving text in one slot, so neighbors never move.
+    ZStack(alignment: alignment) {
+      content.id(value).transition(reduceMotion ? .opacity : roll)
+    }
+    .animation(AIMMotion.fade(AIMMotion.roll), value: value)
+  }
+}
+
+/// Fades with distance from rest and moves in whole device pixels, so no frame draws text between pixels.
+private struct AIMPixelRoll: ViewModifier, Animatable {
+  var y: CGFloat
+  @Environment(\.displayScale) private var scale
+  var animatableData: CGFloat {
+    get { y }
+    set { y = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    content.opacity(1 - min(abs(y) / AIMMotion.rollDistance, 1)).offset(y: (y * scale).rounded() / scale)
   }
 }
 
@@ -326,8 +351,11 @@ extension EnvironmentValues {
 }
 
 extension View {
-  /// Digits roll when `value` changes (a cross-fade under Reduce Motion).
-  func aimRolling<Value: Equatable>(_ value: Value) -> some View { modifier(AIMRolling(value: value)) }
+  /// The text rolls when `value` changes (a cross-fade under Reduce Motion). `alignment` pins the side that
+  /// stays put while old and new text of different widths overlap.
+  func aimRolling<Value: Hashable>(_ value: Value, alignment: Alignment = .trailing) -> some View {
+    modifier(AIMRolling(value: value, alignment: alignment))
+  }
   func aimAppear() -> some View { modifier(AIMAppear()) }
 
   /// Dips to a faint opacity and fades back whenever `value` changes, so swapped content fades in
