@@ -382,16 +382,22 @@ extension AccountManager {
         return nil
     }
 
-    func treeDigest(_ root: URL) throws -> String {
+    /// `keepLinks` hashes a link's own target path instead of the data behind it.
+    func treeDigest(_ root: URL, keepLinks: Bool = false) throws -> String {
         var hasher = SHA256()
         var visited = Set<String>()
-        try updateDigest(root, relative: "", hasher: &hasher, visited: &visited, depth: 0)
+        try updateDigest(root, relative: "", hasher: &hasher, visited: &visited, depth: 0, keepLinks: keepLinks)
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func updateDigest(_ url: URL, relative: String, hasher: inout SHA256, visited: inout Set<String>, depth: Int) throws {
+    private func updateDigest(_ url: URL, relative: String, hasher: inout SHA256, visited: inout Set<String>, depth: Int, keepLinks: Bool = false) throws {
         guard depth < 64 else { throw AIManagerError.unsafePath("symbolic-link depth exceeds 64") }
         let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+        if values.isSymbolicLink == true, keepLinks {
+            let raw = try fileManager.destinationOfSymbolicLink(atPath: url.path)
+            hasher.update(data: Data("\(relative)\u{0}link\u{0}\(raw)".utf8))
+            return
+        }
         if values.isSymbolicLink == true {
             guard let target = lexicalLinkTarget(url) else { throw AIManagerError.unsafePath("broken symbolic link") }
             let key = CoreSupport.canonical(target).path
@@ -406,7 +412,7 @@ extension AccountManager {
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
             for child in children {
                 let childRelative = relative.isEmpty ? child.lastPathComponent : "\(relative)/\(child.lastPathComponent)"
-                try updateDigest(child, relative: childRelative, hasher: &hasher, visited: &visited, depth: depth + 1)
+                try updateDigest(child, relative: childRelative, hasher: &hasher, visited: &visited, depth: depth + 1, keepLinks: keepLinks)
             }
         } else if values.isRegularFile == true {
             let handle = try FileHandle(forReadingFrom: url)
@@ -424,10 +430,15 @@ extension AccountManager {
         }
     }
 
-    func copyPortable(_ source: URL, to destination: URL, visited: Set<String> = [], depth: Int = 0) throws {
+    /// `keepLinks` copies a link as a link, so shared data behind it is never copied.
+    func copyPortable(_ source: URL, to destination: URL, visited: Set<String> = [], depth: Int = 0, keepLinks: Bool = false) throws {
         guard depth < 64 else { throw AIManagerError.unsafePath("symbolic-link depth exceeds 64") }
         let values = try source.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
-        if values.isSymbolicLink == true {
+        if values.isSymbolicLink == true, keepLinks {
+            let raw = try fileManager.destinationOfSymbolicLink(atPath: source.path)
+            try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager)
+            try fileManager.createSymbolicLink(atPath: destination.path, withDestinationPath: raw)
+        } else if values.isSymbolicLink == true {
             guard let target = lexicalLinkTarget(source) else { throw AIManagerError.unsafePath("broken symbolic link") }
             let key = CoreSupport.canonical(target).path
             guard !visited.contains(key) else { throw AIManagerError.unsafePath("symbolic-link cycle") }
@@ -437,7 +448,7 @@ extension AccountManager {
         } else if values.isDirectory == true {
             try CoreSupport.privateDirectory(destination, fileManager: fileManager)
             for child in try fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil, options: []) {
-                try copyPortable(child, to: destination.appending(path: child.lastPathComponent), visited: visited, depth: depth + 1)
+                try copyPortable(child, to: destination.appending(path: child.lastPathComponent), visited: visited, depth: depth + 1, keepLinks: keepLinks)
             }
         } else if values.isRegularFile == true {
             try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager)

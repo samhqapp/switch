@@ -465,7 +465,7 @@ extension AccountManager {
         }
     }
 
-    private func validateRecoveryBackups(_ targets: [RecoveryTarget]) throws {
+    private func validateRecoveryBackups(_ targets: [RecoveryTarget], keepLinks: Bool = false) throws {
         for target in targets {
             switch (target.previousDigest, target.backup) {
             case (nil, nil):
@@ -474,7 +474,7 @@ extension AccountManager {
                 guard CoreSupport.entryExists(backup) else {
                     throw AIManagerError.operationFailed("A protected recovery backup is missing.")
                 }
-                guard try treeDigest(backup) == expected else {
+                guard try treeDigest(backup, keepLinks: keepLinks) == expected else {
                     throw AIManagerError.operationFailed("A protected recovery backup changed after it was recorded.")
                 }
             default:
@@ -1006,7 +1006,7 @@ extension AccountManager {
         if registry.accounts.contains(where: { $0.id == account.id }) {
             for target in targets {
                 if CoreSupport.entryExists(target.destination) {
-                    guard try treeDigest(target.destination) == target.previousDigest else {
+                    guard try treeDigest(target.destination, keepLinks: true) == target.previousDigest else {
                         operation.phase = .conflicted
                         try saveOperation(operation)
                         return .init(
@@ -1018,8 +1018,8 @@ extension AccountManager {
                 } else if let backup = target.backup,
                           let digest = target.previousDigest,
                           CoreSupport.entryExists(backup),
-                          try treeDigest(backup) == digest {
-                    try copyPortable(backup, to: target.destination)
+                          try treeDigest(backup, keepLinks: true) == digest {
+                    try copyPortable(backup, to: target.destination, keepLinks: true)
                 } else {
                     throw AIManagerError.operationFailed("A protected account deletion backup is missing.")
                 }
@@ -1045,7 +1045,7 @@ extension AccountManager {
             )
         }
         for target in targets where CoreSupport.entryExists(target.destination) {
-            guard try treeDigest(target.destination) == target.previousDigest else {
+            guard try treeDigest(target.destination, keepLinks: true) == target.previousDigest else {
                 operation.phase = .conflicted
                 try saveOperation(operation)
                 return .init(
@@ -1077,7 +1077,7 @@ extension AccountManager {
         }
         try validateDeleteTargets(account)
         let targets = try recoveryTargets(operation)
-        try validateRecoveryBackups(targets)
+        try validateRecoveryBackups(targets, keepLinks: true)
         _ = choice
         try preserveRecoveryTargets(targets, under: operation.backup)
         for target in targets {
@@ -1087,7 +1087,7 @@ extension AccountManager {
             if CoreSupport.entryExists(target.destination) {
                 try fileManager.removeItem(at: target.destination)
             }
-            try copyPortable(backup, to: target.destination)
+            try copyPortable(backup, to: target.destination, keepLinks: true)
         }
         var registry = try loadRegistry()
         if !registry.accounts.contains(where: { $0.id == account.id }) {
