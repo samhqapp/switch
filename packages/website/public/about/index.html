@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>About Switch</title>
-<meta name="description" content="Switch is a free, open-source app for switching AI coding accounts, made by Suraj Mandal.">
+<title>About Switch: a Mac app for coding tool accounts</title>
+<meta name="description" content="What Switch does, which coding tools it supports (Claude Code, Codex, Droid, Gemini CLI, and more), how it keeps your logins on your Mac, and who makes it.">
 <link rel="canonical" href="https://switch.samhq.app/about/">
 <link rel="icon" href="../assets/favicon.png">
 <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
@@ -23,14 +23,23 @@
     <h1>About Switch</h1>
     <p class="lg-lede">Change coding accounts and keep your local conversations. Save logins for supported tools, check usage, and choose an account from your Mac's menu bar.</p>
     <section>
-      <h2>Free and open source.</h2>
-      <p>Switch is free under the MIT license. The Mac app and the command-line tool share the same account and recovery features.</p>
-      <p>It is made by <a href="https://mandalsuraj.com">Suraj Mandal</a>.</p>
+      <h2>What Switch does.</h2>
+      <p>Many developers use more than one account for the same coding tool, such as a work and a personal Claude Code or Codex login. Normally you sign out and sign in again each time. Switch keeps each login you add and changes the tool to the account you pick, from the menu bar or the main window.</p>
+      <p>Switch works with Codex CLI, Claude Code, Droid (Factory), Grok Build, Gemini CLI, Cursor, Kimi Code, and Kiro. For Codex and Grok Build, it replaces the tool's auth file. For Claude Code, it uses a separate profile for each account, with shared local conversations and settings. For Droid, it replaces the auth files and moves eligible local conversations to the new login, with their session IDs and messages unchanged. Other providers that use an API key or a session only show usage; picking one does not change a coding tool's login.</p>
+      <p>Switch also shows how much each account has left: usage limits, reset times, and token use by account, model, and project. It can warn you when a limit runs low, so you can pick another account first. Privacy mode replaces email addresses with stable aliases when you share your screen. Cleanup shows a preview before it moves old conversations and caches to a trash you can restore from, and you can back up chats and settings to a folder or drive.</p>
     </section>
     <section>
-      <h2>Project links</h2>
+      <h2>How it keeps your logins.</h2>
+      <p>Switch keeps everything on your Mac. The login files of each account you add sit in their own private folder that only your macOS user account can read. Before every switch, Switch saves the old login and backs up the data it replaces, so you can always go back. New sign-ins happen in a private temporary home, apart from the login you use now.</p>
+      <p>Switch never reads the macOS Keychain or browser cookie stores. Providers that need a browser session take a session you paste in. There is no Switch account and no server that stores your data. To show usage, Switch asks each service for it directly, with your own login. The <a href="../privacy/">privacy policy</a> lists every place the app connects to, and the <a href="../security/">security page</a> says how to report a problem.</p>
+    </section>
+    <section>
+      <h2>Free, open source, and made by one person.</h2>
+      <p>Switch is free under the MIT license, and the full source code is on GitHub. It is made by <a href="https://mandalsuraj.com">Suraj Mandal</a> and published in the samhqapp organization on GitHub. It is a small native Mac app with no Electron or web views, and the download is signed and notarized by Apple.</p>
+      <p>Switch needs a Mac with Apple silicon and macOS 14 or later. Install each coding tool on its own first. You can <a href="../">download Switch</a>, install it with Homebrew (<code>brew install --cask samhqapp/tap/switch</code>), or run the terminal app with <code>npx --yes @samhq/switch</code>. The terminal app uses the same saved accounts as the Mac app. The <a href="../terms/">terms of use</a> cover the app, the terminal app, and this site.</p>
       <ul>
         <li><a href="https://mandalsuraj.com">Suraj Mandal's website</a></li>
+        <li><a href="https://forum.samhq.app">Forum</a></li>
         <li><a href="https://github.com/samhqapp/switch">Source code</a></li>
         <li><a href="https://github.com/samhqapp/switch/issues">Report an issue</a></li>
         <li><a href="https://github.com/samhqapp/switch/blob/master/LICENSE">MIT license</a></li>
