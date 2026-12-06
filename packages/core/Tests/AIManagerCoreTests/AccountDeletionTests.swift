@@ -49,6 +49,21 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertTrue(status.accounts.isEmpty)
     }
 
+    func testDeletesHomeWhoseLinkedSharedFolderHasALinkLoop() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let account = try await importAccount("one", manager: manager)
+        let skills = paths.sharedRoot.appending(path: "skills", directoryHint: .isDirectory)
+        try privateDirectory(skills)
+        try fileManager.createSymbolicLink(at: skills.appending(path: "loop"), withDestinationURL: skills)
+        try? fileManager.removeItem(at: account.home.appending(path: "skills"))
+        try fileManager.createSymbolicLink(at: account.home.appending(path: "skills"), withDestinationURL: skills)
+
+        _ = try await manager.deleteAccount(accountID: account.id)
+
+        XCTAssertFalse(CoreSupport.entryExists(account.home))
+        XCTAssertTrue(CoreSupport.entryExists(skills.appending(path: "loop")))
+    }
+
     func testRepeatedCheckWithSameResultDoesNotRewriteRegistry() async throws {
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let account = try await importAccount("one", manager: manager)

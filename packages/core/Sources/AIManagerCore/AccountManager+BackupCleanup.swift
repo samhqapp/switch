@@ -198,9 +198,10 @@ extension AccountManager {
                 ownedTargets.append((droidUsageKey(accountID), backup.appending(path: "usage-key.json")))
             }
             for (destination, protected) in ownedTargets where CoreSupport.entryExists(destination) {
-                let digest = try treeDigest(destination)
-                try copyPortable(destination, to: protected)
-                guard try treeDigest(protected) == digest else {
+                // Links in a home point at shared data (~/.codex/sessions); delete removes only the link, so back up the link.
+                let digest = try treeDigest(destination, keepLinks: true)
+                try copyPortable(destination, to: protected, keepLinks: true)
+                guard try treeDigest(protected, keepLinks: true) == digest else {
                     throw AIManagerError.operationFailed("The account deletion backup did not verify.")
                 }
                 operation.touchedItems = (operation.touchedItems ?? []) + [
@@ -217,7 +218,7 @@ extension AccountManager {
             try saveOperation(operation)
             for item in operation.touchedItems ?? [] {
                 guard CoreSupport.entryExists(item.destination),
-                      try treeDigest(item.destination) == item.expectedDigest else {
+                      try treeDigest(item.destination, keepLinks: true) == item.expectedDigest else {
                     throw AIManagerError.sourceChanged
                 }
             }
@@ -232,7 +233,7 @@ extension AccountManager {
             for item in operation.touchedItems ?? [] {
                 let destinationUnchanged: Bool
                 if CoreSupport.entryExists(item.destination) {
-                    destinationUnchanged = try treeDigest(item.destination) == item.expectedDigest
+                    destinationUnchanged = try treeDigest(item.destination, keepLinks: true) == item.expectedDigest
                 } else {
                     destinationUnchanged = true
                 }
