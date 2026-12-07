@@ -1043,6 +1043,15 @@ enum AIManagerNativeContract {
     let demo = AccountViewModel(scenario: .demo)
     let settings = fits(SettingsPage(model: demo))
     expect(settings.fittingSize.width > 0 && settings.fittingSize.height > 0, "Settings collapsed")
+    // Unused limit reminder: limit groups fold under one row per service, in first-seen order.
+    let folded = MenuBarReminder.byService(["claude-code|", "codex|", "claude-code|Opus", "antigravity-cli|Claude"])
+    expect(folded.map(\.service.rawValue) == ["claude-code", "codex", "antigravity-cli"]
+      && folded.first?.groups == ["claude-code|", "claude-code|Opus"],
+      "Settings > Limit groups does not fold the groups by service")
+    expect(MenuBarReminder.poolTitle("claude-code|") == "All models"
+      && MenuBarReminder.poolTitle("antigravity-cli|Claude") == "Claude",
+      "A limit group row title changed")
+    expect(SettingsCopy.reminderGroups == "Limit groups", "The Limit groups row title changed")
     expect(SettingsReset.keys.contains(AppearanceOverride.key)
       && SettingsReset.keys.contains(EmailPrivacy.domainsKey)
       && SettingsReset.keys.contains("launchPlace"), "Reset omits a new Settings choice")
@@ -1344,7 +1353,7 @@ enum AIManagerNativeContract {
   @MainActor static func menuFailures(in mainMenu: NSMenu?, applicationName: String) -> [String] {
     guard let mainMenu else { return ["Main menu is unavailable"] }
     var failures: [String] = []
-    let expectedPages = ["Overview", "Accounts", "Settings", "Utilities"]
+    let expectedPages = ["Overview", "Accounts", "Utilities", "Settings"]
     if AIManagerPage.allCases.map(\.title) != expectedPages {
       failures.append("The sidebar and View menu page order is incorrect")
     }
@@ -1362,7 +1371,7 @@ enum AIManagerNativeContract {
       }
       saved.removePersistentDomain(forName: "switch-contract-saved-page")
     }
-    let expectedSymbols = ["house.fill", "person.2.fill", "gearshape.fill", "wrench.and.screwdriver.fill"]
+    let expectedSymbols = ["house.fill", "person.2.fill", "wrench.and.screwdriver.fill", "gearshape.fill"]
     if AIManagerPage.allCases.map(\.icon.symbol) != expectedSymbols
       || expectedSymbols.contains(where: { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil })
     {

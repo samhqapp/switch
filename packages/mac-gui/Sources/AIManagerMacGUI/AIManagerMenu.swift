@@ -6,8 +6,8 @@ import Combine
 enum AIManagerPage: String, CaseIterable {
   case overview = "Overview"
   case accounts = "Accounts"
-  case settings = "Settings"
   case maintenance = "Maintenance"
+  case settings = "Settings"
 
   var title: String {
     switch self {
@@ -177,8 +177,8 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
       .separator(),
       item("Overview", #selector(showOverview(_:)), key: "1", target: self),
       item("Accounts", #selector(showAccounts(_:)), key: "2", target: self),
-      item("Settings", #selector(showSettings(_:)), key: "3", target: self),
-      item("Utilities", #selector(showMaintenance(_:)), key: "4", target: self),
+      item("Utilities", #selector(showMaintenance(_:)), key: "3", target: self),
+      item("Settings", #selector(showSettings(_:)), key: "4", target: self),
     ]
   }
 

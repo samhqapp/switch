@@ -201,8 +201,8 @@ public enum SettingsCopy {
   public static let reminderWeeklyHelp = "Remind this long before a weekly window resets."
   public static let reminderMonthly = "Monthly windows"
   public static let reminderMonthlyHelp = "Remind this long before a monthly window resets."
-  public static let reminderGroups = "Remind for each limit"
-  public static let reminderGroupHelp = "Remind when this group's weekly or monthly limit is about to reset."
+  public static let reminderGroups = "Limit groups"
+  public static let reminderGroupHelp = "Turn the reminder off for one limit, such as Claude in Antigravity CLI."
   public static let notificationsTitle = "Notifications"
   /// Title, help text, and the settings key of each toggle (the Mac `QuotaNotificationSettings` keys). All off by
   /// default.
