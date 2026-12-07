@@ -91,6 +91,7 @@ extension AccountManager {
     private func checkLogin(
         id: UUID, credentialChoice: ConflictChoice?, droidName: String, allowRunningDroid: Bool, allowDuplicateDroid: Bool
     ) async throws -> AccountLoginCheck {
+        try? rollBackFailedSignIns()
         try ensureNoRecovery()
         if try claudeProfiles.pending().contains(where: { $0.id == id }) {
             return try await claudeProfiles.checkLogin(id)
@@ -129,7 +130,11 @@ extension AccountManager {
         }
         let decisions = credentialChoice.map { ["auth.json": $0] } ?? [:]
         let ownedLogin = loginRunner.cancel(id)
-        let result = try await importAccount(plan: plan, decisions: decisions)
+        let result: ImportResult
+        do { result = try await importAccount(plan: plan, decisions: decisions) } catch {
+            try? rollBackFailedSignIns()
+            throw error
+        }
         try await activateLoginAccountIfNeeded(result.account.id)
         if ownedLogin {
             try fileManager.removeItem(at: loginRoot(id))
@@ -292,6 +297,7 @@ extension AccountManager {
             return try providerStore.cancelLogin(id)
         }
         let session = try loadLoginSession(id)
+        try? rollBackFailedSignIns()
         guard try !pendingOperations().contains(where: {
             CoreSupport.isContained($0.source, by: loginRoot(id))
         }) else { throw AIManagerError.recoveryRequired }
@@ -323,6 +329,19 @@ extension AccountManager {
 
     private var loginSessionsURL: URL {
         paths.applicationSupport.appending(path: "account-login", directoryHint: .isDirectory)
+    }
+
+    /// A sign-in import that failed before its home was published changed only its own staging and
+    /// backup folders. Roll it back, so one failed Check Now never blocks every later action.
+    func rollBackFailedSignIns() throws {
+        try lock.withLock {
+            for operation in try pendingOperations() where operation.kind == "import"
+                && [.prepared, .backedUp, .staged].contains(operation.phase)
+                && operation.expectedDigest == nil && (operation.touchedItems ?? []).isEmpty
+                && CoreSupport.isContained(operation.source, by: loginSessionsURL) {
+                _ = try recoverOperation(operation)
+            }
+        }
     }
 
     func loginRoot(_ id: UUID) -> URL {

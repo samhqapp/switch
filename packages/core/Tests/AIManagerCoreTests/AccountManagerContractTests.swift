@@ -1712,7 +1712,9 @@ final class AccountManagerContractTests: XCTestCase {
         let headerURL = paths.applicationSupport.appending(
             path: "transactions/\(plan.operationID.uuidString).json")
         let header = try JSONDecoder().decode(RecoveryOperation.self, from: Data(contentsOf: headerURL))
-        XCTAssertEqual(header.expectedDigest, try localTreeDigest(header.destination))
+        // The home's links to the shared folder are hashed as links, not as the shared data.
+        let published = try await crashing.treeDigest(header.destination, keepLinks: true)
+        XCTAssertEqual(header.expectedDigest, published)
         let recovering = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let recovered = try await recovering.recover()
         XCTAssertEqual(recovered.first?.outcome, .rolledBack)

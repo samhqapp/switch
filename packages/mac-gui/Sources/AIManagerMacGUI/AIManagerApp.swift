@@ -48,6 +48,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         EventLog.standard.recordStart(event: "app_start", version: SwitchAbout.installedVersion)
         CrashReports.start()
+        AppQuit.shared.installQuitEventHandler()
         Permissions.start()
         AIMNativeFocusPolicy.install()
         NSApp.disableRelaunchOnLogin()
@@ -90,7 +91,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
                 refreshUsage: { [weak self] in await self?.refreshEnabledUsage() },
                 refreshUsageOnOpen: { [weak self] in await self?.refreshEnabledUsage(automatic: true) },
                 openSettings: { [weak self] in self?.menuController?.showSettings(nil) },
-                quit: { NSApp.terminate(nil) },
+                quit: { AppQuit.shared.quit(nil) },
                 openTool: { [weak self] accountID in await self?.model.openAccount(accountID) },
                 refreshAccount: { [weak self] accountID in await self?.refreshUsage(of: accountID) },
                 signInAccount: { [weak self] accountID in await self?.model.beginSignIn(for: accountID) },
