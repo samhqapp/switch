@@ -18,7 +18,8 @@ tokens, auth files, transcripts, and private paths.
 
 - Credentials stay in Codex-compatible private files.
 - App metadata contains no raw credential bytes.
-- The app does not access the login Keychain.
+- The app reads one login Keychain item: the Droid (Factory CLI) file key. A Keychain prompt can show only after your click.
+  No other code touches the Keychain; `scripts/check-source-rules.sh` enforces this.
 - Discovery does not make network calls or execute imported hooks.
 - Imported commands and plugins are preserved only as data.
 - User-selected paths are inspected with bounded file operations.
@@ -28,5 +29,3 @@ tokens, auth files, transcripts, and private paths.
 
 The app does not request Full Disk Access, Accessibility, Automation, or
 network access merely to inspect a selected Codex home.
-
-See [goals.md](goals.md) for the full data ownership and recovery model.

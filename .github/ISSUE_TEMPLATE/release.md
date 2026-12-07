@@ -32,5 +32,5 @@ Version: X.Y.Z  ·  Milestone: X.Y.Z
 - [ ] Pinned public versions updated in a PR: `install.sh`, `scripts/check-installer.sh`,
       `packages/website/public/` (`site.js`, `index.html`, download toasts, security page), `docs/development.md`
 - [ ] README updated if features or screenshots changed
-- [ ] apps.samhq `releases.json` entry for `switch` (repo `app_backend`, `docs/clients.md` "Adding an app")
+- [ ] apps.samhq `releases.json` entry for `switch` (repo `samhq_backend`, `docs/clients.md` "Adding an app")
 - [ ] Fresh install check: `install.sh` (and on a minor release `npm install -g @samhq/switch`) report X.Y.Z; the installed app runs
