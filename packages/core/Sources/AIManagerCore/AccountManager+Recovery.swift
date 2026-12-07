@@ -5,6 +5,8 @@ extension AccountManager {
         var destination: URL
         var backup: URL?
         var previousDigest: String?
+        /// An imported Codex home: its digest hashes links to the shared folder as links.
+        var keepLinks = false
     }
 
     public func recover(allowRunningDroid: Bool = false) async throws -> [RecoveryResult] {
@@ -406,7 +408,8 @@ extension AccountManager {
                 result.append(.init(
                     destination: operation.destination,
                     backup: backup,
-                    previousDigest: operation.previousDigest
+                    previousDigest: operation.previousDigest,
+                    keepLinks: operation.kind == "import"
                 ))
             }
         }
@@ -474,7 +477,7 @@ extension AccountManager {
                 guard CoreSupport.entryExists(backup) else {
                     throw AIManagerError.operationFailed("A protected recovery backup is missing.")
                 }
-                guard try treeDigest(backup, keepLinks: keepLinks) == expected else {
+                guard try treeDigest(backup, keepLinks: keepLinks || target.keepLinks) == expected else {
                     throw AIManagerError.operationFailed("A protected recovery backup changed after it was recorded.")
                 }
             default:
@@ -833,7 +836,7 @@ extension AccountManager {
     }
 
 
-    private func recoverOperation(_ operation: RecoveryOperation) throws -> RecoveryResult {
+    func recoverOperation(_ operation: RecoveryOperation) throws -> RecoveryResult {
         if operation.kind == "usage-credential-refresh" {
             return try recoverUsageCredentialRefresh(operation)
         }
@@ -843,7 +846,8 @@ extension AccountManager {
         var operation = operation
         var registry = try loadRegistry()
         let registryCommitted = registryCommitted(operation, registry: registry)
-        let currentDigest = fileManager.fileExists(atPath: operation.destination.path) ? try? treeDigest(operation.destination) : nil
+        let currentDigest = fileManager.fileExists(atPath: operation.destination.path)
+            ? try? treeDigest(operation.destination, keepLinks: operation.kind == "import") : nil
         if registryCommitted, currentDigest == operation.expectedDigest {
             if try publishedRecoveryTargetsMatch(operation) {
                 try finishOperation(&operation)

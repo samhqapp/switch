@@ -366,6 +366,67 @@ final class AccountOnboardingTests: XCTestCase {
         XCTAssertTrue(refreshed.pendingLoginSessions.isEmpty)
     }
 
+    func testSignInSavesAccountWhenSharedFolderHoldsLinkChainsAndLoops() async throws {
+        // Like the owner's Mac: ~/.codex/AGENTS.md links to a rules file, so the home's link is a chain.
+        let rules = root.appending(path: "user/.agents")
+        try fileManager.createDirectory(at: rules, withIntermediateDirectories: true)
+        try Data("rules".utf8).write(to: rules.appending(path: "AGENTS.md"))
+        try fileManager.createSymbolicLink(
+            at: paths.sharedRoot.appending(path: "AGENTS.md"), withDestinationURL: rules.appending(path: "AGENTS.md"))
+        let skills = paths.sharedRoot.appending(path: "skills")
+        try fileManager.createDirectory(at: skills, withIntermediateDirectories: true)
+        try fileManager.createSymbolicLink(at: skills.appending(path: "loop"), withDestinationURL: skills)
+        let manager = try AccountManager(
+            paths: paths, writerCheck: { _ in .inactive }, loginRunner: LoginRunnerRecorder().runner)
+        let started = try await manager.startAccountLogin(providerID: .codex)
+        let stagedHome = try XCTUnwrap(started.launchSpec.environment["CODEX_HOME"])
+        _ = try writeAuth(home: URL(fileURLWithPath: stagedHome), account: "chain", workspace: "personal")
+
+        let completed = try await manager.checkAccountLogin(id: started.session.id)
+
+        XCTAssertEqual(completed.state, .completed)
+        let status = try await manager.status()
+        XCTAssertTrue(status.pendingRecovery.isEmpty)
+        XCTAssertTrue(CoreSupport.entryExists(skills.appending(path: "loop")))
+    }
+
+    func testDigestFollowsALinkChainButStopsAtALoop() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let folder = root.appending(path: "chain")
+        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appending(path: "file"))
+        try fileManager.createSymbolicLink(at: folder.appending(path: "b"), withDestinationURL: folder.appending(path: "file"))
+        try fileManager.createSymbolicLink(at: folder.appending(path: "a"), withDestinationURL: folder.appending(path: "b"))
+        let chain = try await manager.treeDigest(folder.appending(path: "a"))
+        let direct = try await manager.treeDigest(folder.appending(path: "file"))
+        let size = try await manager.portableLogicalSize(folder.appending(path: "a"))
+        XCTAssertEqual(chain, direct)
+        XCTAssertEqual(size, 1)
+
+        try fileManager.createSymbolicLink(at: folder.appending(path: "loop"), withDestinationURL: folder)
+        await assertOnboardingThrows(try await manager.treeDigest(folder))
+    }
+
+    func testFailedSignInImportRollsBackSoTheNextCheckWorks() async throws {
+        let manager = try AccountManager(
+            paths: paths, writerCheck: { _ in .inactive }, loginRunner: LoginRunnerRecorder().runner)
+        let started = try await manager.startAccountLogin(providerID: .codex)
+        let stagedHome = try XCTUnwrap(started.launchSpec.environment["CODEX_HOME"])
+        _ = try writeAuth(home: URL(fileURLWithPath: stagedHome), account: "retry", workspace: "personal")
+        // A file where the staging folder goes makes the import fail after its journal is saved.
+        let staging = paths.applicationSupport.appending(path: "staging")
+        if CoreSupport.entryExists(staging) { try fileManager.removeItem(at: staging) }
+        try Data().write(to: staging)
+
+        await assertOnboardingThrows(try await manager.checkAccountLogin(id: started.session.id))
+
+        let afterFailure = try await manager.status()
+        XCTAssertTrue(afterFailure.pendingRecovery.isEmpty, "a failed sign-in must not leave recovery work behind")
+        try fileManager.removeItem(at: staging)
+        let completed = try await manager.checkAccountLogin(id: started.session.id)
+        XCTAssertEqual(completed.state, .completed)
+    }
+
     func testFirstLoginReplacesUnregisteredSameIdentityWithoutLosingNewAccess() async throws {
         let old = try writeAuth(
             home: paths.defaultHome, account: "same", workspace: "personal", marker: "old")

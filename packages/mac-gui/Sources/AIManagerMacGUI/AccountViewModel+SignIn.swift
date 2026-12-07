@@ -258,6 +258,8 @@ extension AccountViewModel {
                 pendingLoginSessions.removeAll { $0.id == session.id }
                 resetAccountLogin()
             }
+            // A failed cancel must never trap the user in the sheet: close it, the error stays on the window.
+            if accountLoginSession?.id == session.id { closeAccountModal() }
             return
         }
         #if AI_MANAGER_PREVIEW

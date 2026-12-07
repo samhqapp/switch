@@ -400,9 +400,11 @@ extension AccountManager {
         }
         if values.isSymbolicLink == true {
             guard let target = lexicalLinkTarget(url) else { throw AIManagerError.unsafePath("broken symbolic link") }
-            let key = CoreSupport.canonical(target).path
+            // Walk the fully resolved target: a chain of links (a -> b -> file) is not a loop.
+            let resolved = CoreSupport.canonical(target)
+            let key = resolved.path
             guard visited.insert(key).inserted else { throw AIManagerError.unsafePath("symbolic-link cycle") }
-            try updateDigest(target, relative: relative, hasher: &hasher, visited: &visited, depth: depth + 1)
+            try updateDigest(resolved, relative: relative, hasher: &hasher, visited: &visited, depth: depth + 1)
             visited.remove(key)
             return
         }
@@ -440,11 +442,12 @@ extension AccountManager {
             try fileManager.createSymbolicLink(atPath: destination.path, withDestinationPath: raw)
         } else if values.isSymbolicLink == true {
             guard let target = lexicalLinkTarget(source) else { throw AIManagerError.unsafePath("broken symbolic link") }
-            let key = CoreSupport.canonical(target).path
+            let resolved = CoreSupport.canonical(target)
+            let key = resolved.path
             guard !visited.contains(key) else { throw AIManagerError.unsafePath("symbolic-link cycle") }
             var next = visited
             next.insert(key)
-            try copyPortable(target, to: destination, visited: next, depth: depth + 1)
+            try copyPortable(resolved, to: destination, visited: next, depth: depth + 1)
         } else if values.isDirectory == true {
             try CoreSupport.privateDirectory(destination, fileManager: fileManager)
             for child in try fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: nil, options: []) {
@@ -472,10 +475,11 @@ extension AccountManager {
         let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey])
         if values.isSymbolicLink == true {
             guard let target = lexicalLinkTarget(url) else { throw AIManagerError.unsafePath("broken symbolic link") }
-            let key = CoreSupport.canonical(target).path
+            let resolved = CoreSupport.canonical(target)
+            let key = resolved.path
             guard visited.insert(key).inserted else { throw AIManagerError.unsafePath("symbolic-link cycle") }
             defer { visited.remove(key) }
-            return try portableLogicalSize(target, count: &count, visited: &visited, depth: depth + 1)
+            return try portableLogicalSize(resolved, count: &count, visited: &visited, depth: depth + 1)
         }
         if values.isDirectory == true {
             return try fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: []).reduce(Int64(0)) { total, child in

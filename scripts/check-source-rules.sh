@@ -39,6 +39,9 @@ check() {
   rule clipboard-allowlist 'NSPasteboard' \
     'Copy only from the two user copy actions, so Preview mode never touches the real clipboard.' \
     MenuBarPopover.swift AccountViewModel+AccountActions.swift || failed=1
+  rule quit-closes-sheets 'NSApp(lication\.shared)?\.terminate|NSApplication\.terminate' \
+    'An open sheet blocks a plain terminate, so Quit does nothing. Call AppQuit.shared.quit(_:) instead.' \
+    AppQuit.swift || failed=1
   return $failed
 }
 
@@ -54,6 +57,11 @@ if [[ "${1:-}" == --self-test ]]; then
   rm "$src/Port.swift"
   printf 'let s = URLSession.shared\n' >"$src/Other.swift"
   if check "$tmp" 2>/dev/null; then echo 'self-test: URLSession outside the allowlist passed' >&2; exit 1; fi
+  rm "$src/Other.swift"
+  printf 'NSApp.terminate(nil)\n' >"$src/AppQuit.swift"
+  check "$tmp" 2>/dev/null || { echo 'self-test: terminate inside AppQuit failed' >&2; exit 1; }
+  printf 'let q = #selector(NSApplication.terminate(_:))\n' >"$src/Menu.swift"
+  if check "$tmp" 2>/dev/null; then echo 'self-test: terminate outside AppQuit passed' >&2; exit 1; fi
   echo 'source rules self-test passed'
   exit 0
 fi

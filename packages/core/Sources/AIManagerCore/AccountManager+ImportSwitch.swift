@@ -638,8 +638,9 @@ extension AccountManager {
             }
         }
 
-        operation.expectedDigest = try treeDigest(staging)
-        operation.previousDigest = fileManager.fileExists(atPath: destination.path) ? try treeDigest(destination) : nil
+        // The home links to the shared Codex folder; hash the links, never the shared data behind them.
+        operation.expectedDigest = try treeDigest(staging, keepLinks: true)
+        operation.previousDigest = fileManager.fileExists(atPath: destination.path) ? try treeDigest(destination, keepLinks: true) : nil
         try saveOperation(operation)
         try CoreSupport.privateDirectory(destination.deletingLastPathComponent(), fileManager: fileManager)
         try CoreSupport.publish(staging, replacing: destination, fileManager: fileManager)
