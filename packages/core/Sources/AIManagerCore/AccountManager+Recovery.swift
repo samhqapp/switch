@@ -204,6 +204,88 @@ extension AccountManager {
         }
     }
 
+    /// Once a day (delete runs it at once): drops every saved copy of a deleted account's sign-in. Usage stats stay.
+    func purgeDeletedSignInsIfDue() {
+        guard nextSignInPurge <= Date() else { return }
+        nextSignInPurge = Date().addingTimeInterval(24 * 60 * 60)
+        do { _ = try purgeDeletedSignIns() } catch {
+            nextSignInPurge = .distantPast
+            eventLog.record(.warn, area: "delete", event: "sign_in_purge_failed", message: EventLog.errorName(error))
+        }
+    }
+
+    /// Deleting an account removes all of its sign-in material: the saved credential, recovery backups of
+    /// switches that touched it, and import backups that hold its login. Only Switch's own credential and
+    /// backup folders are read, and nothing runs while a recovery is pending. Returns the removed names.
+    @discardableResult
+    func purgeDeletedSignIns() throws -> [String] {
+        try lock.withLock {
+            guard try pendingOperations().isEmpty else { return [] }
+            let registry = try loadRegistry()
+            let live = Set(registry.accounts.map(\.id) + (try claudeProfiles.accounts()).map(\.id)
+                + (try providerStore.accounts()).map(\.id))
+            var removed: [String] = []
+            func remove(_ url: URL) throws {
+                try fileManager.removeItem(at: url)
+                removed.append(url.lastPathComponent)
+            }
+            // A saved credential whose account is gone.
+            for providerID in [ProviderID.codex, .grokBuild, .droid] {
+                let store = credentialFile(for: UUID(), providerID: providerID).deletingLastPathComponent()
+                for name in (try? fileManager.contentsOfDirectory(atPath: store.path)) ?? [] {
+                    let stem = providerID == .droid ? name : (name as NSString).deletingPathExtension
+                    guard let id = UUID(uuidString: stem), !live.contains(id),
+                          credentialFile(for: id, providerID: providerID).lastPathComponent == name else { continue }
+                    try remove(credentialFile(for: id, providerID: providerID))
+                }
+            }
+            // A kept switch or refresh backup that holds the live bytes of an account that is gone.
+            let backups = paths.applicationSupport.appending(path: "backups", directoryHint: .isDirectory)
+            var tracked = Set<String>()
+            if CoreSupport.entryExists(retainedJournals) {
+                try requireRecoveryDirectory(retainedJournals)
+                for receipt in try fileManager.contentsOfDirectory(at: retainedJournals, includingPropertiesForKeys: nil)
+                where receipt.pathExtension == "json" {
+                    guard let operation = try readJournal(at: receipt) else { continue }
+                    tracked.insert(operation.id.uuidString)
+                    let owners = [operation.registryAccountID, operation.previousDefaultAccountID, operation.previousAccount?.id]
+                    guard owners.contains(where: { $0.map { !live.contains($0) } ?? false }) else { continue }
+                    let backup = backups.appending(path: operation.id.uuidString, directoryHint: .isDirectory)
+                    if CoreSupport.sameLocation(operation.backup, backup), CoreSupport.entryExists(backup) { try remove(backup) }
+                    try fileManager.removeItem(at: receipt)
+                }
+            }
+            // An import or delete backup (no receipt) that holds a deleted Codex or Grok login.
+            let deleted = Set(removedLogins())
+            func isDeletedLogin(_ file: URL) -> Bool {
+                for inspection in [provider.inspect(credentialFile: file), grokProvider.inspect(credentialFile: file)] {
+                    guard let identity = inspection.identity, identity.isResolved else { continue }
+                    let same = identity.providerID == .grokBuild ? grokProvider.sameIdentity : provider.sameIdentity
+                    return deleted.contains(Self.registryRemovalKey(identity))
+                        && !registry.accounts.contains { same($0.identity, identity) }
+                }
+                return false
+            }
+            for name in (try? fileManager.contentsOfDirectory(atPath: backups.path)) ?? []
+            where UUID(uuidString: name) != nil && !tracked.contains(name) {
+                let backup = backups.appending(path: name, directoryHint: .isDirectory)
+                // Sign-in files sit at the top or one folder down (account-home/auth.json); links are never followed.
+                let files = [backup] + ((try? fileManager.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil)) ?? [])
+                let logins = try files.flatMap { folder -> [URL] in
+                    guard try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]).isSymbolicLink != true
+                    else { return [] }
+                    return ((try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+                        .filter { $0.pathExtension == "json" && ($0.lastPathComponent.contains("auth") || $0.lastPathComponent.contains("credential")) }
+                }
+                if logins.contains(where: isDeletedLogin) { try remove(backup) }
+            }
+            if !removed.isEmpty {
+                eventLog.record(.info, area: "delete", event: "sign_ins_purged", message: "\(removed.count) removed")
+            }
+            return removed
+        }
+    }
+
     func ensureNoRecovery() throws {
         if try !pendingOperations().isEmpty { throw AIManagerError.recoveryRequired }
     }

@@ -1421,6 +1421,11 @@ enum AIManagerNativeContract {
     ] {
       nativeCommand(menu, title, action: action)
     }
+    // NSApp's own terminate: is blocked by an open sheet; AppQuit closes sheets first.
+    if mainMenu.item(withTitle: applicationName)?.submenu?.item(withTitle: "Quit \(applicationName)")?.target
+      !== AppQuit.shared {
+      failures.append("\(applicationName) > Quit \(applicationName) does not close open sheets first (target AppQuit.shared)")
+    }
     if mainMenu.item(withTitle: applicationName)?.submenu?.item(withTitle: "Services")?.submenu !== NSApp.servicesMenu {
       failures.append("The application Services menu is not registered")
     }
