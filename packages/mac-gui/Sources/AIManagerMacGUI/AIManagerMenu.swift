@@ -138,7 +138,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
         modifiers: [.command, .option], target: NSApp),
       item("Show All", #selector(NSApplication.unhideAllApplications(_:)), target: NSApp),
       .separator(),
-      item("Quit \(applicationName)", #selector(AppQuit.quit(_:)), key: "q", target: AppQuit.shared),
+      item("Quit \(applicationName)", #selector(NSApplication.terminate(_:)), key: "q", target: AppQuit.shared),
     ]
   }
 

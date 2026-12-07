@@ -543,7 +543,7 @@ final class AIManagerStatusItemController: NSObject {
       menu.addItem(item)
     }
     menu.addItem(.separator())
-    let quit = NSMenuItem(title: "Quit \(name)", action: #selector(AppQuit.quit(_:)), keyEquivalent: "q")
+    let quit = NSMenuItem(title: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     quit.target = AppQuit.shared
     menu.addItem(quit)
     return menu

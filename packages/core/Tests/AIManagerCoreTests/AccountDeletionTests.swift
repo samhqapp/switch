@@ -49,6 +49,68 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertTrue(status.accounts.isEmpty)
     }
 
+    /// Owner rule: delete removes every copy of the sign-in (only usage stats stay), and the same login signs in again.
+    func testDeleteRemovesEverySavedCopyOfTheSignInAndTheSameLoginSignsInAgain() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let first = try await importAccount("first", manager: manager)
+        let second = try await importAccount("second", manager: manager)
+        _ = try await manager.switchDefault(to: first.id)
+        // Switching away keeps a recovery backup with first's live sign-in.
+        _ = try await manager.switchDefault(to: second.id)
+        // A sign-in again with new access keeps an import backup (no receipt) with the old one.
+        let refresh = root.appending(path: "source-first-refresh", directoryHint: .isDirectory)
+        try privateDirectory(refresh)
+        try privateWrite(authData(account: "first", access: "refreshed"), to: refresh.appending(path: "auth.json"))
+        let refreshPlan = try await manager.planImport(source: refresh, mode: .authOnly)
+        _ = try await manager.importAccount(plan: refreshPlan, decisions: ["auth.json": .useImported])
+        XCTAssertFalse(savedLogins(of: "first").isEmpty, "setup: a backup holds first's sign-in")
+
+        _ = try await manager.deleteAccount(accountID: first.id)
+
+        XCTAssertEqual(savedLogins(of: "first"), [], "a deleted account's sign-in must not survive in Switch's folders")
+        XCTAssertFalse(CoreSupport.entryExists(first.credentialFile))
+        XCTAssertFalse(savedLogins(of: "second").isEmpty, "the live account keeps its sign-in")
+
+        let source = root.appending(path: "source-first-again", directoryHint: .isDirectory)
+        try privateDirectory(source)
+        try privateWrite(authData(account: "first", access: "new-access"), to: source.appending(path: "auth.json"))
+        let plan = try await manager.planImport(source: source, mode: .authOnly)
+        XCTAssertTrue(plan.conflicts.isEmpty, "signing in again must not say the account is already saved")
+        let again = try await manager.importAccount(plan: plan).account
+        XCTAssertNotEqual(again.id, first.id)
+        let ids = try await manager.status().accounts.map(\.id)
+        XCTAssertEqual(Set(ids), [second.id, again.id])
+    }
+
+    func testRefreshRemovesSavedCredentialWithNoAccount() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let kept = try await importAccount("kept", manager: manager)
+        let orphan = paths.credentialStore.appending(path: "\(UUID().uuidString).json")
+        let other = paths.credentialStore.appending(path: "notes.json")
+        try privateWrite(authData(account: "ghost"), to: orphan)
+        try privateWrite(Data("{}".utf8), to: other)
+
+        _ = try await manager.refreshAccounts(includeDiscoveries: false) // the startup sweep
+
+        XCTAssertFalse(CoreSupport.entryExists(orphan))
+        XCTAssertTrue(CoreSupport.entryExists(other), "only <account-uuid>.json files are Switch's")
+        XCTAssertTrue(CoreSupport.entryExists(kept.credentialFile))
+    }
+
+    /// Every file under Switch's backups and credential store whose login belongs to `account`.
+    private func savedLogins(of account: String) -> [String] {
+        let roots = [paths.applicationSupport.appending(path: "backups"), paths.credentialStore]
+        return roots.flatMap { root -> [String] in
+            let files = fileManager.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+            return files.compactMap { file in
+                guard let data = try? Data(contentsOf: file),
+                      String(decoding: data, as: UTF8.self).contains("synthetic-refresh") else { return nil }
+                let identity = CodexProviderAdapter(fileManager: fileManager).inspect(credentialFile: file).identity
+                return identity?.userID == "user-\(account)" ? file.path : nil
+            }
+        }
+    }
+
     func testDeletesHomeWhoseLinkedSharedFolderHasALinkLoop() async throws {
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let account = try await importAccount("one", manager: manager)
@@ -204,7 +266,7 @@ final class AccountDeletionTests: XCTestCase {
         return try await manager.importAccount(plan: plan).account
     }
 
-    private func authData(account: String) throws -> Data {
+    private func authData(account: String, access: String = "synthetic-access") throws -> Data {
         let claims = try JSONSerialization.data(withJSONObject: [
             "email": "\(account)@example.test",
             "chatgpt_user_id": "user-\(account)",
@@ -218,7 +280,7 @@ final class AccountDeletionTests: XCTestCase {
         return try JSONSerialization.data(withJSONObject: [
             "tokens": [
                 "id_token": "header.\(payload).signature",
-                "access_token": "synthetic-access",
+                "access_token": access,
                 "refresh_token": "synthetic-refresh",
                 "account_id": "account-\(account)",
             ],

@@ -126,6 +126,8 @@ extension AccountManager {
         forgetLabel(accountID)
         droidProbe = nil
         codexHistory[accountID] = nil
+        nextSignInPurge = .distantPast
+        purgeDeletedSignInsIfDue()
         return result
         }
     }
