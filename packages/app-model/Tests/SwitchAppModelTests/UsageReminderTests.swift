@@ -139,6 +139,27 @@ final class UsageReminderTests: XCTestCase {
         XCTAssertEqual(TrayPresentation.displayTitle("Weekly"), "Weekly")
         XCTAssertEqual(TrayPresentation.displayTitle("Spark credits"), "Spark credits")
     }
+
+    func testMutedGroupGetsNoReminderAndTheOtherGroupStillDoes() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "UsageReminderTests.mute"))
+        defaults.removePersistentDomain(forName: "UsageReminderTests.mute")
+        let windows = [window("Claude weekly", hours: 20), window("Gemini weekly", hours: 30)]
+        func hit() -> String? {
+            R.hit(R.unmuted(windows, provider: "antigravity-cli", muted: R.mutedGroups(defaults)),
+                  settings: R.Settings(), now: now)?.title
+        }
+        let claude = R.group(provider: "antigravity-cli", title: "Claude weekly")
+        XCTAssertEqual(claude, "antigravity-cli|Claude")
+        XCTAssertEqual(hit(), "Claude weekly")
+
+        R.setMuted(claude, true, defaults: defaults)
+        XCTAssertEqual(R.mutedGroups(defaults), [claude], "the key round-trips")
+        XCTAssertEqual(hit(), "Gemini weekly", "Gemini still reminds")
+
+        R.setMuted(claude, false, defaults: defaults)
+        XCTAssertEqual(R.mutedGroups(defaults), [])
+        XCTAssertEqual(hit(), "Claude weekly", "unmuting brings it back")
+    }
 }
 
 private extension UsageReminder.Window {

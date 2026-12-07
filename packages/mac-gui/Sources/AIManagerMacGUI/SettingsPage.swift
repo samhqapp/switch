@@ -37,6 +37,7 @@ struct SettingsPage: View {
   @AppStorage(UsageReminder.scopeKey) private var reminderScope = UsageReminder.Scope.weeklyAndMonthly.rawValue
   @AppStorage(UsageReminder.weeklyDaysKey) private var reminderWeeklyDays = UsageReminder.defaultWeeklyDays
   @AppStorage(UsageReminder.monthlyDaysKey) private var reminderMonthlyDays = UsageReminder.defaultMonthlyDays
+  @AppStorage(UsageReminder.mutedKey) private var reminderMuted = ""
   private static func daysText(_ days: Int) -> String { days == 1 ? "1 day" : "\(days) days" }
   /// "System (12L, 340Cr)" on an English (India) Mac: the same two numbers in the Mac's own style.
   static var systemNumberLabel: String {
@@ -340,6 +341,17 @@ struct SettingsPage: View {
             } label: {
               Text(SettingsCopy.reminderMonthly)
               settingDetail(SettingsCopy.reminderMonthlyHelp)
+            }
+          }
+          // One switch per limit group; "Never remind for" in the popover turns one off.
+          if filter.shows("reminder.groups") {
+            let muted = Set(reminderMuted.split(separator: "\n").map(String.init))
+            ForEach(MenuBarReminder.groups(muted: muted), id: \.self) { group in
+              Toggle(isOn: Binding(get: { !muted.contains(group) },
+                                   set: { UsageReminder.setMuted(group, !$0, defaults: .standard) })) {
+                Text(MenuBarReminder.groupTitle(group))
+                settingDetail(SettingsCopy.reminderGroupHelp)
+              }
             }
           }
         }
