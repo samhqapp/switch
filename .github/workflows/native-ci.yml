@@ -11,6 +11,7 @@ on:
       - packaging/**
       - scripts/build-native.sh
       - scripts/check-native.sh
+      - scripts/check-source-rules.sh
       - scripts/check-mac-gui-demo.sh
       - scripts/check-mac-gui-contract.sh
       - scripts/check-mac-gui-production.sh

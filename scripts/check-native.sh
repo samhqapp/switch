@@ -11,6 +11,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$repo_root/scripts/gate-stamp.sh"
 gate_begin native
 bash "$repo_root/scripts/gate-stamp.sh" --self-test
+bash "$repo_root/scripts/check-source-rules.sh" --self-test
+bash "$repo_root/scripts/check-source-rules.sh" "$repo_root"
 build_path="${AI_MANAGER_BUILD_PATH:-/private/tmp/ai-manager-build}"
 
 export CLANG_MODULE_CACHE_PATH="$build_path/module-cache/clang"

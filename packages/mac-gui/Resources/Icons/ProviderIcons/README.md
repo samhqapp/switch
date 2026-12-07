@@ -1,6 +1,6 @@
 # Provider icons
 
-The 96 `ProviderIcon-<id>.svg` files are vendored unchanged from CodexBar
+The `ProviderIcon-<id>.svg` files are vendored unchanged from CodexBar
 (`Sources/CodexBar/Resources`, https://github.com/steipete/CodexBar). Their MIT
 license is in `LICENSE-CodexBar.txt`. Brand marks remain the trademarks of their owners
 and only identify the matching provider.
