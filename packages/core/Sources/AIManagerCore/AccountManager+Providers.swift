@@ -115,7 +115,7 @@ extension AccountManager {
     }
 
     /// Identities of deleted accounts (provider plus identity key or Droid mask or login digest; no secrets).
-    private func removedLogins() -> [String] {
+    func removedLogins() -> [String] {
         (try? decoder.decode([String].self, from: Data(contentsOf: removedLoginsURL))) ?? []
     }
 

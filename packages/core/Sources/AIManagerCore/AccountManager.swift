@@ -64,6 +64,7 @@ public actor AccountManager {
 
     let paths: ManagerPaths
     var nextRecoveryBackupPrune = Date.distantPast
+    var nextSignInPurge = Date.distantPast
     public nonisolated let eventLog: EventLog
     /// Per store account: the digest of the credential the provider rejected (see `readProviderUsage`).
     var rejectedCredentials: [UUID: String] = [:]
@@ -244,6 +245,7 @@ public actor AccountManager {
             _ = try await recover()
         }
         pruneRecoveryBackupsIfDue()
+        purgeDeletedSignInsIfDue()
         try await pruneRetiredLoginSessions()
         if try pendingOperations().isEmpty { importLiveLogins() }
         var current = try status()

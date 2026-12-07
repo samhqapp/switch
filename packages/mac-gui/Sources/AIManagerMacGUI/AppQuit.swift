@@ -1,12 +1,13 @@
 import AppKit
 
 /// The one Quit path. AppKit refuses to quit while a sheet is open ("App termination blocked by modal
-/// sheet"), so a stuck sign-in sheet would trap the user. Close every sheet first, then quit.
+/// sheet") and never asks the delegate, so a stuck sign-in sheet would trap the user. Menus keep the
+/// native `terminate:` action (Cmd-Q) with this object as target: it closes every sheet, then quits.
 @MainActor
 final class AppQuit: NSObject {
   static let shared = AppQuit()
 
-  @objc func quit(_ sender: Any?) {
+  @objc func terminate(_ sender: Any?) {
     for window in NSApp.windows {
       while let sheet = window.attachedSheet { window.endSheet(sheet) }
     }
@@ -22,6 +23,6 @@ final class AppQuit: NSObject {
   }
 
   @objc private func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-    quit(nil)
+    terminate(nil)
   }
 }
