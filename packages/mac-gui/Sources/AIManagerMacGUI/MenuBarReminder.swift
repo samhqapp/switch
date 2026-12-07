@@ -5,11 +5,23 @@ import SwitchAppModel
 /// Glue between the popover snapshot and the shared `UsageReminder` rule: which windows a row reports, the
 /// reminder it gets, and the × that hides it until that window resets.
 enum MenuBarReminder {
-  /// "Antigravity CLI · Claude" for "antigravity-cli|Claude"; "Claude Code" for "claude-code|".
-  static func groupTitle(_ group: String) -> String {
-    let parts = group.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-    let service = ProviderID(rawValue: parts[0]).guiName
-    return parts.count > 1 && !parts[1].isEmpty ? "\(service) · \(parts[1])" : service
+  /// Groups by service, in first-seen order: ["claude-code|", "codex|", "claude-code|Opus"] gives
+  /// claude-code with two groups, then codex.
+  static func byService(_ groups: [String]) -> [(service: ProviderID, groups: [String])] {
+    var result: [(service: ProviderID, groups: [String])] = []
+    for group in groups {
+      let service = ProviderID(rawValue: String(group.prefix { $0 != "|" }))
+      if let index = result.firstIndex(where: { $0.service == service }) {
+        result[index].groups.append(group)
+      } else { result.append((service, [group])) }
+    }
+    return result
+  }
+
+  /// "Claude" for "antigravity-cli|Claude"; "All models" for "claude-code|", a window with no pool.
+  static func poolTitle(_ group: String) -> String {
+    let pool = group.drop { $0 != "|" }.dropFirst()
+    return pool.isEmpty ? "All models" : String(pool)
   }
 
   /// The groups Settings lists: every weekly or monthly group in the popover, then muted groups that are not

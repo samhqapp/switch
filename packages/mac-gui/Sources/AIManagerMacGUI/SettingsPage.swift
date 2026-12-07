@@ -343,16 +343,11 @@ struct SettingsPage: View {
               settingDetail(SettingsCopy.reminderMonthlyHelp)
             }
           }
-          // One switch per limit group; "Never remind for" in the popover turns one off.
+          // One switch per limit group, folded by service; "Never remind for" in the popover turns one off.
           if filter.shows("reminder.groups") {
             let muted = Set(reminderMuted.split(separator: "\n").map(String.init))
-            ForEach(MenuBarReminder.groups(muted: muted), id: \.self) { group in
-              Toggle(isOn: Binding(get: { !muted.contains(group) },
-                                   set: { UsageReminder.setMuted(group, !$0, defaults: .standard) })) {
-                Text(MenuBarReminder.groupTitle(group))
-                settingDetail(SettingsCopy.reminderGroupHelp)
-              }
-            }
+            let groups = MenuBarReminder.groups(muted: muted)
+            if !groups.isEmpty { ReminderGroupList(groups: groups, muted: muted) }
           }
         }
         .transition(.opacity)
@@ -506,6 +501,88 @@ struct SettingsPage: View {
 /// A one-line setting description. Its tooltip shows the full text when the line truncates.
 private func settingDetail(_ text: String) -> some View {
   Text(text).aimText(.help).lineLimit(1).help(text)
+}
+
+/// "Limit groups": an inset card with one folded row per service; a click opens that service's switches.
+/// All services start folded, except a lone service, which starts open.
+private struct ReminderGroupList: View {
+  static let maxHeight: CGFloat = 186
+  let groups: [String]
+  let muted: Set<String>
+  /// Services whose open state differs from the default.
+  @State private var flipped: Set<String> = []
+  @State private var contentHeight: CGFloat = 0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    let services = MenuBarReminder.byService(groups)
+    let shape = RoundedRectangle(cornerRadius: AIMTheme.radius - 2, style: .continuous)
+    VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
+      HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(SettingsCopy.reminderGroups)
+          settingDetail(SettingsCopy.reminderGroupHelp)
+        }
+        Spacer()
+        Text(Self.onText(groups, muted)).aimText(.secondary).monospacedDigit()
+      }
+      AIMScrollView(name: "reminder-groups", edgeFade: AIMTheme.cardColor) {
+        AIMRows(titled: false) {
+          ForEach(services, id: \.service.rawValue) { entry in
+            let open = (services.count == 1) != flipped.contains(entry.service.rawValue)
+            serviceRow(entry.service, entry.groups, open: open)
+            if open {
+              ForEach(entry.groups, id: \.self) { group in
+                Toggle(isOn: Binding(get: { !muted.contains(group) },
+                                     set: { UsageReminder.setMuted(group, !$0, defaults: .standard) })) {
+                  Text(MenuBarReminder.poolTitle(group))
+                }
+                .padding(.leading, AIMTheme.groupIndent)
+              }
+            }
+          }
+        }
+        .toggleStyle(AIMToggleStyle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+          // The first measure sets the size; later ones (a service opens or closes) ease to it.
+          if contentHeight == 0 || reduceMotion { contentHeight = height } else {
+            withAnimation(.easeOut(duration: AIMMotion.hover * 2)) { contentHeight = height }
+          }
+        }
+      }
+      .frame(height: min(contentHeight, Self.maxHeight))
+      .background(Color(nsColor: AIMTheme.cardColor), in: shape)
+      .clipShape(shape)
+      .aimBorder(AIMTheme.cardBorder, in: shape)
+    }
+  }
+
+  private func serviceRow(_ service: ProviderID, _ groups: [String], open: Bool) -> some View {
+    Button {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: AIMMotion.hover * 2)) {
+        flipped.formSymmetricDifference([service.rawValue])
+      }
+    } label: {
+      HStack(spacing: AIMTheme.rowSpacing) {
+        AIMIcon(name: .chevron).aimFont(.secondary).foregroundStyle(.secondary)
+          .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+        ProviderMark(providerID: service, size: 16)
+        Text(service.guiName)
+        Spacer()
+        Text(Self.onText(groups, muted)).aimText(.secondary).monospacedDigit()
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .focusEffectDisabled()
+    .background { AIMCopyCursor(enabled: true).allowsHitTesting(false) }
+    .accessibilityValue(open ? "Expanded" : "Collapsed")
+  }
+
+  /// "9 of 11 on".
+  static func onText(_ groups: [String], _ muted: Set<String>) -> String {
+    "\(groups.filter { !muted.contains($0) }.count) of \(groups.count) on"
+  }
 }
 
 private struct DataLocationRow: View {
