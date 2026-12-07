@@ -14,9 +14,8 @@ timestamping for both the app and CLI. Trusted direct distribution additionally
 requires a Developer ID Application identity and Apple notarization. That path
 fails before publication when its signing or notary credentials are absent or
 its public readiness check does not pass. The separate preview path uses an
-ad hoc signature and clear manual Gatekeeper instructions. The local script
-uploads either verified archive with `gh release create`. See
-[`docs/development.md`](../../docs/development.md#packaging-and-release).
+ad hoc signature and clear manual Gatekeeper instructions. Run
+`scripts/release-macos.sh --notarized vX.Y.Z` for a public release.
 
 Production builds never define `AI_MANAGER_PREVIEW`. The sample account model,
 mock actions, and Preview-only interface are compiled only by the uninstalled
