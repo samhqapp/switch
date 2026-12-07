@@ -241,6 +241,7 @@ extension AccountManager {
             }
             // A kept switch or refresh backup that holds the live bytes of an account that is gone.
             let backups = paths.applicationSupport.appending(path: "backups", directoryHint: .isDirectory)
+            if CoreSupport.entryExists(backups) { try requireRecoveryDirectory(backups) }
             var tracked = Set<String>()
             if CoreSupport.entryExists(retainedJournals) {
                 try requireRecoveryDirectory(retainedJournals)
@@ -248,15 +249,23 @@ extension AccountManager {
                 where receipt.pathExtension == "json" {
                     guard let operation = try readJournal(at: receipt) else { continue }
                     tracked.insert(operation.id.uuidString)
-                    let owners = [operation.registryAccountID, operation.previousDefaultAccountID, operation.previousAccount?.id]
+                    let owners: [UUID?]
+                    switch operation.kind {
+                    case "switch-droid": owners = [operation.previousDefaultAccountID]
+                    case "import-droid": owners = [operation.registryAccountID]
+                    default: owners = [operation.registryAccountID, operation.previousDefaultAccountID, operation.previousAccount?.id]
+                    }
                     guard owners.contains(where: { $0.map { !live.contains($0) } ?? false }) else { continue }
                     let backup = backups.appending(path: operation.id.uuidString, directoryHint: .isDirectory)
                     if CoreSupport.sameLocation(operation.backup, backup), CoreSupport.entryExists(backup) { try remove(backup) }
                     try fileManager.removeItem(at: receipt)
                 }
             }
-            // An import or delete backup (no receipt) that holds a deleted Codex or Grok login.
+            // An import or delete backup (no receipt) that holds a deleted login.
             let deleted = Set(removedLogins())
+            let droidKeychainName = "auth.v2.loginkeychain"
+            var liveDroidHomes = registry.accounts.filter { $0.identity.providerID == .droid }.map(\.credentialFile)
+            if registry.defaultAccountID(for: .droid) != nil { liveDroidHomes.append(paths.droidHome) }
             func isDeletedLogin(_ file: URL) -> Bool {
                 for inspection in [provider.inspect(credentialFile: file), grokProvider.inspect(credentialFile: file)] {
                     guard let identity = inspection.identity, identity.isResolved else { continue }
@@ -269,15 +278,30 @@ extension AccountManager {
             for name in (try? fileManager.contentsOfDirectory(atPath: backups.path)) ?? []
             where UUID(uuidString: name) != nil && !tracked.contains(name) {
                 let backup = backups.appending(path: name, directoryHint: .isDirectory)
+                guard (try? requireRecoveryDirectory(backup)) != nil else { continue }
                 // Sign-in files sit at the top or one folder down (account-home/auth.json); links are never followed.
-                let files = [backup] + ((try? fileManager.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil)) ?? [])
-                let logins = try files.flatMap { folder -> [URL] in
-                    guard try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]).isSymbolicLink != true
-                    else { return [] }
-                    return ((try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+                let children = (try? fileManager.contentsOfDirectory(at: backup, includingPropertiesForKeys: nil)) ?? []
+                let folders = [backup] + children.filter { (try? requireRecoveryDirectory($0)) != nil }
+                let logins = folders.flatMap { folder in
+                    ((try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
                         .filter { $0.pathExtension == "json" && ($0.lastPathComponent.contains("auth") || $0.lastPathComponent.contains("credential")) }
                 }
-                if logins.contains(where: isDeletedLogin) { try remove(backup) }
+                if logins.contains(where: isDeletedLogin) {
+                    try remove(backup)
+                    continue
+                }
+                for folder in folders {
+                    let keychainBackup = folder.appending(path: droidKeychainName)
+                    guard CoreSupport.entryExists(keychainBackup),
+                          let files = try? droidProvider.files(in: folder),
+                          let encrypted = files[droidKeychainName],
+                          deleted.contains(Self.droidKey(Self.loginDigest(files))),
+                          liveDroidHomes.allSatisfy({ home in
+                              guard let saved = try? droidProvider.files(in: home) else { return false }
+                              return saved[droidKeychainName] != encrypted
+                          }) else { continue }
+                    try remove(keychainBackup)
+                }
             }
             if !removed.isEmpty {
                 eventLog.record(.info, area: "delete", event: "sign_ins_purged", message: "\(removed.count) removed")

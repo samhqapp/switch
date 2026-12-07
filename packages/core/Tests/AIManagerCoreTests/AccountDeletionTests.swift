@@ -97,6 +97,41 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertTrue(CoreSupport.entryExists(kept.credentialFile))
     }
 
+    func testDeleteRemovesOnlyDeletedDroidKeychainBackups() async throws {
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
+        let keychainName = "auth.v2.loginkeychain"
+        let liveLogin = paths.droidHome.appending(path: keychainName)
+        let deletedBytes = Data("synthetic deleted Droid login".utf8)
+        let keptBytes = Data("synthetic kept Droid login".utf8)
+        try privateDirectory(paths.droidHome)
+        try privateWrite(deletedBytes, to: liveLogin)
+        let deleted = try await manager.importDroidAccount(name: "Deleted", automatic: true)
+        try privateWrite(keptBytes, to: liveLogin)
+        let kept = try await manager.importDroidAccount(name: "Kept", automatic: true)
+
+        let keptSwitch = try await manager.switchDefault(to: deleted.id)
+        let deletedSwitch = try await manager.switchDefault(to: kept.id)
+        let keptSwitchLogin = keptSwitch.backup.appending(path: "live/\(keychainName)")
+        let deletedSwitchLogin = deletedSwitch.backup.appending(path: "live/\(keychainName)")
+        XCTAssertEqual(try Data(contentsOf: keptSwitchLogin), keptBytes)
+        XCTAssertEqual(try Data(contentsOf: deletedSwitchLogin), deletedBytes)
+
+        let untracked = paths.applicationSupport.appending(path: "backups/\(UUID().uuidString)")
+        let nested = untracked.appending(path: "account-home")
+        try privateDirectory(nested)
+        let deletedBackup = nested.appending(path: keychainName)
+        let keptBackup = untracked.appending(path: keychainName)
+        try privateWrite(deletedBytes, to: deletedBackup)
+        try privateWrite(keptBytes, to: keptBackup)
+
+        _ = try await manager.deleteAccount(accountID: deleted.id)
+
+        XCTAssertFalse(CoreSupport.entryExists(deletedBackup))
+        XCTAssertFalse(CoreSupport.entryExists(deletedSwitchLogin))
+        XCTAssertEqual(try Data(contentsOf: keptBackup), keptBytes)
+        XCTAssertEqual(try Data(contentsOf: keptSwitchLogin), keptBytes)
+    }
+
     /// Every file under Switch's backups and credential store whose login belongs to `account`.
     private func savedLogins(of account: String) -> [String] {
         let roots = [paths.applicationSupport.appending(path: "backups"), paths.credentialStore]
