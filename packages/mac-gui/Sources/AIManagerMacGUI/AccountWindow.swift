@@ -275,7 +275,7 @@ enum AccountSearch {
   }
 }
 
-/// The main window: a native sidebar (Overview, Accounts, Settings, History, Utilities), a
+/// The main window: a native sidebar (Overview, Accounts, Utilities, Settings), a
 /// unified toolbar with account search, Add, and More, and the selected page.
 struct AccountWindow: View {
   @ObservedObject var model: AccountViewModel

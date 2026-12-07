@@ -338,14 +338,14 @@ private enum AcceptanceConfiguration {
     }
     static var opensAddSignIn: Bool { CommandLine.arguments.contains("--add-signin") }
     static var showsAllStates: Bool { CommandLine.arguments.contains("--all-states") }
-    /// Index into `AIManagerPage.allCases`: Overview (default), Accounts, Settings,
-    /// Maintenance (shown as Utilities).
+    /// Index into `AIManagerPage.allCases`: Overview (default), Accounts,
+    /// Maintenance (shown as Utilities), Settings.
     static var initialPageIndex: Int {
         if CommandLine.arguments.contains("--accounts") { return 1 }
-        if CommandLine.arguments.contains("--settings") { return 2 }
+        if CommandLine.arguments.contains("--settings") { return 3 }
         if CommandLine.arguments.contains("--backup")
             || CommandLine.arguments.contains("--recovery")
-            || CommandLine.arguments.contains("--cleanup") { return 3 }
+            || CommandLine.arguments.contains("--cleanup") { return 2 }
         return 0
     }
     /// The page the run asked for and the page the window shows now; empty when they match.
