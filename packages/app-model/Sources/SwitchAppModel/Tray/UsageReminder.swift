@@ -144,6 +144,31 @@ public enum UsageReminder {
         return "\(max(0, 100 - used))% unused, \(hours)"
     }
 
+    // MARK: Never remind for a group
+
+    /// Muted limit groups, one per line. A group is the provider plus the window's pool, such as
+    /// "antigravity-cli|Claude"; a window with no pool is "claude-code|". Muting stops only the reminder.
+    public static let mutedKey = "limitReminderMutedGroups"
+
+    public static func group(provider: String, title: String) -> String {
+        "\(provider)|\(TrayPresentation.windowName(minutes: nil, title: title).pool ?? "")"
+    }
+
+    public static func mutedGroups(_ defaults: UserDefaults) -> Set<String> {
+        Set((defaults.string(forKey: mutedKey) ?? "").split(separator: "\n").map(String.init))
+    }
+
+    public static func setMuted(_ group: String, _ muted: Bool, defaults: UserDefaults) {
+        var groups = mutedGroups(defaults)
+        if muted { groups.insert(group) } else { groups.remove(group) }
+        defaults.set(groups.sorted().joined(separator: "\n"), forKey: mutedKey)
+    }
+
+    /// The windows that may still get a reminder.
+    public static func unmuted(_ windows: [Window], provider: String, muted: Set<String>) -> [Window] {
+        windows.filter { !muted.contains(group(provider: provider, title: $0.title)) }
+    }
+
     // MARK: Hide until the next reset
 
     /// Providers move a reset by seconds or minutes between reads; one hour apart is still the same reset.

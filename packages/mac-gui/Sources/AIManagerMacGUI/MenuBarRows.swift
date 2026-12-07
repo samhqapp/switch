@@ -573,6 +573,9 @@ struct MenuBarRow: View, Equatable {
       }
       if account.reminder != nil {
         Button("Hide reminder until reset") { MenuBarReminder.hide(account) }
+        if let hit = account.reminder {
+          Button("Never remind for \(MenuBarReminder.muteTitle(account, hit))") { MenuBarReminder.mute(account) }
+        }
       }
       if account.showsUsage {
         Button(trayVisibilityTitle) { MenuBarServicePreferences.toggleAccountVisibility(account.id) }
@@ -827,6 +830,10 @@ extension MenuBarRow {
       .disabled(!account.supportsUsageRefresh || isRefreshingUsage)
     if account.showsUsage {
       Button(trayVisibilityTitle) { MenuBarServicePreferences.toggleAccountVisibility(account.id) }
+    }
+    if let hit = account.reminder {
+      // Mutes this limit group for good; Settings > Unused limit reminder turns it back on.
+      Button("Never remind for \(MenuBarReminder.muteTitle(account, hit))") { MenuBarReminder.mute(account) }
     }
     Divider()
     Button("Copy name") { store.copy(account.realName) }

@@ -68,6 +68,7 @@ enum SettingsReset {
     ResetDisplay.exactKey, ResetDisplay.hourFormatKey, Fmt.numberFormatKey, PopoverRefreshPreference.key,
     GlobalShortcutPreferences.key, SwitchAbout.animationKey,
     UsageReminder.scopeKey, UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey,
+    UsageReminder.mutedKey,
   ] + AutoSwitchPreferences.keys
   /// Per-account keys share a prefix.
   static let prefixes = ["showAccountUsageInMenuBar.account.", "hiddenUsageRows."]

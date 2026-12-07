@@ -85,6 +85,8 @@ public enum SettingsSearch {
             keywords: reminder),
       Entry(id: "reminder.monthly", section: c.reminderTitle, title: c.reminderMonthly, help: c.reminderMonthlyHelp,
             keywords: reminder),
+      Entry(id: "reminder.groups", section: c.reminderTitle, title: c.reminderGroups, help: c.reminderGroupHelp,
+            keywords: reminder + " mute never group pool"),
     ]
     let folder = "folder path vault finder reveal"
     list += [
@@ -199,6 +201,8 @@ public enum SettingsCopy {
   public static let reminderWeeklyHelp = "Remind this long before a weekly window resets."
   public static let reminderMonthly = "Monthly windows"
   public static let reminderMonthlyHelp = "Remind this long before a monthly window resets."
+  public static let reminderGroups = "Remind for each limit"
+  public static let reminderGroupHelp = "Remind when this group's weekly or monthly limit is about to reset."
   public static let notificationsTitle = "Notifications"
   /// Title, help text, and the settings key of each toggle (the Mac `QuotaNotificationSettings` keys). All off by
   /// default.

@@ -11,7 +11,7 @@ enum MenuBarChanges {
   static func accountKeys(_ accounts: [AccountRecord]) -> Set<String> {
     var keys: Set<String> = [EmailPrivacy.key, EmailPrivacy.domainsKey, EmailPrivacy.privacyModeKey,
       MenuBarUsagePreferences.defaultKey, MenuBarTokenPeriod.preferenceKey, UsageReminder.scopeKey,
-      UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey]
+      UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey, UsageReminder.mutedKey]
     for account in accounts {
       keys.insert(MenuBarBarPreferences.key(account.identity.providerID))
       keys.insert(MenuBarUsagePreferences.overrideKey(for: account.id))
