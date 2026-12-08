@@ -1,6 +1,22 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.15 quiets limit reminders, removes every saved copy of a deleted sign-in, and
+fixes two sign-in problems.
+
+- Right-click a popover row that shows the unused-limit reminder and pick "Never remind
+  for ..." to mute that one limit group. Bars and usage stay.
+- Settings > Notifications > Unused limit reminder folds the limit groups under one row
+  per service, with an "N of M on" count. Turn a switch back on to undo a mute.
+- Settings now sits last in the sidebar and in the View menu (Cmd-3 Utilities, Cmd-4
+  Settings).
+- Deleting an account removes every saved copy of its sign-in, including backups and Droid
+  logins. Usage stats and history stay.
+- Deleting a Codex account no longer fails with a "symbolic-link cycle" error.
+- Sign-in no longer gets stuck when AGENTS.md is a link to a shared file. A failed
+  sign-in rolls back at once, and Cancel always closes the sheet.
+- Quit closes any open sheet first, from the app menu, the menu bar, and the Dock.
+
 Switch 3.14 cleans every tool at once, lets you remove any account, and shows numbers
 the way you pick.
 
