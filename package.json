@@ -1,6 +1,6 @@
 {
   "name": "@samhq/switch",
-  "version": "3.14.0",
+  "version": "3.15.0",
   "description": "Switch between saved AI coding-tool accounts from the terminal.",
   "license": "MIT",
   "author": "Suraj Mandal",
