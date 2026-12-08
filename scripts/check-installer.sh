@@ -15,8 +15,8 @@ chmod +x "$work/cli/ai-manager"
 printf 'license\n' > "$work/cli/LICENSE"
 tar -czf "$work/assets/Switch-cli-v3.9.1-darwin-arm64.tar.gz" -C "$work/cli" ai-manager LICENSE
 printf 'fixture app\n' > "$work/app/Switch.app/Contents/Info.plist"
-(cd "$work/app" && zip -qr "$work/assets/Switch-v3.14.0-mac-arm64.zip" Switch.app)
-(cd "$work/assets" && shasum -a 256 Switch-cli-*.tar.gz > checksums.txt && shasum -a 256 Switch-v3.14.0-mac-arm64.zip > checksums-v3.14.0.txt)
+(cd "$work/app" && zip -qr "$work/assets/Switch-v3.15.0-mac-arm64.zip" Switch.app)
+(cd "$work/assets" && shasum -a 256 Switch-cli-*.tar.gz > checksums.txt && shasum -a 256 Switch-v3.15.0-mac-arm64.zip > checksums-v3.15.0.txt)
 cat > "$work/mock/curl" <<'SH'
 #!/bin/sh
 while [ "$#" -gt 0 ]; do
