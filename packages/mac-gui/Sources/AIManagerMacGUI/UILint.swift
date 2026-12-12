@@ -86,6 +86,7 @@ private var uiLintEnabled = CommandLine.arguments.contains("--ui-lint")
 
 @MainActor final class UILintStore {
     static let shared = UILintStore()
+    var includeClippedFrames = false
     var items: [UUID: [String: Any]] = [:]
     var colors: [UUID: (fill: NSColor?, text: NSColor?)] = [:]
     var appearance = NSAppearance(named: .aqua)!
@@ -150,7 +151,7 @@ private struct UILintRecorder: ViewModifier {
     @MainActor private func record(_ frame: CGRect) {
         let store = UILintStore.shared
         // Content scrolled out of view, or cut by the scroll area's edge, is not on screen.
-        if let clip, !clip.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
+        if !store.includeClippedFrames, let clip, !clip.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
             store.items.removeValue(forKey: id)
             store.colors.removeValue(forKey: id)
             return

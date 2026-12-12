@@ -215,6 +215,13 @@ enum RenderScale {
         }
     }
     @MainActor static func popoverMotionCheck(directory: URL, baseline: Bool) async throws {
+        // Track the same six rows even as expansion pushes some past the short screen's edge.
+        let recording = uiLintRecording(true)
+        UILintStore.shared.includeClippedFrames = true
+        defer {
+            UILintStore.shared.includeClippedFrames = false
+            uiLintRecording(recording)
+        }
         func frames(_ group: String) -> [CGRect] {
             UILintStore.shared.items.values.filter { item in
                 (item["tags"] as? [[String: Any]])?.contains { $0["group"] as? String == group } == true
