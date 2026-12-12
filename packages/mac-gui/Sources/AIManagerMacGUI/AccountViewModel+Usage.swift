@@ -421,9 +421,9 @@ extension AccountViewModel {
             do { try await engine.retainCharts() } catch { unavailable.append("provider-charts") }
             do {
                 guard generation == windowGeneration else { return }
-                let read: UsageHistorySnapshot = try await Self.readUsage(historyHelper, ["_window-overview"], windowReads)
-                snapshot = .init(points: read.points, today: read.today,
-                                 unavailableSources: unavailable + read.unavailableSources, slots: read.slots)
+                var read: UsageHistorySnapshot = try await Self.readUsage(historyHelper, ["_window-overview"], windowReads)
+                read.unavailableSources.insert(contentsOf: unavailable, at: 0)
+                snapshot = read
             } catch {
                 // A helper failure must not erase the last usable chart.
                 guard generation == windowGeneration, usageHistory == nil else { return }
@@ -539,11 +539,16 @@ extension AccountViewModel {
         let points = usageHistory?.points
         let engine = usageEngine
         return await Task.detached(priority: .userInitiated) { [historyHelper, windowReads] in
-            let dayPoints = (points ?? []).filter { $0.day == day }
+            var dayPoints = (points ?? []).filter { $0.day == day }
             guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
-            if let historyHelper {
-                let sessions: [UsageDaySession]? = try? await Self.readUsage(historyHelper, ["_window-day", day], windowReads)
-                return OverviewDayInput(points: dayPoints, sessions: sessions)
+            if let historyHelper,
+               let detail: UsageDayDetail = try? await Self.readUsage(historyHelper, ["_window-day", day], windowReads) {
+                return OverviewDayInput(points: detail.points, sessions: detail.sessions)
+            }
+            guard !windowReads.isCancelled else { return OverviewDayInput(points: [], sessions: nil) }
+            // The compact chart has no raw rows. Retry only the selected day if the helper failed.
+            if dayPoints.isEmpty {
+                dayPoints = (try? await engine.dayPoints(day: day)) ?? []
             }
             return OverviewDayInput(points: dayPoints, sessions: await engine.daySessions(day: day))
         }.value

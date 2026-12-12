@@ -99,6 +99,21 @@ final class WindowStateTests: XCTestCase {
         }
     }
 
+    @MainActor func testCompactDayWithoutHelperReadsOnlyTheSelectedDay() async throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = try await XCTUnwrap(model.manager).usageHistoryCache()
+        try await cache.upsertTokenUsage(provider: "openai", accountID: UUID(), rows: [
+            .init(day: "2026-03-09", model: "m", counts: .init(total: 9)),
+            .init(day: "2026-03-10", model: "m", counts: .init(total: 17))
+        ], observedAt: Date())
+        model.usageEngine = UsageHistory(sources: .init(ledger: cache))
+        model.usageHistory = UsageHistorySnapshot(points: [], today: "2026-03-10").forOverview()
+        let detail = await model.loadUsageDay("2026-03-10")
+        XCTAssertEqual(detail.points.map(\.tokens), [17])
+        XCTAssertNotNil(detail.sessions)
+    }
+
     @MainActor func testOverviewJoinsBackgroundScan() async throws {
         let (model, root) = try model()
         defer { try? FileManager.default.removeItem(at: root) }

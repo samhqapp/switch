@@ -305,7 +305,7 @@ struct OverviewPage: View {
     AIMScrollPage {
       if model.hasLoaded && !model.isBusy && !model.isUsageHistoryLoading
         && (model.usageHistory != nil || model.isUnavailable) && accounts.isEmpty
-        && model.usageHistory?.points.isEmpty != false {
+        && (model.usageHistory?.pointCount ?? 0) == 0 {
         OverviewEmptyCard(model: model)
       } else {
         totalsCard

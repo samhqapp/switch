@@ -89,9 +89,10 @@ struct AIManagerCLI {
         let encoder = JSONEncoder()
         switch (arguments.first, arguments.count) {
         case ("_window-overview", 1):
-            return try encoder.encode(await history.snapshot(ingest: false))
+            return try encoder.encode(await history.snapshot(ingest: false).forOverview())
         case ("_window-day", 2):
-            return try encoder.encode(await history.daySessions(day: arguments[1]))
+            return try encoder.encode(UsageDayDetail(points: try await history.dayPoints(day: arguments[1]),
+                                                     sessions: await history.daySessions(day: arguments[1])))
         case ("_window-activity", 1):
             return try encoder.encode(await UsageHistory.activityDays(ledger: ledger, days: 366, pricing: rates))
         case ("_window-claude", 1):

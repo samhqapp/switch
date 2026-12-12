@@ -193,14 +193,37 @@ public struct UsageSummary: Codable, Equatable, Sendable {
     public let totals: UsageTotals
 }
 
+public struct UsageDayDetail: Codable, Sendable {
+    public let points: [UsageHistoryPoint]
+    public let sessions: [UsageDaySession]
+
+    public init(points: [UsageHistoryPoint], sessions: [UsageDaySession]) {
+        self.points = points
+        self.sessions = sessions
+    }
+}
+
 public struct UsageHistorySnapshot: Sendable, Codable {
     public let points: [UsageHistoryPoint]
     /// Today in UTC.
     public let today: String
     /// Sources that failed to read, such as "ledger". Their data is missing, not zero.
-    public let unavailableSources: [String]
+    public var unavailableSources: [String]
     /// Usage per 15-minute slot since the start of yesterday (UTC), for `.today`.
     public let slots: [UsageSlotPoint]
+    private var charts: [UsageSummary]?
+    private var originalCount: Int?
+    public var pointCount: Int { originalCount ?? points.count }
+
+    /// Keep local-hour bucketing in the app, but leave the year's individual ledger rows in the helper.
+    public func forOverview() -> Self {
+        var result = Self(points: [], today: today, unavailableSources: unavailableSources, slots: slots)
+        result.originalCount = pointCount
+        result.charts = UsagePeriod.allCases.filter { $0 != .today }.flatMap { period in
+            UsageGrouping.allCases.map { summary(period: period, grouping: $0) }
+        }
+        return result
+    }
 
     public init(points: [UsageHistoryPoint], today: String, unavailableSources: [String] = [],
                 slots: [UsageSlotPoint] = []) {
@@ -214,6 +237,7 @@ public struct UsageHistorySnapshot: Sendable, Codable {
     /// `calendar` set the local day for `.today`; the other periods use UTC days.
     public func summary(period: UsagePeriod, grouping: UsageGrouping, now: Date = Date(),
                         calendar: Calendar = .current) -> UsageSummary {
+        if let chart = charts?.first(where: { $0.period == period && $0.grouping == grouping }) { return chart }
         guard period == .today else {
             let days = Self.days(period.days, endingAt: today)
             var index: [String: Int] = [:]
@@ -455,7 +479,7 @@ public actor UsageHistory {
     public func snapshot(now: Date = Date(), ingest: Bool = true, nativeFailures: [String]? = nil) async -> UsageHistorySnapshot {
         let sources = self.sources
         let today = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)))
-        let start = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)) - Self.windowDays + 1)
+        let end = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
         var points: [UsageHistoryPoint] = []
         var slots: [UsageSlotPoint] = []
         // From the start of yesterday (UTC): local midnight is never further back in any time zone.
@@ -472,12 +496,20 @@ public actor UsageHistory {
         }
         let last = Int64(now.timeIntervalSince1970 / 900)
         do {
-            let rows = try await ledger.historyRows(from: start, through: today, quarters: min(firstQuarter, last)...last)
-            for row in Self.selectHistory(await Self.price(rows, pricing: sources.pricing)) {
-                if let quarter = row.quarter { slots.append(.init(quarter: quarter, point: row.point)) }
-                else { points.append(row.point) }
+            // Overlap selection is scoped to a single UTC day. Keep only a fortnight of raw rows live.
+            for range in Self.batches(days: Self.windowDays, endingAt: end) {
+                let rows = try await ledger.historyRows(from: range.lowerBound, through: range.upperBound,
+                                                        quarters: min(firstQuarter, last)...last)
+                for row in Self.selectHistory(await Self.price(rows, pricing: sources.pricing)) {
+                    if let quarter = row.quarter { slots.append(.init(quarter: quarter, point: row.point)) }
+                    else { points.append(row.point) }
+                }
             }
-        } catch { unavailable.append("ledger") }
+        } catch {
+            points.removeAll()
+            slots.removeAll()
+            unavailable.append("ledger")
+        }
         return UsageHistorySnapshot(points: points, today: today, unavailableSources: unavailable, slots: slots)
     }
 
@@ -489,17 +521,25 @@ public actor UsageHistory {
         pricing: (@Sendable () async -> [String: ModelRate])? = nil
     ) async throws -> [UsageHistoryPoint] {
         let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
-        let stored = try await ledger.historyRows(
-            from: ClaudeCostScanner.utcDayName(today - days + 1), through: ClaudeCostScanner.utcDayName(today))
-        let rows = selectHistory(await price(stored, pricing: pricing))
-        let sharedServices = Set(rows.filter(\.shared).map(\.point.service))
-        var merged: [String: UsageHistoryPoint] = [:]
-        for row in rows {
+        var sharedServices = Set<String>()
+        var perAccount: [String: UsageHistoryPoint] = [:], perService: [String: UsageHistoryPoint] = [:]
+        for range in batches(days: days, endingAt: today) {
+            let stored = try await ledger.historyRows(from: range.lowerBound, through: range.upperBound)
+            for row in selectHistory(await price(stored, pricing: pricing)) {
+                if row.shared { sharedServices.insert(row.point.service) }
+                add(row, shared: false, to: &perAccount)
+                add(row, shared: true, to: &perService)
+            }
+        }
+        // A shared home found in a later batch applies to the whole period.
+        return perAccount.values.filter { !sharedServices.contains($0.service) }
+            + perService.values.filter { sharedServices.contains($0.service) }
+
+        func add(_ row: StoredTokenUsage, shared: Bool, to merged: inout [String: UsageHistoryPoint]) {
             let p = row.point
-            let shared = sharedServices.contains(p.service)
             let counted = shared ? p.dayTotal == true : row.lane != "cost"
             let cost = shared && p.includeCost == false ? nil : p.costUSD
-            guard counted || cost != nil, let account = shared ? sharedAccount(p.service) : p.accountID else { continue }
+            guard counted || cost != nil, let account = shared ? sharedAccount(p.service) : p.accountID else { return }
             let key = account + "|" + p.day
             var point = merged[key] ?? UsageHistoryPoint(
                 day: p.day, service: p.service, accountID: account, tokens: 0,
@@ -512,7 +552,12 @@ public actor UsageHistory {
             if let cost { point.costUSD = (point.costUSD ?? 0) + cost }
             merged[key] = point
         }
-        return Array(merged.values)
+    }
+
+    private static func batches(days: Int, endingAt end: Int) -> [ClosedRange<String>] {
+        stride(from: end - days + 1, through: end, by: 14).map {
+            ClaudeCostScanner.utcDayName($0)...ClaudeCostScanner.utcDayName(min($0 + 13, end))
+        }
     }
 
 
@@ -608,6 +653,12 @@ public actor UsageHistory {
     }
 
     // MARK: Sessions of one day
+
+    public func dayPoints(day: String) async throws -> [UsageHistoryPoint] {
+        guard let ledger = sources.ledger else { return [] }
+        let rows = try await ledger.historyRows(from: day, through: day)
+        return Self.selectHistory(await Self.price(rows, pricing: sources.pricing)).map(\.point)
+    }
 
     /// The sessions with usage on one UTC day, most tokens first, from the same files as `snapshot`:
     /// Codex threads from the ledger, Claude Code logs, Grok Build sessions. Sources that keep no
