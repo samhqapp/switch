@@ -312,9 +312,12 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private func scheduleReminderRefresh(_ accounts: [MenuBarAccountSnapshot]) {
         reminderTimer?.invalidate()
         reminderTimer = nil
-        guard let next = MenuBarReminder.nextChange(accounts) else { return }
+        // Rolling token totals change at UTC midnight even when no account is due for a refresh.
+        let midnight = Date(timeIntervalSince1970: (floor(Date().timeIntervalSince1970 / 86_400) + 1) * 86_400)
+        let next = min(MenuBarReminder.nextChange(accounts) ?? midnight, midnight)
         let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
+            Task { @MainActor in
+                if Date() >= midnight { await self?.model.loadCachedUsage() }
                 self?.updateMenuBar()
             }
         }

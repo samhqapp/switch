@@ -255,20 +255,23 @@ extension CodexUsageStatisticsCache {
     /// Moves shared native sources (source -> account id) to their account. Rows already on an account stay.
     public func assignTokenSources(provider: String, _ owners: [String: String]) throws {
         guard let activityDatabaseURL, !owners.isEmpty else { return }
-        let shared = try Self.accountKey(nil, provider: provider)
         try Self.withDatabase(at: activityDatabaseURL) { db in
-            try Self.transaction(db) {
-                let q = try Self.prepare(db, "UPDATE token_usage SET account=? WHERE provider=? AND source=? AND lane='native' AND account=?")
-                defer { sqlite3_finalize(q) }
-                for (source, account) in owners {
-                    sqlite3_reset(q)
-                    Self.bind(try Self.accountKey(account, provider: provider), to: q, at: 1)
-                    Self.bind(provider, to: q, at: 2)
-                    Self.bind(source, to: q, at: 3)
-                    Self.bind(shared, to: q, at: 4)
-                    guard sqlite3_step(q) == SQLITE_DONE else { throw Self.databaseError(db, "Could not assign token source") }
-                }
-            }
+            try Self.transaction(db) { try Self.assignTokenSources(db, provider: provider, owners) }
+        }
+    }
+
+    static func assignTokenSources(_ db: OpaquePointer, provider: String, _ owners: [String: String]) throws {
+        guard !owners.isEmpty else { return }
+        let shared = try accountKey(nil, provider: provider)
+        let q = try prepare(db, "UPDATE token_usage SET account=? WHERE provider=? AND source=? AND lane='native' AND account=?")
+        defer { sqlite3_finalize(q) }
+        for (source, account) in owners {
+            sqlite3_reset(q)
+            bind(try accountKey(account, provider: provider), to: q, at: 1)
+            bind(provider, to: q, at: 2)
+            bind(source, to: q, at: 3)
+            bind(shared, to: q, at: 4)
+            guard sqlite3_step(q) == SQLITE_DONE else { throw databaseError(db, "Could not assign token source") }
         }
     }
 

@@ -57,6 +57,15 @@ public struct CachedCodexAccountUsage: Sendable, Equatable {
     public let failureMessage: String?
     public let failureAt: Date?
     public let isStale: Bool
+
+    public func withoutHistory() -> Self {
+        guard let snapshot, !snapshot.dailyUsage.isEmpty || snapshot.charts != nil else { return self }
+        let compact = CodexAccountUsageSnapshot(account: snapshot.account,
+            requiresOpenAIAuthentication: snapshot.requiresOpenAIAuthentication, rateLimits: snapshot.rateLimits,
+            usage: snapshot.usage, dailyUsage: [], fetchedAt: snapshot.fetchedAt, extras: snapshot.extras)
+        return .init(accountID: accountID, snapshot: compact, fetchedAt: fetchedAt, lastAttemptAt: lastAttemptAt,
+                     failure: failure, failureMessage: failureMessage, failureAt: failureAt, isStale: isStale)
+    }
 }
 
 public struct CleanupUsageSample: Identifiable, Sendable, Equatable {

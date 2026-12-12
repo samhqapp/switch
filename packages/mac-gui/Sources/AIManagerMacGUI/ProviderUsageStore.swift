@@ -172,12 +172,46 @@ enum UsageRefreshSource: Hashable, Sendable {
   }
 }
 
+enum MenuBarTokenPeriod: String, CaseIterable, Identifiable, Sendable {
+  case sinceReset, today, yesterday, weekly, monthly, yearly
+  var id: Self { self }
+
+  func tokens(in rows: [CodexDailyUsageSnapshot], usage: CodexAccountUsageSnapshot?, now: Date = Date()) -> Int64 {
+    guard self == .sinceReset else {
+      let period = CodexTokenPeriod(rawValue: rawValue) ?? .weekly
+      return period.tokens(in: rows, endingAt: now)
+    }
+    let bucket = usage?.rateLimits?.defaultBucket
+    let windows = [bucket?.primary, bucket?.secondary].compactMap { $0 }
+    guard let weekly = windows.filter({ ($0.windowDurationMinutes ?? 0) >= 10_080 })
+      .max(by: { ($0.windowDurationMinutes ?? 0) < ($1.windowDurationMinutes ?? 0) }),
+      let reset = weekly.resetsAt,
+      let minutes = weekly.windowDurationMinutes,
+      minutes > 0
+    else { return CodexTokenPeriod.weekly.tokens(in: rows, endingAt: now) }
+    let start = reset.addingTimeInterval(-TimeInterval(minutes) * 60)
+    return CodexTokenPeriod.tokens(in: rows, from: start, through: now)
+  }
+}
+
 /// Last known usage and refresh state for one saved account.
 struct ProviderUsageState: Equatable, Sendable {
   var usage: ProviderUsage?
   var codexSnapshot: CodexAccountUsageSnapshot?
   var codexCache: CachedCodexAccountUsage?
   var retainedDaily: [CodexDailyUsageSnapshot]?
+  var menuTotals: [MenuBarTokenPeriod: Int64] = [:]
+
+  mutating func releaseHistory(now: Date = Date()) {
+    guard let rows = retainedDaily else { return }
+    menuTotals = rows.isEmpty ? [:] : Dictionary(uniqueKeysWithValues: MenuBarTokenPeriod.allCases.map {
+      ($0, $0.tokens(in: rows, usage: codexSnapshot, now: now))
+    })
+    retainedDaily = nil
+    let current = codexSnapshot == codexCache?.snapshot
+    codexCache = codexCache?.withoutHistory()
+    if current { codexSnapshot = codexCache?.snapshot }
+  }
   var error: String?
   /// The provider error behind `error`, so the cadence can honor a rate limit's retry time.
   var providerError: ProviderError?

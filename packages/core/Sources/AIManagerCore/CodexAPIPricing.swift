@@ -124,8 +124,6 @@ public actor CodexAPIPricingResolver {
     private let cacheURL: URL
     private let now: @Sendable () -> Date
     private let fetch: Fetch
-    /// Prices already read from the cache file; a new modification date or size clears them.
-    private var memo: (signature: PricingCatalogCache.Signature, prices: [String: CodexAPIPrice?])?
 
     public init(
         cacheURL: URL,
@@ -147,30 +145,20 @@ public actor CodexAPIPricingResolver {
     public func price(for model: String) async throws -> CodexAPIPrice? {
         let signature = PricingCatalogCache.signature(cacheURL)
         if let signature, now().timeIntervalSince(signature.modified) < Self.cacheTTL,
-           let price = cachedPrice(model, signature: signature) {
+           let price = PricingCatalogCache.catalog(at: cacheURL)?.codexPrice(model) {
             return price
         }
         do {
             let data = try await fetch(Self.catalogURL)
-            guard let price = Self.price(in: data, model: model) else { return CodexRequestPricing.listPrice(model) }
-            try? store(data)
+            let catalog = PricingCatalog(data)
+            guard let price = catalog.codexPrice(model) else { return CodexRequestPricing.listPrice(model) }
+            if (try? store(data)) != nil { PricingCatalogCache.remember(catalog, at: cacheURL) }
             return price
         } catch {
-            if let signature, let price = cachedPrice(model, signature: signature) { return price }
+            if let price = PricingCatalogCache.catalog(at: cacheURL)?.codexPrice(model) { return price }
             if let price = CodexRequestPricing.listPrice(model) { return price }
             throw error
         }
-    }
-
-    /// Parses the 5 MB cache file at most once per model and file version.
-    private func cachedPrice(_ model: String, signature: PricingCatalogCache.Signature) -> CodexAPIPrice? {
-        if memo?.signature != signature { memo = (signature, [:]) }
-        if let hit = memo?.prices[model] { return hit }
-        let price = (try? Data(contentsOf: cacheURL, options: [.mappedIfSafe])).flatMap {
-            Self.price(in: $0, model: model)
-        }
-        memo?.prices[model] = .some(price)
-        return price
     }
 
     public nonisolated static func configuredModel(in data: Data) -> String? {
@@ -188,35 +176,6 @@ public actor CodexAPIPricingResolver {
             return model.isEmpty ? nil : model
         }
         return nil
-    }
-
-    private nonisolated static func price(in data: Data, model: String) -> CodexAPIPrice? {
-        guard !model.isEmpty, data.count <= 32 * 1_024 * 1_024,
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
-        let candidates = [model, "openai/\(model)"] + root.keys.filter {
-            $0.hasSuffix("/\(model)")
-                && (root[$0] as? [String: Any])?["litellm_provider"] as? String == "openai"
-        }
-        for key in candidates {
-            guard let raw = root[key] as? [String: Any],
-                  let input = finitePositive(raw["input_cost_per_token"]),
-                  let output = finitePositive(raw["output_cost_per_token"]) else { continue }
-            let cached = finitePositive(raw["cache_read_input_token_cost"])
-            return CodexAPIPrice(
-                model: model,
-                inputPerMillion: input * 1_000_000,
-                cachedInputPerMillion: cached.map { $0 * 1_000_000 },
-                outputPerMillion: output * 1_000_000)
-        }
-        return nil
-    }
-
-    private nonisolated static func finitePositive(_ value: Any?) -> Double? {
-        guard let number = value as? NSNumber else { return nil }
-        let result = number.doubleValue
-        return result.isFinite && result > 0 ? result : nil
     }
 
     private func store(_ data: Data) throws {

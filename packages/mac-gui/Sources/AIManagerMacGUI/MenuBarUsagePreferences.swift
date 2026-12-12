@@ -157,17 +157,8 @@ enum UsagePercentagePreferences {
   }
 }
 
-enum MenuBarTokenPeriod: String, CaseIterable, Identifiable, Sendable {
+extension MenuBarTokenPeriod {
   static let preferenceKey = "menuBarTokenPeriod"
-
-  case sinceReset
-  case today
-  case yesterday
-  case weekly
-  case monthly
-  case yearly
-
-  var id: Self { self }
 
   var label: String {
     switch self {
@@ -195,24 +186,4 @@ enum MenuBarTokenPeriod: String, CaseIterable, Identifiable, Sendable {
     defaults.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .sinceReset
   }
 
-  func tokens(
-    in rows: [CodexDailyUsageSnapshot],
-    usage: CodexAccountUsageSnapshot?,
-    now: Date = Date()
-  ) -> Int64 {
-    guard self == .sinceReset else {
-      let period = CodexTokenPeriod(rawValue: rawValue) ?? .weekly
-      return period.tokens(in: rows, endingAt: now)
-    }
-    let bucket = usage?.rateLimits?.defaultBucket
-    let windows = [bucket?.primary, bucket?.secondary].compactMap { $0 }
-    guard let weekly = windows.filter({ ($0.windowDurationMinutes ?? 0) >= 10_080 })
-      .max(by: { ($0.windowDurationMinutes ?? 0) < ($1.windowDurationMinutes ?? 0) }),
-      let reset = weekly.resetsAt,
-      let minutes = weekly.windowDurationMinutes,
-      minutes > 0
-    else { return CodexTokenPeriod.weekly.tokens(in: rows, endingAt: now) }
-    let start = reset.addingTimeInterval(-TimeInterval(minutes) * 60)
-    return CodexTokenPeriod.tokens(in: rows, from: start, through: now)
-  }
 }
