@@ -74,6 +74,37 @@ private struct TerminalMainActionResult {
 
 @main
 struct AIManagerCLI {
+    /// Private requests from the bundled app. Only derived usage crosses the pipe.
+    private static func readWindowUsage(_ arguments: [String], paths: ManagerPaths) async throws -> Data {
+        let manager = try AccountManager(paths: paths)
+        let ledger = try await manager.usageHistoryCache()
+        let pricing = ClaudePricingSource(cacheURL: paths.applicationSupport.appending(path: "cache/model-pricing.json"))
+        let rates = paths.isolationRoot == nil ? pricing.loader() : nil
+        let history = UsageHistory(sources: .init(ledger: ledger, pricing: rates))
+        let encoder = JSONEncoder()
+        switch (arguments.first, arguments.count) {
+        case ("_window-overview", 1):
+            return try encoder.encode(await history.snapshot(ingest: false))
+        case ("_window-day", 2):
+            return try encoder.encode(await history.daySessions(day: arguments[1]))
+        case ("_window-activity", 1):
+            return try encoder.encode(await UsageHistory.activityDays(ledger: ledger, days: 366, pricing: rates))
+        case ("_window-claude", 1):
+            let sources = UsageHistorySourceList.make(paths: paths, accounts: try await manager.status().accounts,
+                historyAccounts: [], ledger: ledger, providerUsage: [:], pricing: rates)
+            guard let scanner = sources.claude else { throw CocoaError(.fileReadNoPermission) }
+            await scanner.setProfileHomes(Array(sources.claudeHomes.values))
+            return try encoder.encode(await scanner.daily(days: 30))
+        case ("_window-droid", 1):
+            guard paths.isolationRoot == nil else { throw CocoaError(.fileReadNoPermission) }
+            let daily = await UsageHistorySourceList.droidDaily(scanner: DroidSessionScanner(),
+                sessions: DroidUsage.sessionsFolder(droidHome: paths.droidHome), pricing: pricing, days: 30, now: Date())
+            return try encoder.encode(daily)
+        default:
+            throw CocoaError(.fileReadUnknown)
+        }
+    }
+
     static func main() async {
         do {
             let command = try CommandLineInput(Array(CommandLine.arguments.dropFirst()))
@@ -84,6 +115,11 @@ struct AIManagerCLI {
             if ["version", "--version", "-V"].contains(command.command) {
                 if command.json { await output(["version": AIManagerBuildInfo.version], json: true) }
                 else { print("Switch \(AIManagerBuildInfo.version)") }
+                return
+            }
+            if command.command.hasPrefix("_window-") {
+                let result = try await readWindowUsage(Array(CommandLine.arguments.dropFirst()), paths: command.paths)
+                try FileHandle.standardOutput.write(contentsOf: result)
                 return
             }
             if CommandLine.arguments.dropFirst().elementsEqual(["_scan-history"]) {

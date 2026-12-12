@@ -82,7 +82,7 @@ public struct UsageHistoryPoint: Codable, Equatable, Sendable {
 }
 
 /// One thread, log, or session with usage on one UTC day.
-public struct UsageDaySession: Identifiable, Sendable, Equatable {
+public struct UsageDaySession: Identifiable, Sendable, Equatable, Codable {
     public let id: String
     /// Provider id, such as `codex`, `claude-code`, `grok-build`.
     public let service: String
@@ -113,7 +113,7 @@ public struct UsageDaySession: Identifiable, Sendable, Equatable {
 /// Tokens in one 15-minute slot, for the Today view. Only sources with event times have slots:
 /// Codex, Claude Code, and Grok Build transcripts. Codex account totals, Droid, and provider charts
 /// keep daily numbers only.
-public struct UsageSlotPoint: Equatable, Sendable {
+public struct UsageSlotPoint: Equatable, Sendable, Codable {
     /// Seconds since 1970 divided by 900.
     public var quarter: Int64
     /// The slot's usage; `day` is the slot's UTC day.
@@ -193,7 +193,7 @@ public struct UsageSummary: Codable, Equatable, Sendable {
     public let totals: UsageTotals
 }
 
-public struct UsageHistorySnapshot: Sendable {
+public struct UsageHistorySnapshot: Sendable, Codable {
     public let points: [UsageHistoryPoint]
     /// Today in UTC.
     public let today: String
@@ -442,6 +442,12 @@ public actor UsageHistory {
 
     public func updateSources(_ sources: UsageHistorySources) {
         self.sources = sources
+    }
+
+    /// Persist the window's latest provider charts before a separate process reads the ledger.
+    public func retainCharts() async throws {
+        guard let ledger = sources.ledger else { throw CocoaError(.fileReadUnknown) }
+        try await ledger.retainHistoryPoints(Self.retainedChartPoints(sources.charts, fetchedAt: .distantPast))
     }
 
     /// The last 365 UTC days. Unchanged logs are served from caches, so a repeat call reads only

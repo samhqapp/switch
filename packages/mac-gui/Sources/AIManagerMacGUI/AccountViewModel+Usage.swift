@@ -4,6 +4,12 @@ import AIManagerCore
 import SwitchAppModel
 
 extension AccountViewModel {
+    private var historyHelper: URL? {
+        // An isolated home must never start a process against the user's real data.
+        guard paths.isolationRoot == nil, Bundle.main.bundleURL.pathExtension == "app" else { return nil }
+        return Bundle.main.bundleURL.appending(path: "Contents/Helpers/ai-manager")
+    }
+
     func history(for account: AccountRecord) -> HistorySummary {
         accountHistory[account.id] ?? HistorySummary()
     }
@@ -70,6 +76,9 @@ extension AccountViewModel {
             await runProviderUsage(due, automatic: true)
         }
         await codex
+        if !isMainWindowOpen {
+            DispatchQueue.global(qos: .utility).async { malloc_zone_pressure_relief(nil, 0) }
+        }
     }
 
     private func refreshDueCodexUsage(enabled: Bool, onCadence: Bool) async {
@@ -245,8 +254,12 @@ extension AccountViewModel {
         defer { isClaudeActivityLoading = false }
         await scanner.setProfileHomes(Array(UsageHistory.claudeProfileHomes(accounts: status?.accounts ?? []).values))
         let generation = windowGeneration
-        let summary = try? await Task.detached(priority: .utility) {
-            try await ClaudeActivity.compute(scanner: scanner)
+        let summary = try? await Task.detached(priority: .utility) { [historyHelper] in
+            if let historyHelper {
+                let days: [ClaudeDailyCost] = try await Self.readUsage(historyHelper, ["_window-claude"])
+                return ClaudeActivity.summarize(days, now: Date())
+            }
+            return try await ClaudeActivity.compute(scanner: scanner)
         }.value
         guard generation == windowGeneration else { return }
         if let summary { claudeActivity = summary }  // a failed scan keeps the last good numbers
@@ -267,10 +280,14 @@ extension AccountViewModel {
         let sessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         let scanner = droidScanner
         let generation = windowGeneration
-        let summary = await Task.detached(priority: .utility) {
-            await ClaudeActivity.computeDroid(scanner: scanner, sessions: sessions, pricing: pricing)
+        let summary = try? await Task.detached(priority: .utility) { [historyHelper] in
+            if let historyHelper {
+                let days: [ClaudeDailyCost] = try await Self.readUsage(historyHelper, ["_window-droid"])
+                return ClaudeActivity.summarize(days, now: Date(), chartID: "droid-daily")
+            }
+            return await ClaudeActivity.computeDroid(scanner: scanner, sessions: sessions, pricing: pricing)
         }.value
-        if generation == windowGeneration { droidActivity = summary }
+        if generation == windowGeneration, let summary { droidActivity = summary }
     }
 
     /// Reads every other provider's last 30 days from the token_usage ledger off the main actor, at
@@ -288,8 +305,12 @@ extension AccountViewModel {
         guard let ledger = usageCache else { return }
         let pricing = claudePricing?.loader()
         let generation = windowGeneration
-        let summaries = try? await Task.detached(priority: .utility) {
-            try await ClaudeActivity.computeLedger(ledger: ledger, pricing: pricing)
+        let summaries = try? await Task.detached(priority: .utility) { [historyHelper] in
+            if let historyHelper {
+                let points: [UsageHistoryPoint] = try await Self.readUsage(historyHelper, ["_window-activity"])
+                return ClaudeActivity.summarize(ledger: points, now: Date())
+            }
+            return try await ClaudeActivity.computeLedger(ledger: ledger, pricing: pricing)
         }.value
         guard generation == windowGeneration, let summaries else { return }  // a failed read keeps the last numbers
         tokenActivity = summaries
@@ -367,18 +388,19 @@ extension AccountViewModel {
             return
         }
         if let loadedAt = usageHistoryLoadedAt, Date().timeIntervalSince(loadedAt) < maxAge { return }
+        let generation = windowGeneration
         isUsageHistoryLoading = true
         defer {
             isUsageHistoryLoading = false
-            if needsUsageHistoryReload {
+            if needsUsageHistoryReload || (generation != windowGeneration && isMainWindowOpen) {
                 needsUsageHistoryReload = false
                 Task { await self.loadUsageHistory(maxAge: 0) }
             }
         }
-        let generation = windowGeneration
         let failures = await ingestTokenUsage()
         guard generation == windowGeneration else { return }
         await prepareUsageCache()
+        guard generation == windowGeneration else { return }
         let charts = UsageHistorySourceList.charts(accounts: status?.accounts ?? [], providerUsage: providerUsage.compactMapValues(\.usage))
         let sources = UsageHistorySources(ledger: usageCache, charts: charts, pricing: claudePricing?.loader())
         let engine: UsageHistory
@@ -388,7 +410,23 @@ extension AccountViewModel {
         } else {
             engine = UsageHistory(sources: sources)
         }
-        let snapshot = await engine.snapshot(nativeFailures: failures)
+        let snapshot: UsageHistorySnapshot
+        if let historyHelper {
+            var unavailable = failures
+            do { try await engine.retainCharts() } catch { unavailable.append("provider-charts") }
+            do {
+                let read: UsageHistorySnapshot = try await Self.readUsage(historyHelper, ["_window-overview"])
+                snapshot = .init(points: read.points, today: read.today,
+                                 unavailableSources: unavailable + read.unavailableSources, slots: read.slots)
+            } catch {
+                // A helper failure must not erase the last usable chart.
+                guard generation == windowGeneration, usageHistory == nil else { return }
+                snapshot = .init(points: [], today: ClaudeActivitySummary.dayName(Date()),
+                                 unavailableSources: unavailable + ["ledger"])
+            }
+        } else {
+            snapshot = await engine.snapshot(nativeFailures: failures)
+        }
         // Closed meanwhile: drop the result. Otherwise publish everything in one main-actor turn.
         guard generation == windowGeneration else { return }
         usageHistory = snapshot
@@ -412,14 +450,13 @@ extension AccountViewModel {
     func ingestTokenUsage() async -> [String] {
         if let tokenIngest { return await tokenIngest.value }
         guard let manager, hasLoaded else { return ["native-history"] }
-        let task = Task.detached(priority: .utility) { [paths] () -> [String] in
+        let task = Task.detached(priority: .utility) { [paths, historyHelper] () -> [String] in
             do {
-                // Injected homes and unbundled builds must never launch a helper against the live home.
-                if paths.isolationRoot != nil || Bundle.main.bundleURL.pathExtension != "app" {
+                guard let historyHelper else {
                     defer { malloc_zone_pressure_relief(nil, 0) }
                     return try await UsageHistorySourceList.scan(paths: paths, manager: manager)
                 }
-                return try await Self.runHistoryHelper(Bundle.main.bundleURL.appending(path: "Contents/Helpers/ai-manager"))
+                return try await Self.runHistoryHelper(historyHelper)
             } catch {
                 EventLog.shared(directory: paths.applicationSupport.appending(path: "logs"))
                     .record(.warn, area: "history", event: "scan_failed", dedupe: true)
@@ -433,30 +470,47 @@ extension AccountViewModel {
     }
 
     nonisolated static func runHistoryHelper(_ executable: URL) async throws -> [String] {
+        try await readUsage(executable, ["_scan-history"])
+    }
+
+    // Serialize the scanner and readers so overlapping page loads cannot multiply the peak.
+    private nonisolated static let historyQueue = DispatchQueue(label: "Switch.history", qos: .utility)
+
+    nonisolated static func readUsage<Value: Decodable & Sendable>(_ executable: URL, _ arguments: [String]) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            historyQueue.async {
+                let result = autoreleasepool {
+                    Result { try JSONDecoder().decode(Value.self, from: usageData(executable, arguments)) }
+                }
+                malloc_zone_pressure_relief(nil, 0)
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    private nonisolated static func usageData(_ executable: URL, _ arguments: [String]) throws -> Data {
         let process = Process(), output = Pipe()
         process.executableURL = executable
-        process.arguments = ["_scan-history"]
+        process.arguments = arguments
         process.qualityOfService = .utility
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardOutput = output
         try process.run()
         let watchdog = Task {
-            try await Task.sleep(for: .seconds(600))
+            do { try await Task.sleep(for: .seconds(600)) } catch { return }
             if process.isRunning { process.terminate() }
-            try await Task.sleep(for: .seconds(2))
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
-        defer { watchdog.cancel() }
-        await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .utility).async {
-                process.waitUntilExit()
-                done.resume()
-            }
+        defer {
+            watchdog.cancel()
+            if process.isRunning { process.terminate() }
         }
+        let data = try output.fileHandleForReading.readToEnd() ?? Data()
+        process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
-        let data = try output.fileHandleForReading.read(upToCount: 4096) ?? Data()
-        return try JSONDecoder().decode([String].self, from: data)
+        return data
     }
 
     /// What the Overview day sheet needs for one UTC day, read off the main actor: the day's history
@@ -467,9 +521,13 @@ extension AccountViewModel {
         #endif
         let points = usageHistory?.points
         let engine = usageEngine
-        return await Task.detached(priority: .userInitiated) {
+        return await Task.detached(priority: .userInitiated) { [historyHelper] in
             let dayPoints = (points ?? []).filter { $0.day == day }
             guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
+            if let historyHelper {
+                let sessions: [UsageDaySession]? = try? await Self.readUsage(historyHelper, ["_window-day", day])
+                return OverviewDayInput(points: dayPoints, sessions: sessions)
+            }
             return OverviewDayInput(points: dayPoints, sessions: await engine.daySessions(day: day))
         }.value
     }

@@ -3,6 +3,27 @@ import XCTest
 @testable import AIManagerMacGUI
 
 final class WindowStateTests: XCTestCase {
+    func testBackgroundStartSuppressesWindowEvenIfAlreadyActive() {
+        for active in [false, true] {
+            XCTAssertEqual(AIManagerLaunchContext.mainWindow(arguments: ["Switch", "--background"],
+                                                            event: nil, isActive: active), .none)
+        }
+    }
+
+    func testHistoryHelperDrainsResultsLargerThanAPipe() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appending(path: "fixture")
+        let expected = Array(repeating: "large-result", count: 12_000)
+        try JSONEncoder().encode(expected).write(to: helper.appendingPathExtension("json"))
+        try "#!/bin/sh\nexec /bin/cat \"$0.json\"\n"
+            .write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let result = try await AccountViewModel.runHistoryHelper(helper)
+        XCTAssertEqual(result.count, expected.count)
+    }
+
     @MainActor private func model() throws -> (AccountViewModel, URL) {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),
