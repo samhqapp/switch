@@ -74,9 +74,14 @@ private struct TerminalMainActionResult {
 
 @main
 struct AIManagerCLI {
-    /// Private requests from the bundled app. Only derived usage crosses the pipe.
-    private static func readWindowUsage(_ arguments: [String], paths: ManagerPaths) async throws -> Data {
+    /// Private requests from the bundled app. Resolve tool IDs against the same homes as the CLI.
+    private static func readWindowData(_ arguments: [String], input: CommandLineInput) async throws -> Data {
+        let paths = input.paths
         let manager = try AccountManager(paths: paths)
+        if arguments.first == "_window-cleanup", arguments.count == 2 {
+            let source = try await MaintenanceCommands.source(arguments[1], input: input, manager: manager)
+            return try JSONEncoder().encode(AccountManager.scanCleanup(source))
+        }
         let ledger = try await manager.usageHistoryCache()
         let pricing = ClaudePricingSource(cacheURL: paths.applicationSupport.appending(path: "cache/model-pricing.json"))
         let rates = paths.isolationRoot == nil ? pricing.loader() : nil
@@ -118,7 +123,7 @@ struct AIManagerCLI {
                 return
             }
             if command.command.hasPrefix("_window-") {
-                let result = try await readWindowUsage(Array(CommandLine.arguments.dropFirst()), paths: command.paths)
+                let result = try await readWindowData(Array(CommandLine.arguments.dropFirst()), input: command)
                 try FileHandle.standardOutput.write(contentsOf: result)
                 return
             }

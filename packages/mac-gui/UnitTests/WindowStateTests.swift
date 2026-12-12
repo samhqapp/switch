@@ -24,6 +24,20 @@ final class WindowStateTests: XCTestCase {
         XCTAssertEqual(result.count, expected.count)
     }
 
+    @MainActor func testReleasedWindowSkipsQueuedReadersAndReopens() async throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reads = model.windowReads
+        model.mainWindowClosed(after: .zero)
+        await model.windowRelease?.value
+        do {
+            let _: [String] = try await AccountViewModel.readUsage(URL(fileURLWithPath: "/usr/bin/false"), [], reads)
+            XCTFail("A released window must discard a queued request before starting the helper")
+        } catch is CancellationError {}
+        model.mainWindowOpened()
+        XCTAssertFalse(model.windowReads.isCancelled)
+    }
+
     @MainActor private func model() throws -> (AccountViewModel, URL) {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),

@@ -156,7 +156,7 @@ enum MaintenanceCommands {
         return CleanupSources.make(paths: input.paths, accounts: status.accounts).filter { !$0.isClaudeProfile }
     }
 
-    private static func source(_ id: String?, input: CommandLineInput, manager: AccountManager) async throws -> CleanupSource {
+    static func source(_ id: String?, input: CommandLineInput, manager: AccountManager) async throws -> CleanupSource {
         guard let id, let source = try await sources(input, manager: manager).first(where: { $0.id == id }) else {
             throw CLIError.message("Unknown source. Run ai-manager cleanup sources.")
         }

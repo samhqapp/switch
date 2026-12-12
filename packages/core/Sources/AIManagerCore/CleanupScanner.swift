@@ -112,8 +112,8 @@ public enum CleanupSources {
     }
 }
 
-public struct CleanupCategory: Identifiable, Sendable {
-    public enum Risk: String, Sendable { case safe, caution }
+public struct CleanupCategory: Identifiable, Codable, Sendable {
+    public enum Risk: String, Codable, Sendable { case safe, caution }
     public let id: String
     public let title: String
     public let detail: String
@@ -135,7 +135,7 @@ public struct CleanupScanProgress: Codable, Equatable, Sendable {
     public var bytes: Int64
 }
 
-public struct CleanupScan: Sendable {
+public struct CleanupScan: Codable, Sendable {
     public let sourceID: String
     public let categories: [CleanupCategory]
     /// Everything the page lists, protected items included. Rewrites are not counted: they shrink files already counted.

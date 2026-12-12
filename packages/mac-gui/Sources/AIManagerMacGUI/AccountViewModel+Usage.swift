@@ -4,7 +4,7 @@ import AIManagerCore
 import SwitchAppModel
 
 extension AccountViewModel {
-    private var historyHelper: URL? {
+    var historyHelper: URL? {
         // An isolated home must never start a process against the user's real data.
         guard paths.isolationRoot == nil, Bundle.main.bundleURL.pathExtension == "app" else { return nil }
         return Bundle.main.bundleURL.appending(path: "Contents/Helpers/ai-manager")
@@ -250,13 +250,13 @@ extension AccountViewModel {
               status?.accounts.contains(where: { $0.identity.providerID == .claudeCode }) == true,
               ClaudeActivity.isDue(computedAt: claudeActivity?.computedAt, force: force)
         else { return }
+        let generation = windowGeneration, reads = windowReads
         isClaudeActivityLoading = true
-        defer { isClaudeActivityLoading = false }
+        defer { if generation == windowGeneration { isClaudeActivityLoading = false } }
         await scanner.setProfileHomes(Array(UsageHistory.claudeProfileHomes(accounts: status?.accounts ?? []).values))
-        let generation = windowGeneration
         let summary = try? await Task.detached(priority: .utility) { [historyHelper] in
             if let historyHelper {
-                let days: [ClaudeDailyCost] = try await Self.readUsage(historyHelper, ["_window-claude"])
+                let days: [ClaudeDailyCost] = try await Self.readUsage(historyHelper, ["_window-claude"], reads)
                 return ClaudeActivity.summarize(days, now: Date())
             }
             return try await ClaudeActivity.compute(scanner: scanner)
@@ -275,14 +275,14 @@ extension AccountViewModel {
               status?.accounts.contains(where: { $0.identity.providerID == .droid }) == true,
               ClaudeActivity.isDue(computedAt: droidActivity?.computedAt, force: force)
         else { return }
+        let generation = windowGeneration, reads = windowReads
         isDroidActivityLoading = true
-        defer { isDroidActivityLoading = false }
+        defer { if generation == windowGeneration { isDroidActivityLoading = false } }
         let sessions = DroidUsage.sessionsFolder(droidHome: paths.droidHome)
         let scanner = droidScanner
-        let generation = windowGeneration
         let summary = try? await Task.detached(priority: .utility) { [historyHelper] in
             if let historyHelper {
-                let days: [ClaudeDailyCost] = try await Self.readUsage(historyHelper, ["_window-droid"])
+                let days: [ClaudeDailyCost] = try await Self.readUsage(historyHelper, ["_window-droid"], reads)
                 return ClaudeActivity.summarize(days, now: Date(), chartID: "droid-daily")
             }
             return await ClaudeActivity.computeDroid(scanner: scanner, sessions: sessions, pricing: pricing)
@@ -299,15 +299,15 @@ extension AccountViewModel {
         guard isMainWindowOpen, paths.isolationRoot == nil, manager != nil, !isTokenActivityLoading,
               ClaudeActivity.isDue(computedAt: tokenActivityAt, force: force)
         else { return }
+        let generation = windowGeneration, reads = windowReads
         isTokenActivityLoading = true
-        defer { isTokenActivityLoading = false }
+        defer { if generation == windowGeneration { isTokenActivityLoading = false } }
         await prepareUsageCache()
         guard let ledger = usageCache else { return }
         let pricing = claudePricing?.loader()
-        let generation = windowGeneration
         let summaries = try? await Task.detached(priority: .utility) { [historyHelper] in
             if let historyHelper {
-                let points: [UsageHistoryPoint] = try await Self.readUsage(historyHelper, ["_window-activity"])
+                let points: [UsageHistoryPoint] = try await Self.readUsage(historyHelper, ["_window-activity"], reads)
                 return ClaudeActivity.summarize(ledger: points, now: Date())
             }
             return try await ClaudeActivity.computeLedger(ledger: ledger, pricing: pricing)
@@ -358,6 +358,11 @@ extension AccountViewModel {
         windowLoad?.cancel()
         windowLoad = nil
         windowGeneration += 1
+        windowReads.cancel()
+        windowReads = Progress(totalUnitCount: 1)
+        isClaudeActivityLoading = false
+        isDroidActivityLoading = false
+        isTokenActivityLoading = false
         usageHistory = nil
         usageEngine = nil
         usageHistoryLoadedAt = nil
@@ -382,7 +387,7 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         if isDemo { return }
         #endif
-        guard manager != nil, hasLoaded else { return }
+        guard isMainWindowOpen, manager != nil, hasLoaded else { return }
         if isUsageHistoryLoading {
             if maxAge == 0 { needsUsageHistoryReload = true }
             return
@@ -415,7 +420,8 @@ extension AccountViewModel {
             var unavailable = failures
             do { try await engine.retainCharts() } catch { unavailable.append("provider-charts") }
             do {
-                let read: UsageHistorySnapshot = try await Self.readUsage(historyHelper, ["_window-overview"])
+                guard generation == windowGeneration else { return }
+                let read: UsageHistorySnapshot = try await Self.readUsage(historyHelper, ["_window-overview"], windowReads)
                 snapshot = .init(points: read.points, today: read.today,
                                  unavailableSources: unavailable + read.unavailableSources, slots: read.slots)
             } catch {
@@ -473,14 +479,25 @@ extension AccountViewModel {
         try await readUsage(executable, ["_scan-history"])
     }
 
-    // Serialize the scanner and readers so overlapping page loads cannot multiply the peak.
+    // Serialize page reads. The single shared ingest can run independently of a waiting day sheet.
     private nonisolated static let historyQueue = DispatchQueue(label: "Switch.history", qos: .utility)
 
-    nonisolated static func readUsage<Value: Decodable & Sendable>(_ executable: URL, _ arguments: [String]) async throws -> Value {
+    nonisolated static func readUsage<Value: Decodable & Sendable>(
+        _ executable: URL, _ arguments: [String], _ reads: Progress? = nil
+    ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            historyQueue.async {
+            let queue = reads == nil ? DispatchQueue.global(qos: .utility) : historyQueue
+            queue.async {
+                guard reads?.isCancelled != true else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 let result = autoreleasepool {
-                    Result { try JSONDecoder().decode(Value.self, from: usageData(executable, arguments)) }
+                    Result { () throws -> Value in
+                        let data = try usageData(executable, arguments)
+                        if reads?.isCancelled == true { throw CancellationError() }
+                        return try JSONDecoder().decode(Value.self, from: data)
+                    }
                 }
                 malloc_zone_pressure_relief(nil, 0)
                 continuation.resume(with: result)
@@ -521,11 +538,11 @@ extension AccountViewModel {
         #endif
         let points = usageHistory?.points
         let engine = usageEngine
-        return await Task.detached(priority: .userInitiated) { [historyHelper] in
+        return await Task.detached(priority: .userInitiated) { [historyHelper, windowReads] in
             let dayPoints = (points ?? []).filter { $0.day == day }
             guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
             if let historyHelper {
-                let sessions: [UsageDaySession]? = try? await Self.readUsage(historyHelper, ["_window-day", day])
+                let sessions: [UsageDaySession]? = try? await Self.readUsage(historyHelper, ["_window-day", day], windowReads)
                 return OverviewDayInput(points: dayPoints, sessions: sessions)
             }
             return OverviewDayInput(points: dayPoints, sessions: await engine.daySessions(day: day))

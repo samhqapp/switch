@@ -173,11 +173,12 @@ final class AccountViewModel: ObservableObject {
     var tokenIngest: Task<[String], Never>?
     /// Charts, the history engine and the log scans exist only while the main window is open.
     /// Headless callers (tests, the CLI checks) count as open; the app delegate says otherwise.
-    var isMainWindowOpen = true
+    @Published var isMainWindowOpen = true
     var windowRelease: Task<Void, Never>?
     var windowLoad: Task<Void, Never>?
     /// Bumped on release, so a load that was running drops its result instead of publishing it.
     var windowGeneration = 0
+    var windowReads = Progress(totalUnitCount: 1)
     #if AI_MANAGER_PREVIEW
     private(set) var scenario: Scenario?
     #endif

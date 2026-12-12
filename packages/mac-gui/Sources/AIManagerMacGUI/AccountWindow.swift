@@ -581,6 +581,10 @@ struct AIMAddAccountButton: View {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var preparingPage = false
+}
+
 /// Detached hosts keep their SwiftUI state without participating in layout, input, or accessibility.
 struct AIMVisitedPageHost: NSViewRepresentable {
   let page: AIManagerPage
@@ -633,7 +637,8 @@ struct AIMVisitedPageHost: NSViewRepresentable {
     // values a cached page sees while detached, which ran every view of the page again on each switch.
     let base = AIMEnvironmentBox(environment)
     container.show(page, inputs: inputs) { requested, active in
-      AnyView(content(requested).environment(\.self, environment).environment(\.aimHostedBase, base)
+      AnyView(content(requested).environment(\.preparingPage, !active)
+        .environment(\.self, environment).environment(\.aimHostedBase, base)
         .ignoresSafeArea()
         .disabled(!active).allowsHitTesting(active).accessibilityHidden(!active))
     }
