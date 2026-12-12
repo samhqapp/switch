@@ -2,6 +2,15 @@ import Foundation
 import AIManagerCore
 
 public enum UsageHistorySourceList {
+    public static func scan(paths: ManagerPaths, manager: AccountManager) async throws -> [String] {
+        let ledger = try await manager.usageHistoryCache()
+        let history = try await manager.usageHistoryAccounts()
+        let sources = make(paths: paths, accounts: try await manager.status().accounts,
+                           historyAccounts: history, ledger: ledger, providerUsage: [:])
+        await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
+        return await UsageHistory.scanNative(sources, into: ledger, now: Date())
+    }
+
     /// Overview and CLI history use the same roots, account ownership and chart exclusion rules.
     public static func make(paths: ManagerPaths, accounts: [AccountRecord], historyAccounts: [HistoricalUsageAccount],
                             ledger: CodexUsageStatisticsCache?, providerUsage: [UUID: ProviderUsage],
@@ -47,15 +56,22 @@ public enum UsageHistorySourceList {
             sources.pricing = rates
             sources.claude = claudeScanner ?? ClaudeCostScanner(
                 rootProvider: { ClaudeCostScanner.defaultRoots(environment: environment, home: paths.userHome) },
-                cacheURL: ClaudeCostScanner.cacheURL(in: support), pricing: rates)
-            sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)        }
+                cacheURL: ClaudeCostScanner.cacheURL(in: support),
+                legacyCacheURLs: [support.appending(path: "claude-cost-cache.json"),
+                                  support.appending(path: "cache/claude-history.json")], pricing: rates)
+            sources.claudeHomes = UsageHistory.claudeProfileHomes(accounts: accounts)
+        }
+        sources.charts = charts(accounts: accounts, providerUsage: providerUsage)
+        return sources
+    }
+
+    public static func charts(accounts: [AccountRecord], providerUsage: [UUID: ProviderUsage]) -> [ProviderChartSource] {
         let scanned: Set<ProviderID> = [.codex, .claudeCode, .grokBuild, .droid]
-        sources.charts = accounts.filter { !scanned.contains($0.identity.providerID) }.flatMap { account in
+        return accounts.filter { !scanned.contains($0.identity.providerID) }.flatMap { account in
             (providerUsage[account.id]?.charts ?? []).map {
                 ProviderChartSource(service: account.identity.providerID.rawValue,
                                     accountID: account.id.uuidString.lowercased(), chart: $0)
             }
         }
-        return sources
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import AIManagerCore
 import SwitchAppModel
 
@@ -341,6 +342,10 @@ extension AccountViewModel {
         tokenActivity = [:]
         tokenActivityAt = nil
         droidScanner = DroidSessionScanner()
+        Task.detached(priority: .background) { [claudeScanner] in
+            await claudeScanner?.releaseCachedRecords()
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     /// Reads the Overview history off the main actor. A snapshot younger than `maxAge` stays, so a
@@ -349,7 +354,7 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         if isDemo { return }
         #endif
-        guard let manager, hasLoaded else { return }
+        guard manager != nil, hasLoaded else { return }
         if isUsageHistoryLoading {
             if maxAge == 0 { needsUsageHistoryReload = true }
             return
@@ -364,22 +369,11 @@ extension AccountViewModel {
             }
         }
         let generation = windowGeneration
-        await tokenIngest?.value
+        let failures = await ingestTokenUsage()
+        guard generation == windowGeneration else { return }
         await prepareUsageCache()
-        let accounts = status?.accounts ?? []
-        let historyAccounts: [HistoricalUsageAccount]
-        do {
-            historyAccounts = try await manager.usageHistoryAccounts()
-        } catch {
-            usageError = "Usage history could not be loaded. \(error.localizedDescription)"
-            return
-        }
-        let usage = providerUsage.compactMapValues(\.usage)
-        let sources = await Task.detached(priority: .utility) { [paths, usageCache, claudeScanner, claudePricing] in
-            UsageHistorySourceList.make(paths: paths, accounts: accounts, historyAccounts: historyAccounts,
-                ledger: usageCache, providerUsage: usage, claudeScanner: claudeScanner, pricing: claudePricing?.loader())
-        }.value
-        await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
+        let charts = UsageHistorySourceList.charts(accounts: status?.accounts ?? [], providerUsage: providerUsage.compactMapValues(\.usage))
+        let sources = UsageHistorySources(ledger: usageCache, charts: charts, pricing: claudePricing?.loader())
         let engine: UsageHistory
         if let usageEngine {
             engine = usageEngine
@@ -387,7 +381,7 @@ extension AccountViewModel {
         } else {
             engine = UsageHistory(sources: sources)
         }
-        let snapshot = await Task.detached(priority: .utility) { await engine.snapshot() }.value
+        let snapshot = await engine.snapshot(nativeFailures: failures)
         // Closed meanwhile: drop the result. Otherwise publish everything in one main-actor turn.
         guard generation == windowGeneration else { return }
         usageHistory = snapshot
@@ -403,28 +397,59 @@ extension AccountViewModel {
         if isDemo { return }
         #endif
         while !Task.isCancelled {
-            await ingestTokenUsage()
+            if !isUsageHistoryLoading { _ = await ingestTokenUsage() }
             try? await Task.sleep(for: interval)
         }
     }
 
-    func ingestTokenUsage() async {
-        guard let manager, hasLoaded, !isUsageHistoryLoading, tokenIngest == nil else { return }
-        let task = Task { @MainActor in
-            await prepareUsageCache()
-            guard let usageCache, let historyAccounts = try? await manager.usageHistoryAccounts() else { return }
-            let accounts = status?.accounts ?? []
-            let usage = providerUsage.compactMapValues(\.usage)
-            await Task.detached(priority: .background) { [paths, claudeScanner, claudePricing] in
-                let sources = UsageHistorySourceList.make(paths: paths, accounts: accounts, historyAccounts: historyAccounts,
-                    ledger: usageCache, providerUsage: usage, claudeScanner: claudeScanner, pricing: claudePricing?.loader())
-                await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
-                try? await UsageHistory.ingestNative(sources, into: usageCache, now: Date())
-            }.value
+    func ingestTokenUsage() async -> [String] {
+        if let tokenIngest { return await tokenIngest.value }
+        guard let manager, hasLoaded else { return ["native-history"] }
+        let task = Task.detached(priority: .utility) { [paths] () -> [String] in
+            do {
+                // Injected homes and unbundled builds must never launch a helper against the live home.
+                if paths.isolationRoot != nil || Bundle.main.bundleURL.pathExtension != "app" {
+                    defer { malloc_zone_pressure_relief(nil, 0) }
+                    return try await UsageHistorySourceList.scan(paths: paths, manager: manager)
+                }
+                return try await Self.runHistoryHelper(Bundle.main.bundleURL.appending(path: "Contents/Helpers/ai-manager"))
+            } catch {
+                EventLog.shared(directory: paths.applicationSupport.appending(path: "logs"))
+                    .record(.warn, area: "history", event: "scan_failed", dedupe: true)
+                return ["native-history"]
+            }
         }
         tokenIngest = task
-        await task.value
+        let failures = await task.value
         tokenIngest = nil
+        return failures
+    }
+
+    nonisolated static func runHistoryHelper(_ executable: URL) async throws -> [String] {
+        let process = Process(), output = Pipe()
+        process.executableURL = executable
+        process.arguments = ["_scan-history"]
+        process.qualityOfService = .utility
+        process.standardInput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = output
+        try process.run()
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(600))
+            if process.isRunning { process.terminate() }
+            try await Task.sleep(for: .seconds(2))
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+        defer { watchdog.cancel() }
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .utility).async {
+                process.waitUntilExit()
+                done.resume()
+            }
+        }
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
+        let data = try output.fileHandleForReading.read(upToCount: 4096) ?? Data()
+        return try JSONDecoder().decode([String].self, from: data)
     }
 
     /// What the Overview day sheet needs for one UTC day, read off the main actor: the day's history

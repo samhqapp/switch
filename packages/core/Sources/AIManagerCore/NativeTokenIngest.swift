@@ -6,6 +6,13 @@ struct NativeTokenIngestError: LocalizedError {
 }
 
 extension UsageHistory {
+    /// The helper sends only failed source names. All successful updates stay in the ledger.
+    public static func scanNative(_ sources: UsageHistorySources, into ledger: CodexUsageStatisticsCache, now: Date) async -> [String] {
+        do { try await ingestNative(sources, into: ledger, now: now); return [] }
+        catch let error as NativeTokenIngestError { return error.providers }
+        catch { return ["native-history"] }
+    }
+
     /// Safe to run with the main window closed. Only source cursors and durable contributions are published.
     public static func ingestNative(_ sources: UsageHistorySources, into ledger: CodexUsageStatisticsCache, now: Date) async throws {
         var failed: [String] = []

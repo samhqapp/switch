@@ -506,6 +506,10 @@ public actor ClaudeCostScanner {
 
     private var records: [String: FileRecord] = [:]
     private var pendingWrites = Set<String>()
+    public func releaseCachedRecords() {
+        records = records.filter { pendingWrites.contains($0.key) }
+    }
+
     private var lastPruned: Double?
     private var lastScanDay: Int?
     private let rootProvider: @Sendable () -> [URL]

@@ -54,4 +54,21 @@ final class WindowStateTests: XCTestCase {
         XCTAssertNotNil(model.usageEngine)
         XCTAssertNotNil(model.claudeActivity)
     }
+
+    func testHistoryHelperRejectsMissingOrMalformedResults() async {
+        for path in ["/usr/bin/false", "/usr/bin/true", "/bin/echo"] {
+            do {
+                _ = try await AccountViewModel.runHistoryHelper(URL(fileURLWithPath: path))
+                XCTFail("The helper must succeed and return a JSON list of failed providers")
+            } catch {}
+        }
+    }
+
+    @MainActor func testOverviewJoinsBackgroundScan() async throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        model.tokenIngest = Task { ["droid"] }
+        let failures = await model.ingestTokenUsage()
+        XCTAssertEqual(failures, ["droid"])
+    }
 }

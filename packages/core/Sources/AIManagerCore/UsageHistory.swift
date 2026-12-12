@@ -446,7 +446,7 @@ public actor UsageHistory {
 
     /// The last 365 UTC days. Unchanged logs are served from caches, so a repeat call reads only
     /// stat data and the ledger. Run it off the main actor; a first call may parse logs.
-    public func snapshot(now: Date = Date(), ingest: Bool = true) async -> UsageHistorySnapshot {
+    public func snapshot(now: Date = Date(), ingest: Bool = true, nativeFailures: [String]? = nil) async -> UsageHistorySnapshot {
         let sources = self.sources
         let today = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)))
         let start = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)) - Self.windowDays + 1)
@@ -459,9 +459,8 @@ public actor UsageHistory {
             return UsageHistorySnapshot(points: [], today: today, unavailableSources: ["ledger"])
         }
         if ingest {
-            do { try await Self.ingestNative(sources, into: ledger, now: now) }
-            catch let error as NativeTokenIngestError { unavailable.append(contentsOf: error.providers) }
-            catch { unavailable.append("native-history") }
+            if let nativeFailures { unavailable = nativeFailures }
+            else { unavailable = await Self.scanNative(sources, into: ledger, now: now) }
             do { try await ledger.retainHistoryPoints(Self.retainedChartPoints(sources.charts, fetchedAt: .distantPast)) }
             catch { unavailable.append("provider-charts") }
         }

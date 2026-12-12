@@ -86,6 +86,11 @@ struct AIManagerCLI {
                 else { print("Switch \(AIManagerBuildInfo.version)") }
                 return
             }
+            if CommandLine.arguments.dropFirst().elementsEqual(["_scan-history"]) {
+                let failures = try await UsageHistorySourceList.scan(paths: command.paths, manager: AccountManager(paths: command.paths))
+                FileHandle.standardOutput.write(try JSONEncoder().encode(failures))
+                return
+            }
             let log = EventLog.shared(directory: command.paths.applicationSupport.appending(path: "logs", directoryHint: .isDirectory))
             if command.command == "logs" {
                 print(try logs(command, log: log))

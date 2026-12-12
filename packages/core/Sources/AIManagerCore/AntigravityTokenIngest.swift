@@ -113,6 +113,8 @@ public enum AntigravityTokenIngest {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))
         else { return [] }
+        let paths = Set(files.map(\.path))
+        logCache.lock.withLock { logCache.logs = logCache.logs.filter { paths.contains($0.key) } }
         var result: [ProcessLog] = []
         for file in files where file.pathExtension == "log" {
             guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,

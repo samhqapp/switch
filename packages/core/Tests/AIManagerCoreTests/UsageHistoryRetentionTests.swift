@@ -47,6 +47,16 @@ final class UsageHistoryRetentionTests: XCTestCase {
         XCTAssertEqual(zero.summary(period: .week, grouping: .account).totals.costUSD, 0)
     }
 
+    func testCompletedScanRetainsChartsAndFailuresWithoutScanningAgain() async throws {
+        let cache = try ledger()
+        var sources = UsageHistorySources(ledger: cache, charts: charts(42, cost: 1))
+        sources.ingestCodex = { _ in XCTFail("Overview must reuse the helper's pass") }
+        let snap = await UsageHistory(sources: sources).snapshot(now: now, nativeFailures: ["droid"])
+        XCTAssertEqual(snap.unavailableSources, ["droid"])
+        let stored = await UsageHistory(sources: .init(ledger: cache)).snapshot(now: now, ingest: false)
+        XCTAssertEqual(stored.summary(period: .week, grouping: .account).totals.tokens, 42)
+    }
+
     func testNativeHistorySurvivesSourceRemovalWithoutReattributionOrDoubleCounting() async throws {
         let cache = try ledger()
         try await cache.retainUsageAccounts([.init(id: accountA, providerID: .claudeCode)])
