@@ -55,30 +55,53 @@ public struct ModelRate: Codable, Equatable, Sendable {
     /// Reads LiteLLM `model_prices_and_context_window.json`. Entries need numeric input and
     /// output costs; per-token costs become per-million rates.
     public static func catalog(from data: Data) -> [String: ModelRate] {
+        PricingCatalog(data).rates
+    }
+}
+
+struct PricingCatalog: Sendable {
+    private(set) var rates: [String: ModelRate] = [:]
+    private var explicitReads = Set<String>()
+    private var openAI = [String]()
+
+    init(_ data: Data) {
         guard data.count <= 32 * 1_024 * 1_024,
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         func rate(_ entry: [String: Any], _ key: String) -> Double? {
             guard let number = entry[key] as? NSNumber, !JSON.isBoolean(entry[key]) else { return nil }
             let value = number.doubleValue * 1_000_000
             return value.isFinite && value >= 0 ? value : nil
         }
-        var rates: [String: ModelRate] = [:]
         for (name, value) in root {
             guard let entry = value as? [String: Any],
                   let input = rate(entry, "input_cost_per_token"),
                   let output = rate(entry, "output_cost_per_token") else { continue }
             let fast = ((entry["provider_specific_entry"] as? [String: Any])?["fast"] as? NSNumber)?.doubleValue
+            let read = rate(entry, "cache_read_input_token_cost")
+            if let read, read > 0 { explicitReads.insert(name) }
+            if entry["litellm_provider"] as? String == "openai" { openAI.append(name) }
             rates[name] = ModelRate(
                 input: input, output: output,
                 cacheWrite: rate(entry, "cache_creation_input_token_cost"),
-                cacheRead: rate(entry, "cache_read_input_token_cost"),
+                cacheRead: read,
                 inputAbove200k: rate(entry, "input_cost_per_token_above_200k_tokens"),
                 outputAbove200k: rate(entry, "output_cost_per_token_above_200k_tokens"),
                 cacheWriteAbove200k: rate(entry, "cache_creation_input_token_cost_above_200k_tokens"),
                 cacheReadAbove200k: rate(entry, "cache_read_input_token_cost_above_200k_tokens"),
                 fastMultiplier: fast.flatMap { $0 >= 1 && $0.isFinite ? $0 : nil } ?? 1)
         }
-        return rates
+    }
+
+    func codexPrice(_ model: String) -> CodexAPIPrice? {
+        guard !model.isEmpty else { return nil }
+        for key in [model, "openai/\(model)"] + openAI.filter({ $0.hasSuffix("/\(model)") }) {
+            guard let rate = rates[key], rate.inputPerMillion > 0, rate.outputPerMillion > 0 else { continue }
+            // Codex must not present Claude's inferred cache discount as a published price.
+            return .init(model: model, inputPerMillion: rate.inputPerMillion,
+                         cachedInputPerMillion: explicitReads.contains(key) ? rate.cacheReadPerMillion : nil,
+                         outputPerMillion: rate.outputPerMillion)
+        }
+        return nil
     }
 }
 
@@ -91,7 +114,7 @@ enum PricingCatalogCache {
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var entries: [String: (signature: Signature, rates: [String: ModelRate])] = [:]
+    nonisolated(unsafe) private static var entries: [String: (signature: Signature, catalog: PricingCatalog)] = [:]
 
     /// Read from the file system each time: `URL.resourceValues` can return cached values.
     static func signature(_ url: URL) -> Signature? {
@@ -102,18 +125,24 @@ enum PricingCatalogCache {
     }
 
     static func rates(at url: URL) -> [String: ModelRate]? {
-        guard let signature = signature(url) else { return nil }
-        if let hit = lock.withLock({ entries[url.path] }), hit.signature == signature { return hit.rates }
-        guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
-        let rates = ModelRate.catalog(from: data)
-        lock.withLock { entries[url.path] = (signature, rates) }
-        return rates
+        catalog(at: url)?.rates
+    }
+
+    static func catalog(at url: URL) -> PricingCatalog? {
+        lock.withLock {
+            guard let signature = signature(url) else { return nil }
+            if let hit = entries[url.path], hit.signature == signature { return hit.catalog }
+            guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
+            let catalog = PricingCatalog(data)
+            entries[url.path] = (signature, catalog)
+            return catalog
+        }
     }
 
     /// Seeds the cache after a fetch wrote the file, so no source parses it again.
-    static func remember(_ rates: [String: ModelRate], at url: URL) {
+    static func remember(_ catalog: PricingCatalog, at url: URL) {
         guard let signature = signature(url) else { return }
-        lock.withLock { entries[url.path] = (signature, rates) }
+        lock.withLock { entries[url.path] = (signature, catalog) }
     }
 }
 
@@ -234,12 +263,11 @@ public actor ClaudePricingSource {
         }
         do {
             let data = try await fetch(CodexAPIPricingResolver.catalogURL)
-            let parsed = ModelRate.catalog(from: data)
-            guard !parsed.isEmpty else { throw URLError(.cannotParseResponse) }
-            store(data)
-            PricingCatalogCache.remember(parsed, at: cacheURL)
+            let parsed = PricingCatalog(data)
+            guard !parsed.rates.isEmpty else { throw URLError(.cannotParseResponse) }
+            if store(data) { PricingCatalogCache.remember(parsed, at: cacheURL) }
             failedAt = nil
-            return remember(parsed, at: current)
+            return remember(parsed.rates, at: current)
         } catch {
             failedAt = current
             return loaded?.rates ?? PricingCatalogCache.rates(at: cacheURL) ?? [:]
@@ -256,12 +284,13 @@ public actor ClaudePricingSource {
         return rates
     }
 
-    private func store(_ data: Data) {
+    private func store(_ data: Data) -> Bool {
         try? FileManager.default.createDirectory(
             at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700])
-        guard (try? data.write(to: cacheURL, options: .atomic)) != nil else { return }
+        guard (try? data.write(to: cacheURL, options: .atomic)) != nil else { return false }
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheURL.path)
+        return true
     }
 }
 

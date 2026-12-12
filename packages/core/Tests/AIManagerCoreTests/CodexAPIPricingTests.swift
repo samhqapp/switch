@@ -15,7 +15,7 @@ final class CodexAPIPricingTests: XCTestCase {
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
-    func testSharedCatalogParsesAgainOnlyWhenFileChanges() throws {
+    func testSharedCatalogParsesAgainOnlyWhenFileChanges() async throws {
         let file = root.appending(path: "model-pricing.json")
         func write(_ input: String) throws {
             try Data(#"{"m":{"input_cost_per_token":\#(input),"output_cost_per_token":0.000002}}"#.utf8).write(to: file)
@@ -29,9 +29,15 @@ final class CodexAPIPricingTests: XCTestCase {
         try write("0.000003")
         try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: file.path)
         XCTAssertEqual(PricingCatalogCache.rates(at: file)?["m"]?.inputPerMillion, 1)
+        let resolver = CodexAPIPricingResolver(cacheURL: file, now: { stamp }, fetch: { _ in throw URLError(.badURL) })
+        let shared = try await resolver.price(for: "m")
+        XCTAssertEqual(shared?.inputPerMillion, 1)
+        XCTAssertNil(shared?.cachedInputPerMillion)
 
         try FileManager.default.setAttributes([.modificationDate: stamp.addingTimeInterval(60)], ofItemAtPath: file.path)
         XCTAssertEqual(PricingCatalogCache.rates(at: file)?["m"]?.inputPerMillion, 3)
+        let updated = try await resolver.price(for: "m")
+        XCTAssertEqual(updated?.inputPerMillion, 3)
     }
 
     func testPricingUsesConfiguredModelAndCachedCatalogOffline() async throws {
