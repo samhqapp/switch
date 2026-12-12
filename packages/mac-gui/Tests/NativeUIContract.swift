@@ -1023,7 +1023,7 @@ enum AIManagerNativeContract {
     expect(Set(SettingsCopy.notificationRows.map(\.key)).count == 4, "Notification toggles share a preference key")
     expect(SettingsCopy.claudeShell == "Use the selected Claude account in terminals"
       && SettingsCopy.claudeShellHelp
-        == "Adds one line to ~/.zshrc so a plain claude command uses the default Claude account. A backup is kept.",
+        == "Adds one line to ~/.zshrc (and fish) so a plain claude command uses the default Claude account, also in open terminals. A backup is kept.",
       "The Claude terminal setting copy changed")
     expect(SettingsCopy.checkProviderStatus == "Check provider status" && SettingsCopy.hideEmails == "Hide email addresses",
       "A Settings row title changed")

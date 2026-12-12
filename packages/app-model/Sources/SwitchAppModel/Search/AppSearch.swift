@@ -159,7 +159,7 @@ public enum SettingsCopy {
   public static let checkProviderStatusHelp = "Show a dot beside a provider that reports an incident."
   public static let claudeShell = "Use the selected Claude account in terminals"
   public static let claudeShellHelp =
-    "Adds one line to ~/.zshrc so a plain claude command uses the default Claude account. A backup is kept."
+    "Adds one line to ~/.zshrc (and fish) so a plain claude command uses the default Claude account, also in open terminals. A backup is kept."
   public static let autoSwitch = "Switch accounts automatically"
   public static let autoSwitchHelp = "Make the next account in your Accounts order the default when one runs out."
   public static let autoSwitchThreshold = "Switch when an account has"
