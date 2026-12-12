@@ -446,6 +446,29 @@ final class ClaudeSharedHistoryTests: XCTestCase {
         XCTAssertEqual(try text(zshrc).trimmingCharacters(in: .whitespacesAndNewlines), original)
     }
 
+    func testUseInstallsShellIntegrationUnlessTurnedOff() async throws {
+        let profiles = try makeProfiles(status: { spec in
+            let config = try XCTUnwrap(spec.environment["CLAUDE_CONFIG_DIR"])
+            let id = URL(fileURLWithPath: config).deletingLastPathComponent().lastPathComponent
+            return .init(loggedIn: true, email: "\(id)@example.test")
+        })
+        try write("export A=1\n", to: userHome.appending(path: ".zshrc"))
+        let one = try await profiles.checkLogin(try profiles.startLogin().session.id).account
+        let two = try await profiles.checkLogin(try profiles.startLogin().session.id).account
+        let first = try XCTUnwrap(one), second = try XCTUnwrap(two)
+        XCTAssertFalse(profiles.shellIntegrationInstalled())
+
+        _ = try profiles.makeDefault(first.id)
+        XCTAssertTrue(profiles.shellIntegrationInstalled())
+
+        try profiles.removeShellIntegration()
+        _ = try profiles.makeDefault(second.id)
+        XCTAssertFalse(profiles.shellIntegrationInstalled())
+
+        try profiles.installShellIntegration()
+        XCTAssertFalse(fileManager.fileExists(atPath: profiles.shellOffMarker.path))
+    }
+
     func testShellFunctionUsesActiveDirectoryOnlyWhenItExists() throws {
         let profiles = try makeProfiles()
         try profiles.installShellIntegration()
