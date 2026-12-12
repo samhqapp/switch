@@ -306,6 +306,8 @@ struct ClaudeCodeProfiles {
             try writeActive(id)
             index.defaultID = id
             try writeIndex(index)
+            // Without the shell function plain `claude` never reads `active`, so Use would change nothing.
+            if !shellIntegrationInstalled(), !CoreSupport.entryExists(shellOffMarker) { try? installShellIntegration() }
             return .init(accountID: id, backup: backup, previousAccountID: previous)
         }
     }
@@ -501,7 +503,7 @@ struct ClaudeCodeProfiles {
 
     static let strippedEnvironmentKeys = [
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_BASE_URL",
-        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
         "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
         "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_IDENTITY_TOKEN",
@@ -712,6 +714,8 @@ extension ClaudeCodeProfiles {
 
     private var activeFile: URL { paths.vaultRoot.appending(path: "claude/active") }
     var shellScript: URL { paths.vaultRoot.appending(path: "claude/claude.sh") }
+    /// Written when Settings turns the shell function off, so Use never puts it back.
+    var shellOffMarker: URL { paths.vaultRoot.appending(path: "claude/shell-off") }
     private static let beginMarker = "# >>> switch claude >>>"
     private static let endMarker = "# <<< switch claude <<<"
 
@@ -749,6 +753,7 @@ extension ClaudeCodeProfiles {
 
         """
         try CoreSupport.atomicWrite(Data(script.utf8), to: shellScript, fileManager: fileManager)
+        if CoreSupport.entryExists(shellOffMarker) { try fileManager.removeItem(at: shellOffMarker) }
         let block = "\(Self.beginMarker)\n[ -r \(quoted(shellScript.path)) ] && . \(quoted(shellScript.path))\n\(Self.endMarker)\n"
         for rc in shellRCFiles {
             let existing = rcText(rc)
@@ -778,6 +783,7 @@ extension ClaudeCodeProfiles {
             try Data(lines.joined(separator: "\n").utf8).write(to: rc)
         }
         if CoreSupport.entryExists(shellScript) { try fileManager.removeItem(at: shellScript) }
+        try CoreSupport.atomicWrite(Data(), to: shellOffMarker, fileManager: fileManager)
     }
 }
 
