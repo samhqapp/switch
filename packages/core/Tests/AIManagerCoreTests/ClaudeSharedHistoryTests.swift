@@ -497,6 +497,23 @@ final class ClaudeSharedHistoryTests: XCTestCase {
         XCTAssertEqual(try run(), "dir=\(account.path) args=one two")
         try Data(root.appending(path: "gone").path.utf8).write(to: active)
         XCTAssertEqual(try run(), "dir=none args=one two")
+
+        // An already-open zsh follows Use when its next command starts, and defines no `claude()` of its own.
+        try profiles.writeActive(nil)
+        let zsh = Process()
+        zsh.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        zsh.arguments = ["-f", "-c", """
+            . '\(profiles.shellScript.path)'; printf %s '\(account.path)' > '\(active.path)'
+            for f in $preexec_functions; do $f; done; whence -w claude; claude one two
+            """]
+        zsh.environment = ["PATH": bin.path + ":/usr/bin:/bin"]
+        let out = Pipe()
+        zsh.standardOutput = out
+        try zsh.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        zsh.waitUntilExit()
+        XCTAssertEqual(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
+                       "claude: command\ndir=\(account.path) args=one two")
     }
 
     // MARK: Usage API mapper

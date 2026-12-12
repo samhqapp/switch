@@ -306,8 +306,8 @@ struct ClaudeCodeProfiles {
             try writeActive(id)
             index.defaultID = id
             try writeIndex(index)
-            // Without the shell function plain `claude` never reads `active`, so Use would change nothing.
-            if !shellIntegrationInstalled(), !CoreSupport.entryExists(shellOffMarker) { try? installShellIntegration() }
+            // Without the shell hook plain `claude` never reads `active`; reinstalling also replaces an older hook.
+            if !CoreSupport.entryExists(shellOffMarker) { try? installShellIntegration() }
             return .init(accountID: id, backup: backup, previousAccountID: previous)
         }
     }
@@ -714,7 +714,7 @@ extension ClaudeCodeProfiles {
 
     private var activeFile: URL { paths.vaultRoot.appending(path: "claude/active") }
     var shellScript: URL { paths.vaultRoot.appending(path: "claude/claude.sh") }
-    /// Written when Settings turns the shell function off, so Use never puts it back.
+    /// Written when Settings turns the shell hook off, so Use never puts it back.
     var shellOffMarker: URL { paths.vaultRoot.appending(path: "claude/shell-off") }
     private static let beginMarker = "# >>> switch claude >>>"
     private static let endMarker = "# <<< switch claude <<<"
@@ -740,19 +740,54 @@ extension ClaudeCodeProfiles {
             && shellRCFiles.contains { rcText($0).contains(Self.beginMarker) }
     }
 
+    var fishScript: URL { paths.vaultRoot.appending(path: "claude/claude.fish") }
+    private var fishDropIn: URL { paths.userHome.appending(path: ".config/fish/conf.d/switch-claude.fish") }
+
+    /// Sets CLAUDE_CONFIG_DIR as each command starts instead of defining `claude()`, so open shells
+    /// follow Use and terminal apps that wrap `claude` themselves (Orca) keep their wrapper.
     func installShellIntegration() throws {
         func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let script = """
-        claude() {
-          if [ -d "$(cat \(quoted(activeFile.path)) 2>/dev/null)" ]; then
-            CLAUDE_CONFIG_DIR="$(cat \(quoted(activeFile.path)))" command claude "$@"
-          else
-            command claude "$@"
-          fi
+        func fishQuoted(_ path: String) -> String {
+            "'" + path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
         }
+        let script = """
+        __switch_claude() {
+          __switch_claude_dir="$(cat \(quoted(activeFile.path)) 2>/dev/null)"
+          if [ -n "$__switch_claude_dir" ] && [ -d "$__switch_claude_dir" ]; then
+            export CLAUDE_CONFIG_DIR="$__switch_claude_dir"; __switch_claude_set=1
+          elif [ -n "${__switch_claude_set:-}" ]; then
+            unset CLAUDE_CONFIG_DIR __switch_claude_set
+          fi
+          unset __switch_claude_dir
+        }
+        if [ -n "${ZSH_VERSION:-}" ]; then
+          eval 'preexec_functions+=(__switch_claude)'
+        elif [ -n "${BASH_VERSION:-}" ]; then
+          if [ -z "$(trap -p DEBUG)" ]; then trap 'case "$BASH_COMMAND" in *claude*) __switch_claude ;; esac' DEBUG
+          else PROMPT_COMMAND="__switch_claude${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; fi
+        fi
+        __switch_claude
+
+        """
+        let fish = """
+        function __switch_claude --on-event fish_preexec
+            set -l dir (cat \(fishQuoted(activeFile.path)) 2>/dev/null)
+            if test -n "$dir"; and test -d "$dir"
+                set -gx CLAUDE_CONFIG_DIR $dir; set -g __switch_claude_set 1
+            else if set -q __switch_claude_set
+                set -e CLAUDE_CONFIG_DIR; set -e __switch_claude_set
+            end
+        end
+        __switch_claude
 
         """
         try CoreSupport.atomicWrite(Data(script.utf8), to: shellScript, fileManager: fileManager)
+        try CoreSupport.atomicWrite(Data(fish.utf8), to: fishScript, fileManager: fileManager)
+        if CoreSupport.entryExists(fishDropIn.deletingLastPathComponent().deletingLastPathComponent()) {
+            try fileManager.createDirectory(at: fishDropIn.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let line = "test -r \(fishQuoted(fishScript.path)); and source \(fishQuoted(fishScript.path))\n"
+            try CoreSupport.atomicWrite(Data(line.utf8), to: fishDropIn, fileManager: fileManager)
+        }
         if CoreSupport.entryExists(shellOffMarker) { try fileManager.removeItem(at: shellOffMarker) }
         let block = "\(Self.beginMarker)\n[ -r \(quoted(shellScript.path)) ] && . \(quoted(shellScript.path))\n\(Self.endMarker)\n"
         for rc in shellRCFiles {
@@ -782,7 +817,9 @@ extension ClaudeCodeProfiles {
             lines.removeSubrange(begin...end)
             try Data(lines.joined(separator: "\n").utf8).write(to: rc)
         }
-        if CoreSupport.entryExists(shellScript) { try fileManager.removeItem(at: shellScript) }
+        for file in [shellScript, fishScript, fishDropIn] where CoreSupport.entryExists(file) {
+            try fileManager.removeItem(at: file)
+        }
         try CoreSupport.atomicWrite(Data(), to: shellOffMarker, fileManager: fileManager)
     }
 }
