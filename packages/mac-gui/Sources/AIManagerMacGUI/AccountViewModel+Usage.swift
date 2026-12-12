@@ -306,8 +306,12 @@ extension AccountViewModel {
         isMainWindowOpen = true
         guard windowLoad == nil else { return }
         windowLoad = Task { [weak self] in
-            async let sideChecks: Void? = self?.refreshSideChecks()
-            _ = await sideChecks
+            if self?.providerUsage.values.contains(where: { $0.codexCache != nil && $0.retainedDaily == nil }) == true {
+                await self?.loadCachedUsage()
+            }
+            guard !Task.isCancelled else { return }
+            await self?.refreshSideChecks()
+            guard !Task.isCancelled else { return }
             self?.windowLoad = nil
         }
     }
@@ -342,6 +346,9 @@ extension AccountViewModel {
         tokenActivity = [:]
         tokenActivityAt = nil
         droidScanner = DroidSessionScanner()
+        var compact = providerUsage
+        for id in compact.keys where compact[id]?.retainedDaily != nil { compact[id]?.releaseHistory() }
+        if compact != providerUsage { providerUsage = compact }
         Task.detached(priority: .background) { [claudeScanner] in
             await claudeScanner?.releaseCachedRecords()
             malloc_zone_pressure_relief(nil, 0)
@@ -627,6 +634,8 @@ extension AccountViewModel {
                 state.codexCache = entries[id]
                 state.codexSnapshot = entries[id]?.snapshot
                 state.retainedDaily = daily[id]
+                state.menuTotals = [:]
+                if !isMainWindowOpen { state.releaseHistory() }
                 merged[id] = state
             }
             if merged != providerUsage { providerUsage = merged }
@@ -689,6 +698,7 @@ extension AccountViewModel {
                 var state = state
                 state.codexCache = nil
                 state.codexSnapshot = nil
+                state.menuTotals = [:]
                 return state
             }
             if cleared != providerUsage { providerUsage = cleared }

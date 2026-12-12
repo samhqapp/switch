@@ -71,4 +71,25 @@ final class WindowStateTests: XCTestCase {
         let failures = await model.ingestTokenUsage()
         XCTAssertEqual(failures, ["droid"])
     }
+
+    @MainActor func testClosedWindowKeepsAllMenuPeriodsWithoutTheDailyRows() async throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID()
+        let now = Date(timeIntervalSince1970: 1_773_144_000)
+        let rows = [CodexDailyUsageSnapshot(startDate: "2026-03-10", tokens: 3),
+                    CodexDailyUsageSnapshot(startDate: "2026-03-09", tokens: 4)]
+        let cache = try await XCTUnwrap(model.manager).usageHistoryCache()
+        try await cache.upsertSuccess(accountID: id, snapshot: .init(account: nil, requiresOpenAIAuthentication: nil,
+            rateLimits: nil, usage: nil, dailyUsage: rows, fetchedAt: Date()))
+        let entry = try await cache.latest(for: id)
+        var state = ProviderUsageState(codexSnapshot: entry?.snapshot, codexCache: entry, retainedDaily: rows)
+        state.releaseHistory(now: now)
+        XCTAssertNil(state.retainedDaily)
+        XCTAssertEqual(state.codexCache?.snapshot?.dailyUsage, [])
+        XCTAssertEqual(state.codexSnapshot?.dailyUsage, [])
+        XCTAssertEqual(state.menuTotals, [.today: 3, .yesterday: 4, .weekly: 7, .monthly: 7, .yearly: 7, .sinceReset: 7])
+        let restored = try await cache.latest(for: id)
+        XCTAssertEqual(restored?.snapshot?.dailyUsage, rows)
+    }
 }

@@ -21,9 +21,9 @@ enum MenuBarAccountBuilder {
     } else if let snapshot = usageState?.codexSnapshot {
       let rows = usageState?.retainedDaily ?? snapshot.dailyUsage
       let period = MenuBarTokenPeriod.selected()
+      let tokens = usageState?.menuTotals[period] ?? (rows.isEmpty ? nil : period.tokens(in: rows, usage: snapshot))
       usage = MenuBarUsageSnapshot(codex: snapshot, hidden: HiddenUsageRows.hidden(for: account.id),
-        tokenPeriodLabel: rows.isEmpty ? nil : period.summaryLabel,
-        tokens: rows.isEmpty ? nil : period.tokens(in: rows, usage: snapshot), apiPrice: apiPrice)
+        tokenPeriodLabel: tokens == nil ? nil : period.summaryLabel, tokens: tokens, apiPrice: apiPrice)
     } else if let providerUsage = usageState?.usage, usageState?.needsSignIn != true {
       usage = MenuBarUsageSnapshot(providerUsage: HiddenUsageRows.applying(to: providerUsage, for: account.id))
     } else {
