@@ -29,6 +29,8 @@ enum AIManagerBrand {
   }
 
   static func trayImage(in bundle: Bundle = .main) -> NSImage? {
+    let key = (bundle.bundleURL.path + "|tray") as NSString
+    if let cached = images.object(forKey: key) { return cached }
     let image = NSImage(size: traySize)
     for name in ["TrayTemplate", "TrayTemplate@2x"] {
       guard let url = resourceURL(named: name, extension: "png", bundle: bundle),
@@ -40,6 +42,7 @@ enum AIManagerBrand {
     }
     guard !image.representations.isEmpty else { return nil }
     image.isTemplate = true
+    images.setObject(image, forKey: key)
     return image
   }
 
@@ -155,19 +158,23 @@ enum AIManagerBrand {
     providerBrands[providerID.rawValue]
   }
 
-  private static var providerImageCache: [String: NSImage] = [:]
+  private static let images = NSCache<NSString, NSImage>()
+
+  private static func decoded(_ url: URL, template: Bool) -> NSImage? {
+    let key = (url.path + (template ? "|template" : "|color")) as NSString
+    if let image = images.object(forKey: key) { return image }
+    guard let image = NSImage(contentsOf: url) else { return nil }
+    image.isTemplate = template
+    images.setObject(image, forKey: key)
+    return image
+  }
 
   private static func brandPDF(_ name: String, template: Bool, in bundle: Bundle) -> NSImage? {
-    let key = bundle.bundleURL.path + "|" + name + (template ? "|t" : "")
-    if let cached = providerImageCache[key] { return cached }
     // A mark whose SVG uses mask or blur filters ships as a 384-pixel PNG, since PDF export drops them.
     guard let url = ["pdf", "png"].lazy.compactMap({
       bundle.url(forResource: name, withExtension: $0, subdirectory: "Icons/ProviderBrand")
-    }).first, let image = NSImage(contentsOf: url)
-    else { return nil }
-    image.isTemplate = template
-    providerImageCache[key] = image
-    return image
+    }).first else { return nil }
+    return decoded(url, template: template)
   }
 
   /// The official brand mark: a template for single-color marks (the tile tints it), full color
@@ -186,19 +193,12 @@ enum AIManagerBrand {
     "deepseek": "deepseek", "qwen": "qwen", "mistral": "mistral",
     "ollama": "ollama", "perplexity": "perplexity",
   ]
-  private static var glyphCache: [String: NSImage] = [:]
 
   static func providerGlyph(for providerID: ProviderID, in bundle: Bundle = .main) -> NSImage? {
     guard let name = providerGlyphNames[providerID.rawValue] else { return nil }
-    let key = bundle.bundleURL.path + "/" + name
-    if let image = glyphCache[key] { return image }
     guard let url = bundle.url(
-      forResource: name, withExtension: "png", subdirectory: "Icons/ProviderGlyphs"),
-      let image = NSImage(contentsOf: url)
-    else { return nil }
-    image.isTemplate = true
-    glyphCache[key] = image
-    return image
+      forResource: name, withExtension: "png", subdirectory: "Icons/ProviderGlyphs") else { return nil }
+    return decoded(url, template: true)
   }
 
   // MARK: Provider icons for every generic provider
@@ -210,7 +210,6 @@ enum AIManagerBrand {
     "droid": "factory",
     "kimi-api": "kimi", "moonshot": "kimi", "azureopenai": "openai",
   ]
-  private static var providerIconCache: [String: NSImage] = [:]
 
   static func providerIconName(for providerID: ProviderID) -> String {
     providerIconAliases[providerID.rawValue] ?? providerID.rawValue
@@ -220,15 +219,15 @@ enum AIManagerBrand {
   /// older glyphs, the packaged CodexBar SVG, and a monogram. Loaded once per id; callers never
   /// touch the disk on redraw.
   static func providerIcon(for providerID: ProviderID, in bundle: Bundle = .main) -> NSImage {
-    let key = bundle.bundleURL.path + "|" + providerID.rawValue
-    if let image = providerIconCache[key] { return image }
+    let key = (bundle.bundleURL.path + "|icon|" + providerID.rawValue) as NSString
+    if let image = images.object(forKey: key) { return image }
     let name = providerIconName(for: providerID)
     let image = providerBrand(for: providerID)?.glyph.flatMap { brandPDF($0, template: true, in: bundle) }
       ?? providerGlyph(for: providerID, in: bundle)
       ?? providerGlyph(for: ProviderID(rawValue: name), in: bundle)
       ?? providerSVG(named: name, in: bundle)
       ?? monogram(for: providerID)
-    providerIconCache[key] = image
+    images.setObject(image, forKey: key)
     return image
   }
 
@@ -239,11 +238,8 @@ enum AIManagerBrand {
   }
 
   private static func providerSVG(named name: String, in bundle: Bundle) -> NSImage? {
-    guard let url = providerSVGURL(named: name, in: bundle),
-      let image = NSImage(contentsOf: url)
-    else { return nil }
-    image.isTemplate = true
-    return image
+    guard let url = providerSVGURL(named: name, in: bundle) else { return nil }
+    return decoded(url, template: true)
   }
 
   /// First letter in a small rounded square, drawn as a template at the glyph size.
