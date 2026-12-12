@@ -20,7 +20,7 @@ enum CodexThreadBackfill {
         var cwd: String?
     }
 
-    static func threads(in database: URL, since: Date) throws -> [Thread] {
+    static func threads(in database: URL, since: Date, after: String) throws -> [Thread] {
         var db: OpaquePointer?
         guard sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             sqlite3_close(db)
@@ -31,11 +31,12 @@ enum CodexThreadBackfill {
         var q: OpaquePointer?
         let sql = """
             SELECT id, rollout_path, updated_at, tokens_used, creator_user_id, creator_account_id, model, cwd
-            FROM threads WHERE tokens_used > 0 AND updated_at >= ?
+            FROM threads WHERE tokens_used > 0 AND updated_at >= ? AND id > ? ORDER BY id LIMIT 256
             """
         guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK else { throw CocoaError(.fileReadCorruptFile) }
         defer { sqlite3_finalize(q) }
         sqlite3_bind_int64(q, 1, Int64(since.timeIntervalSince1970))
+        sqlite3_bind_text(q, 2, after, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         func text(_ column: Int32) -> String? {
             sqlite3_column_text(q, column).map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 }
         }
@@ -44,7 +45,7 @@ enum CodexThreadBackfill {
             let step = sqlite3_step(q)
             if step == SQLITE_DONE { return result }
             guard step == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
-            guard let id = text(0) else { continue }
+            guard let id = text(0), id.utf8.count == sqlite3_column_bytes(q, 0) else { throw CocoaError(.fileReadCorruptFile) }
             result.append(Thread(id: id, rollout: text(1) ?? "", updated: Date(timeIntervalSince1970: Double(sqlite3_column_int64(q, 2))),
                                  tokens: sqlite3_column_int64(q, 3), userID: text(4), accountID: text(5), model: text(6), cwd: text(7)))
         }
@@ -64,24 +65,49 @@ enum CodexThreadBackfill {
         let database = home.appending(path: "state_5.sqlite")
         guard FileManager.default.fileExists(atPath: database.path) else { return }
         let since = Date(timeIntervalSince1970: (floor(now.timeIntervalSince1970 / 86_400) - Double(UsageHistory.windowDays - 1)) * 86_400)
-        let threads = try threads(in: database, since: since)
-        let known = try await ledger.tokenCursors(provider: "codex", includingState: false)
-        let counted = try await ledger.tokenSourceDays(provider: "codex")
         let splits = try await ledger.tokenSplits(provider: "codex")
-        var updates: [TokenUsageSourceUpdate] = []
+        guard let url = ledger.activityDatabaseURL else {
+            throw CodexUsageStatisticsCacheError.invalidLocation("Token history is unavailable.")
+        }
+        try Store.withDatabase(at: url) { db in
+            // Read each cursor under the same write lock. A failed page rolls back the entire pass.
+            try Store.transaction(db) {
+                let counted = try Store.prepare(db, "SELECT 1 FROM token_usage WHERE provider='codex' AND source=? AND quarter=-1 LIMIT 1")
+                defer { sqlite3_finalize(counted) }
+                var after = ""
+                while true {
+                    try Task.checkCancellation()
+                    let page = try threads(in: database, since: since, after: after)
+                    guard let last = page.last else { break }
+                    try apply(page, accounts: accounts, splits: splits, now: now, db: db, counted: counted)
+                    if page.count < 256 { break }
+                    after = last.id
+                }
+            }
+        }
+    }
+
+    private typealias Store = CodexUsageStatisticsCache
+
+    private static func apply(_ threads: [Thread], accounts: [AccountRecord], splits: [String: TokenUsageCounts],
+                              now: Date, db: OpaquePointer, counted: OpaquePointer) throws {
         var moved: [String: String] = [:]
         for thread in threads {
             let source = prefix + thread.id
-            let logged = counted["codex:" + thread.id] != nil
+            sqlite3_reset(counted)
+            Store.bind("codex:" + thread.id, to: counted, at: 1)
+            var logged = false
+            try Store.readRows(db, counted) { logged = true }
             let present = !thread.rollout.isEmpty && FileManager.default.fileExists(atPath: thread.rollout)
-            let previous = known[source]
+            let previous = try Store.readCursor(db, provider: "codex", source: source)
             // Rows the log scanner wrote before the rollout was deleted move to the thread's creator.
             if logged, !present, let account = owner(thread, accounts: accounts) { moved["codex:" + thread.id] = account }
             if logged || present {
                 // A rollout that came back, or rows the log scanner wrote, own the thread now.
                 let cursor = TokenUsageCursor(size: 0, modified: thread.updated, offset: 0, version: version, boundary: "covered")
                 if let previous, previous != cursor {
-                    updates.append(.init(accountID: nil, source: source, rows: [], cursor: cursor, previous: previous))
+                    try Store.deleteSource(db, provider: "codex", source: source)
+                    try Store.saveCursor(db, provider: "codex", source: source, cursor: cursor)
                 }
                 continue
             }
@@ -95,11 +121,12 @@ enum CodexThreadBackfill {
             let row = TokenUsageRow(day: day, model: thread.model, project: project, counts: counts,
                                     coverage: counts.input == nil ? "partial-thread-total" : "estimated-thread-ratio",
                                     sessionID: "codex:" + thread.id)
-            updates.append(.init(accountID: account, source: source, rows: [row], cursor: cursor, previous: previous))
+            try Store.deleteSource(db, provider: "codex", source: source)
+            try Store.writeRow(db, provider: "codex", account: Store.accountKey(account, provider: "codex"),
+                               source: source, lane: "native", row: row, observedAt: now)
+            try Store.saveCursor(db, provider: "codex", source: source, cursor: cursor)
         }
-        guard try await ledger.replaceTokenUsage(provider: "codex", updates: updates, observedAt: now)
-        else { throw AIManagerError.sourceChanged }
-        try await ledger.assignTokenSources(provider: "codex", moved)
+        try Store.assignTokenSources(db, provider: "codex", moved)
     }
 
     /// The thread keeps only its total, so its four types are estimated from the owner's own rollouts of

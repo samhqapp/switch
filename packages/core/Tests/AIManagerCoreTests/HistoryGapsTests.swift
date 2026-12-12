@@ -107,6 +107,34 @@ final class HistoryGapsTests: XCTestCase {
         XCTAssertEqual(restored, [account: 900, "shared:codex": 180])
     }
 
+    func testCodexBackfillPagesPastCountedAndUnchangedThreads() async throws {
+        let home = root.appending(path: "codex")
+        let store = try ledger()
+        try codexState(home, (1...521).map { ("t\($0)", "", 1, nil, nil) })
+        try await seed(store, provider: "codex", source: "codex:t9", day: day, tokens: 10)
+        let page = try CodexThreadBackfill.threads(in: home.appending(path: "state_5.sqlite"),
+                                                  since: .distantPast, after: "")
+        XCTAssertEqual(page.count, 256, "Read only one batch of thread metadata at a time")
+        for _ in 0..<2 {
+            try await CodexThreadBackfill.ingest(home: home, accounts: [], ledger: store, now: now)
+            let result = try await totals(store, "codex")
+            XCTAssertEqual(result, ["shared:codex": 530])
+        }
+    }
+
+    func testInvalidLateThreadRollsBackEarlierPages() async throws {
+        let home = root.appending(path: "codex")
+        let store = try ledger()
+        let badID = String(repeating: "z", count: 16_385)
+        try codexState(home, (1...256).map { ("t\($0)", "", 1, nil, nil) } + [(badID, "", 1, nil, nil)])
+        do {
+            try await CodexThreadBackfill.ingest(home: home, accounts: [], ledger: store, now: now)
+            XCTFail("An oversized source ID must fail the backfill")
+        } catch CodexUsageStatisticsCacheError.invalidSnapshot {}
+        let saved = try await store.tokenCursors(provider: "codex")
+        XCTAssertTrue(saved.isEmpty)
+    }
+
     // MARK: Droid
 
     private func droidSession(_ folder: URL, _ id: String, org: String, tokens: Int, born: Date) throws {
