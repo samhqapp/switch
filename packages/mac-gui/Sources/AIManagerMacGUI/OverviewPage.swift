@@ -363,7 +363,7 @@ struct OverviewPage: View {
     let (summary, year) = await Task.detached(priority: .userInitiated) {
       (snapshot.summary(period: period, grouping: grouping, now: now), snapshot.summary(period: .year, grouping: .model))
     }.value
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, model.isMainWindowOpen else { return }
     let built = OverviewDataset.make(summary: summary, year: year, accounts: accounts, hideEmails: hideEmails)
     dataset = built
     OverviewCache.last = built

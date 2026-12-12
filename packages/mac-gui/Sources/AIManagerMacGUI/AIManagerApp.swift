@@ -37,6 +37,8 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private var menuController: AIManagerMenuController?
     private var instanceActivationObserver: NSObjectProtocol?
     private var activityTask: Task<Void, Never>?
+    private var restoreHistory = false
+    private var pressure: DispatchSourceMemoryPressure?
     private var modelObservers = Set<AnyCancellable>()
     private var reminderTimer: Timer?
     private var usageTimer: Timer?
@@ -141,6 +143,20 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         self.menuController = menuController
         menuController.install()
         model.isMainWindowOpen = false
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if !self.model.isMainWindowOpen, let pending = self.model.windowRelease {
+                    pending.cancel()
+                    self.model.releaseWindowState()
+                } else {
+                    DispatchQueue.global(qos: .utility).async { malloc_zone_pressure_relief(nil, 0) }
+                }
+            }
+        }
+        pressure.activate()
+        self.pressure = pressure
         switch AIManagerLaunchContext.mainWindow(isActive: NSApp.isActive) {
         case .now: presentWindow()
         case .onFirstActivation: presentsWindowOnActivation = true
@@ -163,8 +179,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     /// menu bar, releases them. A login launch builds no window until one is asked for.
     private func presentWindow() {
         presentsWindowOnActivation = false
-        model.mainWindowOpened()
-        NSApp.setActivationPolicy(.regular)
+        resumeWindow()
         if let windowController {
             windowController.present()
             return
@@ -173,12 +188,18 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             title: AIManagerBrand.bundleDisplayName(),
             rootView: AccountWindow(model: model)
         )
+        controller.onMiniaturize = { [weak self] minimized in
+            if minimized { self?.suspendWindow() }
+            else if !NSApp.isHidden { self?.resumeWindow() }
+        }
         controller.onHide = { [weak self, weak controller] in
             // Release after AppKit finishes closing or hiding, unless the window was shown again.
             DispatchQueue.main.async {
                 guard let self, let controller, self.windowController === controller,
                       controller.window?.isVisible != true else { return }
                 self.windowController = nil
+                self.restoreHistory = false
+                OverviewCache.last = nil
                 self.model.mainWindowClosed()
             }
         }
@@ -186,6 +207,27 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         controller.present()
         // Build the view graph now, so a page request posted right after this call reaches the window.
         controller.window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func suspendWindow() {
+        guard windowController != nil, model.isMainWindowOpen else { return }
+        restoreHistory = model.usageHistory != nil || model.isUsageHistoryLoading
+        OverviewCache.last = nil
+        model.mainWindowClosed()
+    }
+
+    private func resumeWindow() {
+        model.mainWindowOpened()
+        if restoreHistory {
+            restoreHistory = false
+            Task { await model.loadUsageHistory() }
+        }
+    }
+
+    func applicationDidHide(_ notification: Notification) { suspendWindow() }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        if windowController?.window?.isMiniaturized == false { resumeWindow() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -201,6 +243,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pressure?.cancel()
         usageTimer?.invalidate()
         activityTask?.cancel()
         windowController?.savePlacement()
@@ -357,7 +400,8 @@ enum AIManagerApp {
         guard let instanceLock = lock else { return }
         let application = NSApplication.shared
         let delegate = AIManagerAppDelegate()
-        application.setActivationPolicy(background ? .accessory : .regular)
+        // Task Manager and the Dock discover apps at launch. Launch context controls window visibility.
+        application.setActivationPolicy(.regular)
         application.delegate = delegate
         withExtendedLifetime((delegate, instanceLock)) {
             application.run()

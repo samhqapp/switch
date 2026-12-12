@@ -106,6 +106,10 @@ final class AIManagerWindowController<Content: View>: NSWindowController, NSWind
   private var unavailableDisplayFallbackFrame: NSRect?
   /// Runs after the window closes or hides to the menu bar, so the owner can release it and its pages.
   var onHide: (() -> Void)?
+  var onMiniaturize: ((Bool) -> Void)?
+
+  func windowDidMiniaturize(_ notification: Notification) { onMiniaturize?(true) }
+  func windowDidDeminiaturize(_ notification: Notification) { onMiniaturize?(false) }
 
   init(title: String, rootView: Content, placementDefaults: UserDefaults = .standard) {
     self.placementDefaults = placementDefaults
