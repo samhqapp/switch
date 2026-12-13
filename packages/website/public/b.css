@@ -149,6 +149,12 @@ h2 span { color: var(--ink3); }
 /* Alerts on a desktop: real banner width is 344 pt */
 .t.h { padding: 0; background: radial-gradient(70% 60% at 85% 0%, rgba(255, 255, 255, .6), transparent 60%), radial-gradient(80% 80% at 0% 100%, #6E98EE, transparent 62%), linear-gradient(165deg, #DCE8FB, #9DBDF0); }
 .t.h .mb { position: relative; z-index: 3; }
+/* The tile's width does not follow the viewport, so its menu bar drops items by tile width, as macOS does, to keep the clock visible. */
+.t.h { container-type: inline-size; }
+@container (max-width: 600px) { .t.h > .mb > span:not(.mb-st):not(.mb-clock) { display: none; } }
+@container (max-width: 500px) { .t.h > .mb > b, .t.h > .mb > .mb-bt, .t.h > .mb > .mb-spk { display: none; } }
+@container (max-width: 400px) { .t.h > .mb > .mb-cc, .t.h > .mb > .mb-wifi { display: none; } }
+@container (max-width: 330px) { .t.h > .mb > .mb-bat { display: none; } }
 .t.h .fill { display: block; inset: 34px 12px auto auto; width: 344px; height: 440px; }
 .t.h .lab { position: absolute; left: 24px; bottom: 22px; max-width: 220px; }
 .t.h .lab h3 { font-size: 19px; } .t.h .lab p { color: #2E3B57; }
@@ -332,6 +338,6 @@ h2 span { color: var(--ink3); }
   .faqs [data-faq] { padding: 4px 20px; }
   .faqs summary { font-size: 16px; }
   .bigicon img { width: 140px; } .bigicon h2 { font-size: 46px; }
-  .bigicon .row { flex-wrap: wrap; } .bigicon .meta { flex-wrap: wrap; }
+  .bigicon .row { flex-wrap: wrap; } .bigicon .row > .dd, .bigicon .row > .ghb { flex: 1 1 auto; justify-content: center; } .bigicon .meta { flex-wrap: wrap; }
   .fcols { flex-wrap: wrap; gap: 28px 44px; }
 }
