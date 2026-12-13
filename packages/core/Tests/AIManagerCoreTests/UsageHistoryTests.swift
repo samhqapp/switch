@@ -216,6 +216,24 @@ final class UsageHistoryTests: XCTestCase {
 
     // MARK: Windows and totals
 
+    func testCompactOverviewPreservesEveryPeriodAndGrouping() throws {
+        let row = UsageHistoryPoint(day: utcDay(0), service: "codex", accountID: accountA,
+                                    model: "model", project: "/project", tokens: 12, costUSD: 0.02)
+        let original = UsageHistorySnapshot(points: [row, .init(day: utcDay(-80), service: "claude-code", tokens: 9)],
+            today: utcDay(0), unavailableSources: ["test"], slots: [.init(quarter: Int64(now.timeIntervalSince1970 / 900), point: row)])
+        let data = try JSONEncoder().encode(original.forOverview())
+        let compact = try JSONDecoder().decode(UsageHistorySnapshot.self, from: data)
+        XCTAssertTrue(compact.points.isEmpty)
+        XCTAssertEqual(compact.pointCount, original.points.count)
+        XCTAssertEqual(compact.unavailableSources, original.unavailableSources)
+        for period in UsagePeriod.allCases {
+            for grouping in UsageGrouping.allCases {
+                XCTAssertEqual(compact.summary(period: period, grouping: grouping, now: now),
+                               original.summary(period: period, grouping: grouping, now: now))
+            }
+        }
+    }
+
     func testWeekMonthYearWindowsAndTotals() {
         let points = [
             UsageHistoryPoint(day: utcDay(0), service: "codex", accountID: accountA, tokens: 100, costUSD: 1),

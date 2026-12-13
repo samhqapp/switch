@@ -248,6 +248,7 @@ enum OverviewHour {
 // MARK: - Page
 
 struct OverviewPage: View {
+  @Environment(\.preparingPage) private var preparingPage
   private static let periodKey = "overviewPeriod"
   private static let groupingKey = "overviewGrouping"
 
@@ -304,7 +305,7 @@ struct OverviewPage: View {
     AIMScrollPage {
       if model.hasLoaded && !model.isBusy && !model.isUsageHistoryLoading
         && (model.usageHistory != nil || model.isUnavailable) && accounts.isEmpty
-        && model.usageHistory?.points.isEmpty != false {
+        && (model.usageHistory?.pointCount ?? 0) == 0 {
         OverviewEmptyCard(model: model)
       } else {
         totalsCard
@@ -323,13 +324,19 @@ struct OverviewPage: View {
     }
     // Keyed on hasLoaded: a cold launch shows this page before the accounts load, and the load
     // guard refuses until then; an unkeyed task would not run again until a page change.
-    .task(id: model.hasLoaded) { await model.loadUsageHistory() }
-    .task(id: LoadKey(
+    .task(id: preparingPage || !model.isMainWindowOpen ? nil : model.hasLoaded) {
+      if !preparingPage, !Task.isCancelled { await model.loadUsageHistory() }
+    }
+    .task(id: preparingPage || !model.isMainWindowOpen ? nil : LoadKey(
       period: period, grouping: grouping, snapshot: model.usageHistoryVersion,
       accounts: accounts.map(\.id), names: accounts.map(\.identity.label), hideEmails: hideEmails, privacyMode: privacyMode, dayChanges: dayChanges)
-    ) { await rebuild() }
+    ) { if !preparingPage, model.isMainWindowOpen { await rebuild() } }
+    .onChange(of: model.usageHistory == nil) { _, empty in
+      if empty { dataset = nil }
+    }
     // The system posts this at local midnight (and after a clock or time zone change), on any thread.
     .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+      guard !preparingPage else { return }
       dayChanges += 1
       Task { await model.loadUsageHistory(maxAge: 0) }
     }
@@ -363,7 +370,7 @@ struct OverviewPage: View {
     let (summary, year) = await Task.detached(priority: .userInitiated) {
       (snapshot.summary(period: period, grouping: grouping, now: now), snapshot.summary(period: .year, grouping: .model))
     }.value
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, model.isMainWindowOpen else { return }
     let built = OverviewDataset.make(summary: summary, year: year, accounts: accounts, hideEmails: hideEmails)
     dataset = built
     OverviewCache.last = built

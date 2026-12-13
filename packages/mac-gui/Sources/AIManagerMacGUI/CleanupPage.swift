@@ -120,6 +120,7 @@ struct CleanupTrashEntry: Identifiable {
 }
 
 struct CleanupPage: View {
+  @Environment(\.preparingPage) private var preparingPage
   @ObservedObject var model: AccountViewModel
   @ObservedObject var store: MaintenanceStore
   @AppStorage(MaintenancePlace.rangeKey) private var rangeRaw = CleanupDateRange.olderMonth.rawValue
@@ -219,7 +220,8 @@ struct CleanupPage: View {
       }
       errorCard
     }
-    .task(id: targetKey) {
+    .task(id: preparingPage || !model.isMainWindowOpen ? nil : targetKey) {
+      guard !preparingPage, model.isMainWindowOpen, !Task.isCancelled else { return }
       if groups == nil || scannedKey != targetKey { await reload() }
     }
     .onChange(of: rangeRaw) { _, _ in resetSelection() }
@@ -587,6 +589,7 @@ struct CleanupPage: View {
     var nextGroups: [CleanupGroup] = [], nextTrash: [CleanupTrashEntry] = [], total: Int64 = 0
     var notes: [String] = [], failures: [String] = [], scanned = 0
     for source in sources {
+      guard !Task.isCancelled, model.isMainWindowOpen else { return }
       do {
         let scan = try await model.cleanupScan(source)
         let batches = try await model.cleanupTrash(source)
@@ -595,6 +598,8 @@ struct CleanupPage: View {
         nextTrash += batches.map { CleanupTrashEntry(source: source, batch: $0) }
         total += scan.totalBytes
         if let text = scan.untouchedText { notes.append(labeled ? "\(source.title): \(text)" : text) }
+      } catch is CancellationError {
+        return
       } catch {
         failures.append(labeled ? "\(source.title): \(error.localizedDescription)" : error.localizedDescription)
       }

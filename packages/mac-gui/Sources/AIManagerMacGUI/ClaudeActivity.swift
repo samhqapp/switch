@@ -1,4 +1,5 @@
 import AIManagerCore
+import SwitchAppModel
 import Foundation
 
 // Foundation-only summary of a provider's token use: Today, Yesterday, and the last 30 days. Claude
@@ -166,11 +167,9 @@ enum ClaudeActivity {
   static func computeDroid(
     scanner: DroidSessionScanner, sessions: URL, pricing: ClaudePricingSource, now: Date = Date(), calendar: Calendar = .current
   ) async -> ClaudeActivitySummary {
-    let start = calendar.date(byAdding: .day, value: -(days - 1), to: calendar.startOfDay(for: now)) ?? now
-    let found = await scanner.sessions(in: sessions, from: start)
-    let rates = found.contains { $0.model != nil } ? await pricing.loader()() : [:]
-    return summarize(DroidUsage.daily(found, rates: rates, calendar: calendar), now: now, calendar: calendar,
-                     chartID: "droid-daily")
+    let daily = await UsageHistorySourceList.droidDaily(scanner: scanner, sessions: sessions,
+                                                        pricing: pricing, days: days, now: now, calendar: calendar)
+    return summarize(daily, now: now, calendar: calendar, chartID: "droid-daily")
   }
 
   /// Every other provider's summaries from the token_usage ledger. Reads SQLite only; call it off the main actor.

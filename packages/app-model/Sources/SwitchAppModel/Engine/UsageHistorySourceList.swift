@@ -2,6 +2,14 @@ import Foundation
 import AIManagerCore
 
 public enum UsageHistorySourceList {
+    public static func droidDaily(scanner: DroidSessionScanner, sessions: URL, pricing: ClaudePricingSource,
+                                  days: Int, now: Date, calendar: Calendar = .current) async -> [ClaudeDailyCost] {
+        let start = calendar.date(byAdding: .day, value: -(days - 1), to: calendar.startOfDay(for: now)) ?? now
+        let found = await scanner.sessions(in: sessions, from: start)
+        let rates = found.contains { $0.model != nil } ? await pricing.loader()() : [:]
+        return DroidUsage.daily(found, rates: rates, calendar: calendar)
+    }
+
     public static func scan(paths: ManagerPaths, manager: AccountManager) async throws -> [String] {
         let ledger = try await manager.usageHistoryCache()
         let history = try await manager.usageHistoryAccounts()

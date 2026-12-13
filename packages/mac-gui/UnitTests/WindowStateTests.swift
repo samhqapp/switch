@@ -3,6 +3,41 @@ import XCTest
 @testable import AIManagerMacGUI
 
 final class WindowStateTests: XCTestCase {
+    func testBackgroundStartSuppressesWindowEvenIfAlreadyActive() {
+        for active in [false, true] {
+            XCTAssertEqual(AIManagerLaunchContext.mainWindow(arguments: ["Switch", "--background"],
+                                                            event: nil, isActive: active), .none)
+        }
+    }
+
+    func testHistoryHelperDrainsResultsLargerThanAPipe() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appending(path: "fixture")
+        let expected = Array(repeating: "large-result", count: 12_000)
+        try JSONEncoder().encode(expected).write(to: helper.appendingPathExtension("json"))
+        try "#!/bin/sh\nexec /bin/cat \"$0.json\"\n"
+            .write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let result = try await AccountViewModel.runHistoryHelper(helper)
+        XCTAssertEqual(result.count, expected.count)
+    }
+
+    @MainActor func testReleasedWindowSkipsQueuedReadersAndReopens() async throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reads = model.windowReads
+        model.mainWindowClosed(after: .zero)
+        await model.windowRelease?.value
+        do {
+            let _: [String] = try await AccountViewModel.readUsage(URL(fileURLWithPath: "/usr/bin/false"), [], reads)
+            XCTFail("A released window must discard a queued request before starting the helper")
+        } catch is CancellationError {}
+        model.mainWindowOpened()
+        XCTAssertFalse(model.windowReads.isCancelled)
+    }
+
     @MainActor private func model() throws -> (AccountViewModel, URL) {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),
@@ -62,6 +97,21 @@ final class WindowStateTests: XCTestCase {
                 XCTFail("The helper must succeed and return a JSON list of failed providers")
             } catch {}
         }
+    }
+
+    @MainActor func testCompactDayWithoutHelperReadsOnlyTheSelectedDay() async throws {
+        let (model, root) = try model()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = try await XCTUnwrap(model.manager).usageHistoryCache()
+        try await cache.upsertTokenUsage(provider: "openai", accountID: UUID(), rows: [
+            .init(day: "2026-03-09", model: "m", counts: .init(total: 9)),
+            .init(day: "2026-03-10", model: "m", counts: .init(total: 17))
+        ], observedAt: Date())
+        model.usageEngine = UsageHistory(sources: .init(ledger: cache))
+        model.usageHistory = UsageHistorySnapshot(points: [], today: "2026-03-10").forOverview()
+        let detail = await model.loadUsageDay("2026-03-10")
+        XCTAssertEqual(detail.points.map(\.tokens), [17])
+        XCTAssertNotNil(detail.sessions)
     }
 
     @MainActor func testOverviewJoinsBackgroundScan() async throws {

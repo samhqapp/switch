@@ -93,6 +93,24 @@ final class TokenUsageLedgerTests: XCTestCase {
         XCTAssertEqual(points.count, 3)
     }
 
+    func testSharedHomeInLastBatchCoversEarlierAccountReports() async throws {
+        let db = try ledger()
+        let older = "2026-02-12"
+        try await db.upsertTokenUsage(provider: "grok-build", accountID: UUID(), rows: [
+            .init(day: older, model: "g", counts: .init(total: 17))
+        ], observedAt: now)
+        _ = try await db.replaceTokenUsage(
+            provider: "grok-build", accountID: nil, source: "shared",
+            rows: [.init(day: day, model: "g", counts: .init(total: 31))],
+            cursor: .init(size: 1, modified: now, offset: 1), replacing: nil, observedAt: now)
+        let points = try await UsageHistory.activityDays(ledger: db, days: 30, now: now)
+        XCTAssertEqual(points.map(\.tokens).sorted(), [17, 31])
+        XCTAssertTrue(points.allSatisfy { $0.accountID == UsageHistory.sharedAccount("grok-build") })
+        let engine = UsageHistory(sources: .init(ledger: db))
+        let detail = try await engine.dayPoints(day: older)
+        XCTAssertEqual(detail.map(\.tokens), [17])
+    }
+
     func testOneTransactionRejectsStaleCursorsAndRollsBackInvalidRows() async throws {
         let db = try ledger()
         let provider = "droid"
