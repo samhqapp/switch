@@ -37,6 +37,20 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .ghn:active { transform: scale(.94); transition-duration: .1s; }
 .ghn svg { width: 18px; height: 18px; }
 
+/* Phone section menu: site.js adds it from the nav links; shown only when the nav links hide */
+.mnb, .mnp { display: none; }
+.mnb { place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); cursor: pointer; outline: none; transition: background-color .2s, box-shadow .2s, transform .35s var(--spring); }
+.mnb:hover, .mnb:focus-visible, .mnb[aria-expanded="true"] { background: rgba(0, 0, 0, .045); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18); }
+.mnb:active { transform: scale(.94); transition-duration: .1s; }
+.mnb svg { width: 16px; height: 16px; }
+.nav nav + .mnb { margin-left: auto; }
+/* Solid fill: a backdrop-filter nested inside the blurred nav lets page text show through */
+.mnp { position: absolute; top: 58px; right: 28px; z-index: 950; width: min(240px, calc(100vw - 36px)); padding: 6px; border-radius: 16px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 18px 44px -12px rgba(0, 0, 0, .28), 0 4px 12px -4px rgba(0, 0, 0, .1); transform-origin: calc(100% - 18px) 0; animation: dm-in .18s var(--ease) both; }
+.mnp a { display: flex; align-items: center; height: 42px; padding: 0 12px; border-radius: 10px; color: var(--ink2); font: 500 15px/1 var(--sans); letter-spacing: -.01em; outline: none; transition: background-color .12s, color .12s; }
+.mnp a:hover, .mnp a:focus-visible { color: var(--ink); background: rgba(0, 0, 0, .05); }
+.mnp a.on, .mnp a[aria-current="page"] { color: var(--ink); background: rgba(0, 0, 0, .06); }
+@media (prefers-reduced-motion: reduce) { .mnp { animation: none; } }
+
 /* Split download button: the main part follows the visitor's OS, the arrow opens every platform */
 .dd { position: relative; display: inline-flex; }
 .dd > .bk1 { border-radius: 17px 0 0 17px; outline: none; }
@@ -277,6 +291,9 @@ h2 span { color: var(--ink3); }
 }
 @media (max-width: 900px) {
   .nav nav { display: none; }
+  .nav .wrap { position: relative; }
+  .mnb { display: grid; }
+  .mnp:not([hidden]) { display: grid; }
   .dlw { margin-left: auto; }
   .hero { padding-top: 64px; }
   .faqs { grid-template-columns: minmax(0, 1fr); padding-top: 110px; }
@@ -311,6 +328,7 @@ h2 span { color: var(--ink3); }
 }
 @media (max-width: 560px) {
   .wrap { padding: 0 18px; }
+  .mnp { right: 18px; }
   .desk { --fit: 900px; }
   .h-t { font-size: clamp(40px, 11.5vw, 58px); }
   .h-sub { font-size: 18px; } .h-lede { font-size: 17px; }
