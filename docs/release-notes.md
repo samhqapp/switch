@@ -1,6 +1,11 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.15.2 opens the Accounts page faster.
+
+- The first switch to the Accounts page takes about 102 ms, down from 138 ms (median of
+  10 runs). The slowest run dropped from 204 ms to 126 ms.
+
 Switch 3.15.1 makes Use reach your terminals and keeps Switch light when it sits idle.
 
 - Use on a Claude account now switches plain `claude` in zsh, bash, and fish, including
