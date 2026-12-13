@@ -2340,11 +2340,49 @@ enum AIManagerNativeContract {
 
   @MainActor static func accountSignInMenuFailures() async -> [String] {
     guard #available(macOS 14.4, *) else { return [] }
+    // Guard: the focus rule still fails a press that moves the front app every time or fronts this app,
+    // and passes one unrelated switch (fake front-app readings, so nothing really moves).
+    var calls: pid_t = 0
+    let me = ProcessInfo.processInfo.processIdentifier
+    if await signInMenuFocusFailures(front: { calls += 1; return calls }).isEmpty {
+      return ["The Sign in again focus guard passed a press that moved the front app on both tries"]
+    }
+    calls = 0
+    if await signInMenuFocusFailures(front: { calls += 1; return calls == 2 ? me : 1 }).isEmpty {
+      return ["The Sign in again focus guard passed a press that made the acceptance app the front app"]
+    }
+    calls = 0
+    let unrelated = await signInMenuFocusFailures(front: { calls += 1; return min(calls, 2) })
+    if !unrelated.isEmpty { return ["The Sign in again focus guard failed on one unrelated app switch: \(unrelated)"] }
+    return await signInMenuFocusFailures { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+  }
+
+  /// Presses Sign in again and fails when this app takes the front, or when the front app moves on two presses.
+  /// The owner may switch apps during a run, and this process learns of a switch only when its run loop runs:
+  /// after a busy main thread the cached front app updates seconds late, inside the press. A focus change the
+  /// press causes repeats on the second press; an unrelated switch does not.
+  @available(macOS 14.4, *)
+  @MainActor private static func signInMenuFocusFailures(front: () -> pid_t?) async -> [String] {
+    let me = ProcessInfo.processInfo.processIdentifier
+    for _ in 1...2 {
+      let before = front()
+      var failures = await pressSignInAgain()
+      let after = front()
+      if NSApp.isActive || after == me {
+        failures.append("The native Sign in again menu check made the acceptance app the front app")
+      }
+      if !failures.isEmpty || after == before { return failures }
+      print("SIGN_IN_FOCUS_RETRY the front app moved from pid \(before ?? -1) to \(after ?? -1) during the press")
+    }
+    return ["The native Sign in again menu check changed focus on both presses"]
+  }
+
+  @available(macOS 14.4, *)
+  @MainActor private static func pressSignInAgain() async -> [String] {
     let model = AccountViewModel(scenario: .demo)
     guard let account = model.status?.accounts.first(where: { $0.identity.providerID == .claudeCode }) else {
       return ["The sign-in menu check has no synthetic Claude account"]
     }
-    let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let menu = NSHostingMenu(rootView: AccountMenuItems(account: account, model: model, delete: {}))
     menu.update()
     let index = menu.indexOfItem(withTitle: "Sign in again")
@@ -2360,9 +2398,6 @@ enum AIManagerNativeContract {
     var failures: [String] = []
     if model.accountLoginSession?.accountID != account.id || model.selectedProviderID != .claudeCode || !model.showImport {
       failures.append("Pressing Sign in again did not open sign-in for the saved Claude account")
-    }
-    if NSApp.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier != foreground {
-      failures.append("The native Sign in again menu check changed focus")
     }
     return failures
   }
