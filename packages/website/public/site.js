@@ -94,4 +94,31 @@
   const tick = () => nav && nav.classList.toggle('scrolled', scrollY > 8);
   addEventListener('scroll', tick, { passive: true });
   tick();
+
+  // Phone section menu: b.css hides the nav links at 900 px and below, so this button lists them instead.
+  const navLinks = nav ? [...nav.querySelectorAll('nav a')] : [];
+  if (navLinks.length) {
+    const btn = document.createElement('button'), panel = document.createElement('div');
+    btn.type = 'button'; btn.className = 'mnb'; btn.setAttribute('aria-label', 'Sections');
+    btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', 'mnp');
+    btn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    panel.className = 'mnp'; panel.id = 'mnp'; panel.hidden = true;
+    const copies = navLinks.map(a => panel.appendChild(a.cloneNode(true)));
+    nav.querySelector('.wrap').append(btn, panel);
+    const close = refocus => {
+      if (panel.hidden) return;
+      panel.hidden = true; btn.setAttribute('aria-expanded', 'false');
+      if (refocus) btn.focus();
+    };
+    btn.addEventListener('click', e => {
+      if (!panel.hidden) return close();
+      copies.forEach((c, i) => c.classList.toggle('on', navLinks[i].classList.contains('on')));
+      panel.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      if (e.detail === 0) copies[0].focus(); // opened by keyboard
+    });
+    panel.addEventListener('click', e => { if (e.target.closest('a')) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(true); });
+    document.addEventListener('pointerdown', e => { if (!panel.contains(e.target) && !btn.contains(e.target)) close(); });
+    addEventListener('resize', () => close());
+  }
 })();
