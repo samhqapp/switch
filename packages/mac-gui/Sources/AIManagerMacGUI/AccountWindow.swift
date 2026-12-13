@@ -636,11 +636,14 @@ struct AIMVisitedPageHost: NSViewRepresentable {
     // and the memory check (rebuilds included) shows no tracker growth. It also hides the window-less
     // values a cached page sees while detached, which ran every view of the page again on each switch.
     let base = AIMEnvironmentBox(environment)
+    // No `.allowsHitTesting(active)`: a prewarmed page sits in the window only inside one synchronous
+    // warmPage() call, so no event can reach it. Turning hit testing off there kept SwiftUI from building
+    // the rows' native views and responders, and the first visit built them all, about 40 ms on Accounts.
     container.show(page, inputs: inputs) { requested, active in
       AnyView(content(requested).environment(\.preparingPage, !active)
         .environment(\.self, environment).environment(\.aimHostedBase, base)
         .ignoresSafeArea()
-        .disabled(!active).allowsHitTesting(active).accessibilityHidden(!active))
+        .disabled(!active).accessibilityHidden(!active))
     }
   }
 
