@@ -20,6 +20,11 @@ private final class WheelTestDocument: NSView {
   override var isFlipped: Bool { true }
 }
 
+/// A view that swallows every wheel: the guard that a stalled-wheel resend cannot hide a lost wheel.
+private final class WheelSink: NSView {
+  override func scrollWheel(with event: NSEvent) {}
+}
+
 
 /// Offscreen checks for every page: wheel scrolling, scroll cost, page switch times, memory and window lifetime.
 @MainActor enum PageCheck {
@@ -55,6 +60,18 @@ private final class WheelTestDocument: NSView {
     return condition()
   }
 
+  /// Sends a wheel and waits for `moved`. AppKit applies a wheel on the scroll view's display link, and
+  /// under heavy load that link sometimes never starts in the ordered-out harness window: the wheel reached
+  /// the scroll view but waits there until the next wheel restarts the link. So a wheel that moved nothing
+  /// in 2 s is sent once more; a wheel that never reaches the scroll view still moves nothing and fails.
+  static func wheelMoves(label: String, send: () -> Void, _ moved: () -> Bool) async -> Bool {
+    send()
+    if await waitUntil(timeout: 2, moved) { return true }
+    print("WHEEL_STALL \(label): no move in 2 s, sending the same wheel once more")
+    send()
+    return await waitUntil(timeout: 2, moved)
+  }
+
   static func views(in root: NSView) -> [NSView] { [root] + root.subviews.flatMap { views(in: $0) } }
 
   static func save(_ view: NSView, name: String) {
@@ -74,6 +91,16 @@ private final class WheelTestDocument: NSView {
     window.orderOut(nil)
     defer { window.close() }
     var failures: [String] = []
+    // Guard: a wheel swallowed before the scroll view must still fail, resend included.
+    document.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: scroll.contentSize.height + 120)
+    scroll.layoutSubtreeIfNeeded()
+    if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0),
+       let event = NSEvent(cgEvent: cg),
+       await wheelMoves(label: "Boundary sink", send: { WheelSink().scrollWheel(with: event) }, {
+         scroll.contentView.bounds.minY != 0
+       }) {
+      failures.append("Boundary wheel: a swallowed wheel passed the scroll check")
+    }
     for travel in [10.0, 59.0, 120.0] {
       document.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: scroll.contentSize.height + travel)
       scroll.layoutSubtreeIfNeeded()
@@ -132,9 +159,10 @@ private final class WheelTestDocument: NSView {
             failures.append("\(label) wheel: no event target over the \(spot)"); continue
           }
           // The main window routes a wheel in sendEvent, before SwiftUI sees it; any other window by hit test.
-          if window is AIManagerWindow { window.sendEvent(event) } else { hit.scrollWheel(with: event) }
-          _ = await waitUntil(timeout: 2) { scroll.contentView.bounds.minY != top }
-          if scroll.contentView.bounds.minY == top {
+          let moved = await wheelMoves(label: "\(label) \(spot)", send: {
+            if window is AIManagerWindow { window.sendEvent(event) } else { hit.scrollWheel(with: event) }
+          }) { scroll.contentView.bounds.minY != top }
+          if !moved {
             failures.append("\(label) wheel: a \(unit == .line ? "line" : "pixel") wheel over the \(spot) of the "
               + "\(Int(scroll.frame.width))x\(Int(scroll.frame.height)) area (\(type(of: hit))) did not scroll it")
             print("WHEEL_STATE top=\(top) travel=\(travel) sign=\(sign) document=\(scroll.documentView?.frame ?? .zero) clip=\(scroll.contentView.bounds) attached=\(scroll.window === window) point=\(event.locationInWindow) target=\(AIMHostingView.visible(in: root).flatMap { AIMHostingView.smallestScrollView(in: $0, at: event.locationInWindow) } === scroll)")
@@ -159,9 +187,10 @@ private final class WheelTestDocument: NSView {
       if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 40 * sign, wheel2: 0, wheel3: 0) {
         cg.location = CGPoint(x: spot.x, y: screenHeight - spot.y)
         if let event = NSEvent(cgEvent: cg) {
-          window.sendEvent(event)
-          _ = await waitUntil(timeout: 2) { page.contentView.bounds.minY != top }
-          if page.contentView.bounds.minY == top { failures.append("\(label) wheel: a wheel over the fixed header did not scroll the page") }
+          let moved = await wheelMoves(label: "\(label) header", send: { window.sendEvent(event) }) {
+            page.contentView.bounds.minY != top
+          }
+          if !moved { failures.append("\(label) wheel: a wheel over the fixed header did not scroll the page") }
           page.contentView.scroll(to: NSPoint(x: 0, y: top))
           page.reflectScrolledClipView(page.contentView)
         }
