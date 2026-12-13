@@ -656,7 +656,9 @@ enum AIManagerNativeContract {
     for spec in ProviderCatalog.all {
       let icon = AIManagerBrand.providerIcon(for: spec.id)
       expect(icon.size.width > 0 && icon.isTemplate, "\(spec.name) has no template icon or monogram")
-      expect(icon === AIManagerBrand.providerIcon(for: spec.id), "\(spec.name) icon is not cached")
+      AIManagerBrand.dropReclaimableImages()
+      expect(icon === AIManagerBrand.providerIcon(for: spec.id),
+             "\(spec.name) icon is not cached (it must survive memory pressure)")
     }
     let monogram = AIManagerBrand.monogram(for: ProviderID(rawValue: "no-such-provider"))
     expect(monogram.isTemplate && rendersInk(monogram), "The monogram fallback is blank or not a template")
