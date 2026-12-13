@@ -84,7 +84,7 @@
   const FAQ = [
     ['Is Switch free?', 'Yes. Switch is free and open source under the MIT license.'],
     ['Which Macs does Switch support?', 'Switch requires macOS 14 or later on Apple silicon. The npm package is also for Apple silicon Macs.'],
-    ['How much CPU and memory does it use?', 'Switch is a native Swift app with no Electron or web views. It refreshes usage and sleeps between checks. In the published day-long measurement, it averaged 0.6% CPU and about 20 MB of idle memory.'],
+    ['How much CPU and memory does it use?', 'Switch is a native Swift app with no Electron or web views. It refreshes usage and sleeps between checks. In the published day-long measurement, it averaged 0.6% CPU. Switch 3.15.1 uses about 68 MB of memory when idle.'],
     ['What changes when I switch accounts?', 'For supported tools, Switch updates the login while keeping local settings and workspace data in place. Some tools use separate account profiles. Other providers support usage checks without changing a coding tool login. Cloud history and attachments can still require the original account.'],
     ['What if a switch fails?', 'Switch backs up the previous login and replaced data. Failed changes have recovery options.'],
     ['Does Switch read Keychain or browser cookies?', 'No. Switch does not read the macOS Keychain or browser cookie stores. Providers that need a browser session accept a session value you paste.'],

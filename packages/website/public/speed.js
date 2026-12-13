@@ -1,15 +1,15 @@
 // Performance cards: each card loops through beats of [big text, label, ms]. The graphic above follows the beat.
 // Numbers come from a running Switch 3.8.2: about 0.1% CPU between usage checks, under a second of CPU per
-// check, 0.6% over a day, about 20 MB resident when idle. The Electron apps were measured on the same Mac.
+// check, 0.6% over a day. Idle memory, about 68 MB, is from Switch 3.15.1. The Electron apps were measured on the same Mac.
 (() => {
   const root = document.querySelector('.speed');
   if (!root) return;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const CARDS = {
     cpu: [['0.1%', 'between checks', 3400], ['<1 s', 'per usage check', 2400], ['0.6%', 'averaged over a day', 3000]],
-    mem: [[20, 'Switch, when idle', 3200], [170, 'an Electron chat app', 2300], [520, 'an Electron mail app', 2800]],
+    mem: [[68, 'Switch, when idle', 3200], [170, 'an Electron chat app', 2300], [520, 'an Electron mail app', 2800]],
     speed: [['Native', 'Swift and SwiftUI', 0]],
-    dl: [['23.5 MB', 'download, all of it', 0]],
+    dl: [['26.4 MB', 'download, all of it', 0]],
   };
   const APPS = ['Switch', 'chat app', 'mail app'];
   const chars = s => [...s].map((c, n) => `<i style="--n:${n}">${c === ' ' ? '&nbsp;' : c.replace('<', '&lt;')}</i>`).join('');
@@ -126,7 +126,7 @@
     settings: '<path d="M8 1.6l1.1 1.7 2-.3.5 2 1.8 1-.8 1.9.8 1.9-1.8 1-.5 2-2-.3L8 14.4l-1.1-1.7-2 .3-.5-2-1.8-1 .8-1.9-.8-1.9 1.8-1 .5-2 2 .3z"/><circle cx="8" cy="8" r="2.1" fill="#fff"/>',
     maintenance: '<path d="M10.4 1.8a3 3 0 0 0-3 3.9L2.1 11a1.3 1.3 0 0 0 1.8 1.8l5.3-5.3a3 3 0 0 0 3.9-3l-1.7 1.6-1.6-.4-.4-1.6z"/><path d="M3.4 2.2 6 4.8l-.9.9-2.6-2.6z"/>',
   };
-  const NAV = [['overview', 'Overview'], ['accounts', 'Accounts'], ['settings', 'Settings'], ['maintenance', 'Maintenance']];
+  const NAV = [['overview', 'Overview'], ['accounts', 'Accounts'], ['maintenance', 'Utilities'], ['settings', 'Settings']];
   const card = (title, sub, body, extra = '') => `<section class="mw-cd"><header><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}${extra}</header>${body}</section>`;
   const bar = (w, c) => `<span class="mw-bar"><i style="width:${w}%;background:${c}"></i></span>`;
   const accRow = (on, who, plan, w, c) => `<div class="mw-ar">${on ? '<svg viewBox="0 0 12 12"><path d="M2 6.4 4.8 9 10 3"/></svg>' : '<i></i>'}<span>${who}</span><em>${plan}</em>${bar(w, c)}<small>${w}%</small></div>`;
