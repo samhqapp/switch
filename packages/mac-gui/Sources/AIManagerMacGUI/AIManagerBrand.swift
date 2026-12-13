@@ -160,6 +160,9 @@ enum AIManagerBrand {
 
   private static let images = NSCache<NSString, NSImage>()
 
+  /// What memory pressure does to the shared cache; the contract calls it.
+  static func dropReclaimableImages() { images.removeAllObjects() }
+
   private static func decoded(_ url: URL, template: Bool) -> NSImage? {
     let key = (url.path + (template ? "|template" : "|color")) as NSString
     if let image = images.object(forKey: key) { return image }
@@ -215,19 +218,23 @@ enum AIManagerBrand {
     providerIconAliases[providerID.rawValue] ?? providerID.rawValue
   }
 
+  // Kept for the app's life: about 80 small icons. The reclaimable `images` cache drops every
+  // entry under memory pressure, and rows would then decode from disk on each redraw.
+  private static var providerIcons: [String: NSImage] = [:]
+
   /// Monochrome template icon for any provider id. The official mono brand mark wins, then the
   /// older glyphs, the packaged CodexBar SVG, and a monogram. Loaded once per id; callers never
   /// touch the disk on redraw.
   static func providerIcon(for providerID: ProviderID, in bundle: Bundle = .main) -> NSImage {
-    let key = (bundle.bundleURL.path + "|icon|" + providerID.rawValue) as NSString
-    if let image = images.object(forKey: key) { return image }
+    let key = bundle.bundleURL.path + "|" + providerID.rawValue
+    if let image = providerIcons[key] { return image }
     let name = providerIconName(for: providerID)
     let image = providerBrand(for: providerID)?.glyph.flatMap { brandPDF($0, template: true, in: bundle) }
       ?? providerGlyph(for: providerID, in: bundle)
       ?? providerGlyph(for: ProviderID(rawValue: name), in: bundle)
       ?? providerSVG(named: name, in: bundle)
       ?? monogram(for: providerID)
-    images.setObject(image, forKey: key)
+    providerIcons[key] = image
     return image
   }
 
