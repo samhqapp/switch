@@ -1,6 +1,17 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.15.1 makes Use reach your terminals and keeps Switch light when it sits idle.
+
+- Use on a Claude account now switches plain `claude` in zsh, bash, and fish, including
+  terminals that are already open. They follow on their next command. Chats and project
+  history stay shared across accounts.
+- Settings > Accounts > "Use the selected Claude account in terminals" turns this off, and Use then
+  leaves your shell alone.
+- Claude started from Switch always uses the selected account's sign-in.
+- Idle memory stays around 68 MB, down from 250-300 MB. Usage history loads in a
+  short-lived helper that quits after each refresh.
+
 Switch 3.15 quiets limit reminders, removes every saved copy of a deleted sign-in, and
 fixes two sign-in problems.
 
