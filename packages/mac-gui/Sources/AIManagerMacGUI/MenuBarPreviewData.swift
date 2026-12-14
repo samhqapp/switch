@@ -23,7 +23,7 @@ enum MenuBarPopoverPreviewData {
     accounts: [
       MenuBarAccountSnapshot(
         id: UUID(uuidString: "66D91DF8-056C-4DD0-AF97-EAF45D74A8D2")!,
-        identity: "ladygaga@gmail.com", detail: "Codex CLI · Personal",
+        identity: "avery@example.com", detail: "Codex CLI · Personal",
         isVerified: true, isActive: true,
         usage: MenuBarUsageSnapshot(
           usedPercentage: 42, secondaryUsedPercentage: 68,
@@ -37,7 +37,7 @@ enum MenuBarPopoverPreviewData {
           primaryMinutes: 300, secondaryMinutes: 10_080)),
       MenuBarAccountSnapshot(
         id: UUID(uuidString: "15431467-BF10-4BCB-9300-C785336CB1D1")!,
-        identity: "bankai39@gmail.com", detail: "Codex CLI · Studio",
+        identity: "jules@example.com", detail: "Codex CLI · Studio",
         isVerified: true, isActive: false,
         usage: MenuBarUsageSnapshot(
           usedPercentage: 18, secondaryUsedPercentage: 37,
@@ -51,7 +51,7 @@ enum MenuBarPopoverPreviewData {
           primaryMinutes: 300, secondaryMinutes: 10_080)),
       MenuBarAccountSnapshot(
         id: UUID(uuidString: "DB9AB65A-F894-426D-8A16-86772A8F054D")!,
-        identity: "joestar89@gmail.com", detail: "Codex CLI · Personal",
+        identity: "casey@example.com", detail: "Codex CLI · Personal",
         isVerified: false, isActive: false),
     ])
 

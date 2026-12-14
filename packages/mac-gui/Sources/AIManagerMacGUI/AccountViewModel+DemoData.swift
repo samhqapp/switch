@@ -19,7 +19,7 @@ enum DemoData {
     static let serviceAccounts: [AccountRecord] = {
         var droid = genericAccount(.droid)
         droid.identity.accountID = "Droid personal"
-        droid.identity.email = "s***@gmail.com"
+        droid.identity.email = "s***@example.com"
         return [genericAccount(.grokBuild), genericAccount(.claudeCode), droid]
     }()
 
@@ -243,8 +243,8 @@ enum DemoData {
 
     /// Two Codex CLI accounts: one signed in and the default, one that needs sign-in.
     static let accounts = [
-        account(id: "7A08CA5E-F528-4E45-B730-DAF68B0A3133", email: "ladygaga@gmail.com", workspace: "personal", state: .verifiedWithCodex, detail: "Codex CLI account check completed at 10:15 AM."),
-        account(id: "5EA89BE0-D9A1-4727-983B-91640279C396", email: "bankai39@gmail.com", workspace: "design-team", state: .needsSignIn, detail: "Sign in before this account can launch Codex."),
+        account(id: "7A08CA5E-F528-4E45-B730-DAF68B0A3133", email: "avery@example.com", workspace: "personal", state: .verifiedWithCodex, detail: "Codex CLI account check completed at 10:15 AM."),
+        account(id: "5EA89BE0-D9A1-4727-983B-91640279C396", email: "jules@example.com", workspace: "design-team", state: .needsSignIn, detail: "Sign in before this account can launch Codex."),
     ]
 
     private static func utcDay(_ date: Date) -> String {
@@ -422,8 +422,8 @@ enum DemoData {
     }
 
     static let discoveries = [
-        source(id: "default-home", path: "/Demo/Sources/.codex", email: "ladygaga@gmail.com", workspace: "personal", settings: ["config.toml", "AGENTS.md", "rules", "skills"], active: 248, archived: 19),
-        source(id: "orca-team", path: "/Demo/Sources/Orca/team", email: "bankai39@gmail.com", workspace: "research-team", settings: ["config.toml", "rules", "skills", "hooks.json"], active: 291, archived: 9),
+        source(id: "default-home", path: "/Demo/Sources/.codex", email: "avery@example.com", workspace: "personal", settings: ["config.toml", "AGENTS.md", "rules", "skills"], active: 248, archived: 19),
+        source(id: "orca-team", path: "/Demo/Sources/Orca/team", email: "jules@example.com", workspace: "research-team", settings: ["config.toml", "rules", "skills", "hooks.json"], active: 291, archived: 9),
         DiscoveredSource(
             id: "needs-sign-in",
             path: URL(fileURLWithPath: "/Demo/Sources/Needs Sign-in", isDirectory: true),
@@ -444,7 +444,7 @@ enum DemoData {
         ),
     ]
 
-    static let manualSource = source(id: "chosen-home", path: "/Demo/Sources/Chosen Home", email: "joestar89@gmail.com", workspace: "freelance", settings: ["config.toml", "AGENTS.md"], active: 37, archived: 2)
+    static let manualSource = source(id: "chosen-home", path: "/Demo/Sources/Chosen Home", email: "casey@example.com", workspace: "freelance", settings: ["config.toml", "AGENTS.md"], active: 37, archived: 2)
 
     static func importPlan(source: DiscoveredSource, identity: AccountIdentity, mode: ImportMode, paths: ManagerPaths) -> ImportPlan {
         let id: UUID

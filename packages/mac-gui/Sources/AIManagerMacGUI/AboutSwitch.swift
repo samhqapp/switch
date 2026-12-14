@@ -32,6 +32,7 @@ struct AboutLink: Identifiable {
   let label: String
   let title: String
   let url: URL
+  var fallbackURL: URL? = nil
   var id: String { label + title }
 }
 
@@ -47,11 +48,12 @@ enum SwitchAbout {
     label: "Release notes", title: "GitHub releases", url: repository.appendingPathComponent("releases"))
   static let license = AboutLink(
     label: "License", title: "MIT license", url: repository.appendingPathComponent("blob/master/LICENSE"))
-  static let links = [
-    website, releaseNotes,
-    AboutLink(label: "Report a problem", title: "GitHub issues", url: repository.appendingPathComponent("issues")),
-    license,
-  ]
+  static let support = AboutLink(
+    label: "Support", title: "support@samhq.app", url: URL(string: "mailto:support@samhq.app")!)
+  static let forum = AboutLink(
+    label: "Forum", title: "forum.samhq.app", url: URL(string: "https://forum.samhq.app/")!, fallbackURL: support.url)
+  static let contactLinks = [forum, support]
+  static let links = [website, releaseNotes] + contactLinks + [license]
   static let credits = [
     AboutLink(label: "OpenUsage", title: "Usage adapters", url: URL(string: "https://github.com/robinebers/openusage")!),
     AboutLink(label: "CodexBar", title: "Usage adapters", url: URL(string: "https://github.com/steipete/CodexBar")!),
@@ -91,6 +93,10 @@ enum SwitchAbout {
   }()
 
   static func open(_ url: URL) { NSWorkspace.shared.open(url) }
+
+  static func open(_ link: AboutLink) {
+    if !NSWorkspace.shared.open(link.url), let fallback = link.fallbackURL { open(fallback) }
+  }
 
   private static var window: NSWindow?
 
@@ -143,6 +149,11 @@ private struct SwitchAboutWindow: View {
         AIMButton(title: "License") { SwitchAbout.open(SwitchAbout.license.url) }
       }
       .padding(.top, AboutMetrics.windowButtonsTop)
+      VStack(spacing: AIMTheme.rowSpacing) {
+        ForEach(SwitchAbout.contactLinks) { AboutLinkRow(link: $0) }
+      }
+      .padding(.horizontal, AboutMetrics.windowGutter)
+      .padding(.top, AboutMetrics.buttonsTop)
       Spacer(minLength: 0)
       Text(SwitchAbout.copyright).aimText(.secondary).padding(.bottom, AboutMetrics.footerBottom)
     }
@@ -268,7 +279,7 @@ private struct AboutLinkRow: View {
 
   var body: some View {
     LabeledContent {
-      Button { SwitchAbout.open(link.url) } label: {
+      Button { SwitchAbout.open(link) } label: {
         HStack(spacing: AboutMetrics.linkArrowGap) {
           Text(verbatim: link.title).aimText(.secondary).lineLimit(1)
           Image(systemName: "arrow.up.right").aimFont(.caption).foregroundStyle(.tertiary)

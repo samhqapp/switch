@@ -55,7 +55,7 @@ struct OverviewSeries: Identifiable, Equatable {
   /// tells two accounts with one label apart.
   var service: String?
 
-  /// What a tooltip names: "Claude Code · surajmandalcell@gmail" (the tool, then the account), or the
+  /// What a tooltip names: "Claude Code · ada@example" (the tool, then the account), or the
   /// bare label for a model, a project, "Other", and a shared group that already carries the tool name.
   var tipLabel: String {
     guard let service, !label.hasSuffix(" (shared)") else { return label }
