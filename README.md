@@ -18,7 +18,8 @@
   <a href="https://github.com/samhqapp/switch/releases/latest"><b>Download for Mac</b></a> &nbsp;·&nbsp;
   <a href="https://switch.samhq.app">Website</a> &nbsp;·&nbsp;
   <a href="#installation">Installation</a> &nbsp;·&nbsp;
-  <a href="https://github.com/samhqapp/switch/issues">Report a problem</a>
+  <a href="https://forum.samhq.app/">Forum</a> ·
+  <a href="mailto:support@samhq.app">Email support</a>
 </p>
 
 <p align="center">

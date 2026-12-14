@@ -1383,6 +1383,15 @@ enum AIManagerNativeContract {
     if mainMenu.items.map(\.title) != expectedMenus {
       failures.append("Main menu order does not match the native menu contract")
     }
+    if SwitchAbout.contactLinks.map(\.label) != ["Forum", "Support"]
+      || SwitchAbout.contactLinks.map({ $0.url.absoluteString }) != [
+        "https://forum.samhq.app/", "mailto:support@samhq.app",
+      ]
+      || SwitchAbout.forum.fallbackURL != SwitchAbout.support.url
+      || !SwitchAbout.contactLinks.allSatisfy({ contact in SwitchAbout.links.contains { $0.id == contact.id } })
+    {
+      failures.append("About and Settings must offer the forum and the support email")
+    }
     func command(_ menu: String, _ title: String, key: String, modifiers: NSEvent.ModifierFlags = .command) {
       guard let item = mainMenu.item(withTitle: menu)?.submenu?.item(withTitle: title) else {
         failures.append("\(menu) > \(title) is missing")
@@ -1406,6 +1415,8 @@ enum AIManagerNativeContract {
     command("File", "Close Window", key: "w")
     command("Window", "Minimize", key: "m")
     command("View", "Search", key: "k")
+    nativeCommand("Help", "Ask on the forum", action: #selector(AIManagerMenuController.askOnForum(_:)))
+    nativeCommand("Help", "Email support", action: #selector(AIManagerMenuController.emailSupport(_:)))
     for (index, page) in AIManagerPage.allCases.enumerated() {
       command("View", page.title, key: String(index + 1))
     }
@@ -2922,8 +2933,8 @@ enum AIManagerNativeContract {
     func series(_ label: String, _ service: String?) -> OverviewSeries {
       OverviewSeries(id: label, label: label, color: .blue, tokens: 1, daily: [1], service: service)
     }
-    expect(series("surajmandalcell@gmail", "claude-code").tipLabel == "Claude Code · surajmandalcell@gmail"
-      && series("me@mandalsuraj", "codex").tipLabel == "Codex CLI · me@mandalsuraj"
+    expect(series("ada@example", "claude-code").tipLabel == "Claude Code · ada@example"
+      && series("grace@example", "codex").tipLabel == "Codex CLI · grace@example"
       && series("Droid 1", "droid").tipLabel == "Droid · Droid 1"
       && series("Claude Code (shared)", "claude-code").tipLabel == "Claude Code (shared)"
       && series("claude-opus", nil).tipLabel == "claude-opus",

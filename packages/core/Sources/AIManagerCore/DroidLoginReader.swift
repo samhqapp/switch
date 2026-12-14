@@ -96,7 +96,7 @@ public struct DroidLoginReader: Sendable {
     }
 
     /// The token's `sub` claim, read without a prompt. An expired token still names its account,
-    /// so two logins whose doctor masks match ("s***@gmail.com") can still be told apart.
+    /// so two logins whose doctor masks match ("s***@example.com") can still be told apart.
     func subject(files: [String: Data]) -> String? {
         guard let login = try? decrypt(files: files, interactive: false),
               let subject = Fmt.jwtClaims(login.accessToken)?["sub"].string, !subject.isEmpty else { return nil }

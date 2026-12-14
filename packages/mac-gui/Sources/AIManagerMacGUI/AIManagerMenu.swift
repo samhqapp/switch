@@ -92,6 +92,8 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   }
 
   @objc func showAbout(_ sender: Any?) { SwitchAbout.show() }
+  @objc func askOnForum(_ sender: Any?) { SwitchAbout.open(SwitchAbout.forum) }
+  @objc func emailSupport(_ sender: Any?) { SwitchAbout.open(SwitchAbout.support) }
   @objc func performCheckForUpdates(_ sender: Any?) { checkForUpdates() }
   @objc func showSettings(_ sender: Any?) { navigate(to: .settings) }
   @objc func showOverview(_ sender: Any?) { navigate(to: .overview) }
@@ -192,7 +194,12 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   }
 
   private func helpItems() -> [NSMenuItem] {
-    [item("\(applicationName) Help", #selector(NSApplication.showHelp(_:)), key: "?", target: NSApp)]
+    [
+      item("\(applicationName) Help", #selector(NSApplication.showHelp(_:)), key: "?", target: NSApp),
+      .separator(),
+      item("Ask on the forum", #selector(askOnForum(_:)), target: self),
+      item("Email support", #selector(emailSupport(_:)), target: self),
+    ]
   }
 
   private func parentMenu(_ title: String, items: [NSMenuItem]) -> NSMenuItem {

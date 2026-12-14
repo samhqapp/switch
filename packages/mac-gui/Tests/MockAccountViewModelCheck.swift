@@ -35,7 +35,7 @@ struct MockAccountViewModelCheck {
         precondition(DemoData.accounts.filter { $0.verification.state == .needsSignIn }.count == 1)
         precondition(DemoData.serviceAccounts.map(\.identity.providerID) == [.grokBuild, .claudeCode, .droid])
         let droidDemo = DemoData.serviceAccounts[2].identity
-        precondition(droidDemo.accountID == "Droid personal" && droidDemo.email == "s***@gmail.com")
+        precondition(droidDemo.accountID == "Droid personal" && droidDemo.email == "s***@example.com")
         precondition(model.status?.accounts.count == baseCount)
         precondition(model.providerUsage.count == baseCount, "Demo accounts lack usage")
         let claudeDemo = DemoData.serviceAccounts[1]
