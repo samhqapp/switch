@@ -1,15 +1,6 @@
 {
   "pins" : [
     {
-      "identity" : "indiecrumb-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/samhqapp/indiecrumb-swift",
-      "state" : {
-        "revision" : "be8c2e8415306113de37abb183f1a554f5fdec68",
-        "version" : "0.3.8"
-      }
-    },
-    {
       "identity" : "permissionflow",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/jaywcjlove/PermissionFlow.git",
@@ -25,6 +16,15 @@
       "state" : {
         "revision" : "6468d51fae728157b04bf0f20c0bdfea11151a78",
         "version" : "0.3.2"
+      }
+    },
+    {
+      "identity" : "samhq-telemetry-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/samhqapp/samhq-telemetry-swift",
+      "state" : {
+        "revision" : "be8c2e8415306113de37abb183f1a554f5fdec68",
+        "version" : "0.3.8"
       }
     },
     {
