@@ -1,7 +1,7 @@
-// Every limit, live: the cards beside the auto switch tile. Each design is one .opt child of [data-meters];
+// Every limit, live: the cards beside the login change tile. Each design is one .opt child of [data-meters];
 // vary.js shows one at a time. Every design follows the tile's k-auto events:
 //   { phase: 'reset', pct: 76 }  ada.lovelace is the default again, Session 76%
-//   { pct: n }                   ada.lovelace's Claude Code Session drains (76 down to 1)
+//   { pct: n }                   ada.lovelace's Claude Code Session goes from 76 to 58
 //   { phase: 'switch' }          Switch makes katherine.johnson the default
 (() => {
   const root = document.querySelector('[data-meters]');

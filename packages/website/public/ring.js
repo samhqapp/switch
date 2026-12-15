@@ -1,11 +1,11 @@
 // Limits, live (bento tile): design options for the vary.js picker. Styles live in ring.css.
-// Every option tells one story: ada.lovelace drains live, runs low, and Switch moves Claude Code to
-// katherine.johnson before the limit. Only the shown option animates, and only while it is on screen.
+// Every option tells one story: ada.lovelace's usage updates live, then Claude Code changes to the
+// katherine.johnson login. Only the shown option animates, and only while it is on screen.
 (() => {
   const host = document.querySelector('[data-limring]');
   if (!host) return;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const LOW = 5, FROM = 76, TO = 65;
+  const LOW = 58, FROM = 76, TO = 65;
   const INK = '#1D1D1F', CL = '#D97757', CX = '#10A37F', RED = '#E5484D';
   const ADA = 'ada.lovelace', KAT = 'katherine.johnson', GRACE = 'grace.hopper', LINUS = 'linus.torvalds';
   const IMG = { cc: 'assets/tools/claude-code.webp', cx: 'assets/tools/openai.webp', sw: 'assets/icon-256.webp' };
@@ -152,7 +152,7 @@
   // 1. A large rolling numeral over a hairline.
   const num = {
     id: 'num', name: 'Numeral',
-    html: `<div class="lr-nm"><div class="lr-nm-hd">${src('cc')}<span class="lr-src lr-nm-msg"><img src="${IMG.sw}" alt="">Switched before the limit</span></div>` +
+    html: `<div class="lr-nm"><div class="lr-nm-hd">${src('cc')}<span class="lr-src lr-nm-msg"><img src="${IMG.sw}" alt="">Now on the other login</span></div>` +
       '<div class="lr-nm-big"><span class="lr-r"></span><span class="lr-nm-pc">%</span></div><div class="lr-nm-bar"><i></i><u></u></div>' +
       '<div class="lr-nm-ft"><span class="lr-nm-who lr-sp"></span><span class="lr-nm-sub">Session left</span></div></div>',
     make(st) {
@@ -610,7 +610,7 @@
   host.dataset.vary = 'limring';
   host.dataset.label = 'Limits, live';
   host.setAttribute('role', 'img');
-  host.setAttribute('aria-label', 'Remaining limits update live. When ada.lovelace runs low, Switch moves Claude Code to katherine.johnson before the limit.');
+  host.setAttribute('aria-label', 'The usage left updates live, then Claude Code changes from the ada.lovelace login to the katherine.johnson login.');
   const saved = (+(localStorage.getItem('vary:limring') || 0) % DEFS.length + DEFS.length) % DEFS.length;
   const opts = DEFS.map((d, i) => {
     const el = document.createElement('div');

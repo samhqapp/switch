@@ -265,18 +265,18 @@
       }
     });
   }
-  // Auto switch on a 608 by 420 stage: ada.lovelace drains to 1%, Switch makes katherine.johnson the default,
-  // and the open Claude Code session resumes on it.
-  const AUTO = { svc: 'Claude Code', win: 'Session', from: 'ada.lovelace', to: 'katherine.johnson', a: 76, b: 65, id: '7c1e9a2f' };
-  const RESUME = 'Continue. A usage limit cut your last turn short; redo the last step if it did not finish.';
-  const banner = () => `<div class="as-ban"><img src="assets/icon-256.webp" alt=""><div><div class="al-t"><b>Switch</b><time>now</time></div><p>${AUTO.svc} account ${AUTO.from} has 1% left. Switched to ${AUTO.to}.</p></div></div>`;
+  // Login change on a 608 by 420 stage: ada.lovelace works from 76% to 58% left, Switch makes katherine.johnson
+  // the default, and the local Claude Code conversation opens on it.
+  const AUTO = { svc: 'Claude Code', win: 'Session', from: 'ada.lovelace', to: 'katherine.johnson', a: 76, end: 58, b: 65, id: '7c1e9a2f' };
+  const RESUME = 'Write a short summary of the changes to the sync job for the team.';
+  const banner = () => `<div class="as-ban"><img src="assets/icon-256.webp" alt=""><div><div class="al-t"><b>Switch</b><time>now</time></div><p>${AUTO.svc} switched to ${AUTO.to}.</p></div></div>`;
   const emitAuto = d => document.dispatchEvent(new CustomEvent('k-auto', { detail: d }));
   const frames = (alive, ms, on) => new Promise(res => { const t0 = performance.now(); const f = now => { if (!alive()) return res(); const t = Math.min(1, (now - t0) / ms); on(t); if (t < 1) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
-  const drain = (alive, ms, on) => { let last = -1; return frames(alive, ms, t => { const v = Math.max(1, Math.round(AUTO.a - (AUTO.a - 1) * (1 - Math.pow(1 - t, 2.2)))); if (v !== last) { last = v; on(v); emitAuto({ pct: v }); } }); };
+  const drain = (alive, ms, on) => { let last = -1; return frames(alive, ms, t => { const v = Math.round(AUTO.a - (AUTO.a - AUTO.end) * (1 - Math.pow(1 - t, 2.2))); if (v !== last) { last = v; on(v); emitAuto({ pct: v }); } }); };
   const count = (alive, from, to, ms, on) => frames(alive, ms, t => on(Math.round(from + (to - from) * (1 - Math.pow(1 - t, 3)))));
   const typeIn = async (node, s, ms, alive) => { if (!node) return; for (let n = 1; n <= s.length; n++) { if (!alive()) return; node.textContent = s.slice(0, n); await sleep(ms + (s[n - 1] === ' ' ? ms : 0)); } };
   const status = (who, n) => `<div class="as-sl"><span>${who} · ${AUTO.svc}</span><span>${AUTO.win} <b>${n}</b>% left</span></div>`;
-  const OLD = () => `<div class="pl">${PROMPT}<i class="cg">claude</i></div><div class="as-q">&gt; Add retries to the sync job</div><div><i class="as-dot">⏺</i> Update(src/sync.ts)</div><div class="as-dim">  ⎿  Added 12 lines</div><div><i class="as-dot">⏺</i> Bash(npm test)</div><div class="as-dim">  ⎿  PASS src/sync.test.ts (14 tests)</div><div><i class="as-dot">⏺</i> Update(src/retry.ts)</div><div class="as-lim">  ⎿  Usage limit reached · resets in 3h 19m</div><div class="as-box"><i>&gt;</i> <span class="as-ph">Try "add a test for retries"</span></div>${status(AUTO.from, `<span class="as-n0">${AUTO.a}</span>`)}`;
+  const OLD = () => `<div class="pl">${PROMPT}<i class="cg">claude</i></div><div class="as-q">&gt; Add retries to the sync job</div><div><i class="as-dot">⏺</i> Update(src/sync.ts)</div><div class="as-dim">  ⎿  Added 12 lines</div><div><i class="as-dot">⏺</i> Bash(npm test)</div><div class="as-dim">  ⎿  PASS src/sync.test.ts (14 tests)</div><div><i class="as-dot">⏺</i> Update(src/retry.ts)</div><div class="as-dim">  ⎿  Added 8 lines</div><div class="as-box"><i>&gt;</i> <span class="as-ph">Try "add a test for retries"</span></div>${status(AUTO.from, `<span class="as-n0">${AUTO.a}</span>`)}`;
   const NEW = () => `<div class="pl">${PROMPT}<span class="as-cmd"></span><span class="mt-cur as-c1"> </span></div><div class="as-box"><i>&gt;</i> <span class="as-mt"></span><span class="mt-cur as-c2"> </span></div>${status(AUTO.to, AUTO.b)}`;
   const SCENE = () => `<div class="zc-cam"><div class="zc-wall"></div><div class="mb zc-mb"><i class="mb-apple"></i><b>Terminal</b><span>Shell</span><span>Edit</span><span>View</span><i class="mb-sp"></i><span class="mb-st zc-st"><i class="k-gl" style="--g:url(assets/glyphs/claude.svg)"></i><b><span class="as-n">${AUTO.a}</span>%</b></span>${MB.bat}${MB.wifi}<span class="mb-clock">9:41 AM</span></div>` +
     `<div class="zc-tm"><div class="mt"><div class="mt-bar"><span class="mt-dots"><i></i><i></i><i></i></span><span class="mt-title">switch — claude — 64×15</span></div><div class="mt-body"><div class="mt-out"><div class="zc-old">${OLD()}</div><div class="zc-new">${NEW()}</div></div></div></div></div>${banner()}</div><i class="zc-flash"></i>`;
@@ -292,10 +292,10 @@
     focus(item, 3.2, 0); emitAuto({ phase: 'reset', pct: AUTO.a });
     await sleep(900); if (!alive()) return;
     await drain(alive, 3200, v => { n.textContent = v; n0.textContent = v; el.classList.toggle('low', v <= 10); }); if (!alive()) return;
-    flash(item, 'shake', 520); await sleep(700); if (!alive()) return;
+    await sleep(700); if (!alive()) return;
     el.dataset.ph = 'switch'; emitAuto({ phase: 'switch' }); focus(null, 1, 900);
     await sleep(450); el.classList.remove('low');
-    await count(alive, 1, AUTO.b, 700, v => { n.textContent = v; }); await sleep(1500); if (!alive()) return;
+    await count(alive, AUTO.end, AUTO.b, 700, v => { n.textContent = v; }); await sleep(1500); if (!alive()) return;
     el.dataset.ph = 'resume'; focus(q('.zc-tm'), 1.3, 900); await sleep(1000); if (!alive()) return;
     el.classList.add('t1'); await typeIn(q('.as-cmd'), `claude --resume ${AUTO.id}`, 40, alive);
     await sleep(350); if (!alive()) return; el.classList.add('t2'); await typeIn(q('.as-mt'), RESUME, 12, alive);

@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Switch: change saved coding accounts</title>
-<meta name="description" content="Change coding accounts and keep your local conversations. Save logins for supported tools and check usage from your Mac's menu bar.">
+<title>Switch: coding accounts and usage in your menu bar</title>
+<meta name="description" content="See usage and reset times for your coding tools in your Mac's menu bar, and move between your work and personal logins. Local conversations stay on your Mac.">
 <meta name="theme-color" content="#FFFFFF">
 <link rel="canonical" href="https://switch.samhq.app/">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://switch.samhq.app/">
-<meta property="og:title" content="Switch: change saved coding accounts">
-<meta property="og:description" content="Change coding accounts and keep your local conversations. Save logins for supported tools and check usage from your Mac's menu bar.">
+<meta property="og:title" content="Switch: coding accounts and usage in your menu bar">
+<meta property="og:description" content="See usage and reset times for your coding tools in your Mac's menu bar, and move between your work and personal logins. Local conversations stay on your Mac.">
 <meta property="og:image" content="https://switch.samhq.app/assets/og.jpg?v=monument">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="kit.css?v=brew">
@@ -22,12 +22,12 @@
 <link rel="stylesheet" href="ring.css">
 <link rel="stylesheet" href="mzoom.css">
 <style>[data-vary] { position: relative; } .opt[hidden] { display: none !important; }</style>
-<script src="kit.js?v=mem68" defer></script>
+<script src="kit.js?v=logins" defer></script>
 <script src="meters.js" defer></script>
-<script src="ring.js" defer></script>
+<script src="ring.js?v=logins" defer></script>
 <script src="mzoom.js" defer></script>
 <script src="lock.js" defer></script>
-<script src="speed.js" defer></script>
+<script src="speed.js?v=logins" defer></script>
 <script>addEventListener("load",function(){var n=navigator,h=location.hostname;if(!h||h=="localhost"||h=="127.0.0.1"||/\.local$/.test(h)||n.doNotTrack=="1"||window.doNotTrack=="1"||n.globalPrivacyControl)return;(window.requestIdleCallback||function(f){setTimeout(f,1500)})(function(){var s=document.createElement("script");s.src="/ga.js";s.async=true;document.head.appendChild(s)})})</script>
 </head>
 <body>
@@ -51,8 +51,8 @@
   <div class="grp" data-g="top">
   <section class="hero">
     <div class="h-badge"><span class="h-faces"><img src="assets/tools/claude-code.webp" alt=""><img src="assets/tools/openai.webp" alt=""><img src="assets/tools/cursor.webp" alt=""></span><span>For Claude Code, Codex, and more</span></div>
-    <h1 class="h-t"><em class="hw">Change coding accounts.</em><span class="g">Keep your local conversations.</span></h1>
-    <p class="h-sub">Keep saved logins for your coding tools. Choose another supported account when you need it.</p>
+    <h1 class="h-t"><em class="hw">Coding accounts and usage.</em><span class="g">Right in your menu bar.</span></h1>
+    <p class="h-sub">Keep your work and personal logins for each coding tool, and see how much usage is left.</p>
     <div class="h-cta">
       <span class="dd"><a class="bk1" data-dl href="#"><svg class="ap" aria-hidden="true"><use href="#i-apple"/></svg><span class="tx">Download for Mac<small>Free · Apple silicon</small></span></a><button type="button" class="dd-c" aria-haspopup="menu" aria-expanded="false" aria-label="Download options"><svg aria-hidden="true"><use href="#i-chev"/></svg></button></span>
       <a class="ghb" data-gh href="#" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>View on GitHub</span></a>
@@ -86,12 +86,12 @@
   <section class="bento">
     <div class="t m" data-reveal>
       <div data-mbar data-app="Finder"></div>
-      <div class="mrow"><div class="mcopy"><h3>Choose an account from the menu bar</h3><p>Keep a default account for each supported tool. Choose another saved login when you need it.</p><div class="mtoast" aria-live="polite"><span class="mtt"></span></div></div>
+      <div class="mrow"><div class="mcopy"><h3>Pick a login from the menu bar</h3><p>Each tool has a default login. Change it when you move between work and personal projects.</p><div class="mtoast" aria-live="polite"><span class="mtt"></span></div></div>
         <div data-mzoom><div class="mbig"><div data-mbz></div></div></div></div>
     </div>
 
     <div class="t a" data-reveal><div class="lab"><h3>Change to a saved login</h3><p>Select an account, then choose Switch.</p></div><div class="fill"><div data-pop data-foot="no"></div></div></div>
-    <div class="t b" data-reveal style="--i:1"><h3>See limits and reset times</h3><div data-limring></div></div>
+    <div class="t b" data-reveal style="--i:1"><h3>See usage and reset times</h3><div data-limring></div></div>
     <div class="t c" data-reveal style="--i:2"><h3>Tools and providers</h3><b data-count="78">78</b><ul data-tiles="15"></ul></div>
     <div class="t d" data-reveal style="--i:3"><div data-pal data-delay="700"></div></div>
 
@@ -103,7 +103,7 @@
     <div class="t h" data-reveal>
       <div data-mbar data-app="Finder" data-menus="2"></div>
       <div class="fill"><div data-alerts></div></div>
-      <div class="lab"><h3>Get alerts when limits run low</h3><p>Choose another saved account before a usage window runs out.</p></div>
+      <div class="lab"><h3>Get usage alerts</h3><p>Know when a usage window is nearly used up, and when it resets.</p></div>
     </div>
 
     <div class="t f" data-reveal style="--i:1"><div class="lab"><h3>Hide account details on screen</h3><p>Replace email addresses with stable aliases when you share your screen.</p></div><div class="fill">
@@ -112,7 +112,7 @@
     </div></div>
 
     <div class="t g" data-reveal>
-      <div class="lab"><h3>See usage across saved accounts</h3><p>See tokens per hour and per day, activity, account trends, and estimated API costs.</p>
+      <div class="lab"><h3>See your usage in detail</h3><p>See tokens per hour and per day, activity, account trends, and estimated API costs.</p>
         <ul class="gl"><li style="--c:#B57EDC">Tokens per hour and day</li><li style="--c:#2F7CF6">A year of activity</li><li style="--c:#E0735B">Trends by model</li><li style="--c:#2AB7CA">Share of tokens</li><li style="--c:#8BC34A">Estimated API cost</li></ul></div>
       <div class="gw"><div class="wsh dk"><div class="win dark pan"><img src="assets/ins-frame-today-dark.webp?v=315" alt=""><div class="pc"><img src="assets/ins-content-today-dark.webp?v=315" alt=""></div><i class="tl"><b></b><b></b><b></b></i></div></div></div>
     </div>
@@ -120,7 +120,7 @@
   </div>
 
   <div class="grp" data-g="limits">
-  <div class="sh" data-reveal><h2>Know when an account runs low. <span>Choose another login.</span></h2></div>
+  <div class="sh" data-reveal><h2>Change logins. <span>Keep your local conversations.</span></h2></div>
   <section class="lim">
     <div class="t la" data-reveal><div data-autosw></div></div>
     <div class="lm" data-reveal style="--i:1"><div data-meters></div></div>
@@ -154,7 +154,7 @@
   </section>
 
   <footer class="foot grp" data-g="foot">
-    <div class="f2"><div class="top2"><div class="fbrand"><img src="assets/icon-256.webp" alt=""><div><b>Switch</b><span>Saved coding accounts, ready to switch.</span></div></div><div class="fcols" data-links></div></div><div class="wm"><b>Switch</b></div><div class="fbar"><span>© 2026 Suraj Mandal</span><span>MIT License</span></div></div>
+    <div class="f2"><div class="top2"><div class="fbrand"><img src="assets/icon-256.webp" alt=""><div><b>Switch</b><span>Coding accounts and usage, in your menu bar.</span></div></div><div class="fcols" data-links></div></div><div class="wm"><b>Switch</b></div><div class="fbar"><span>© 2026 Suraj Mandal</span><span>MIT License</span></div></div>
   </footer>
 </div>
 

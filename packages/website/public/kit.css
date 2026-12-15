@@ -251,8 +251,8 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .pan .pc img { width: 100%; animation: pan 26s cubic-bezier(.65, 0, .35, 1) infinite; }
 @keyframes pan { 0%, 14% { transform: none; } 34%, 48% { transform: translateY(-28.8%); } 68%, 84% { transform: translateY(-40.3%); } 100% { transform: none; } }
 
-/* Auto switch: a 608 by 420 stage, zoomed to fill the tile. A close-up of the status item drains, the camera
-   pulls out for the banner, then pushes into Terminal, where Claude Code resumes on the next account. */
+/* Login change: a 608 by 420 stage, zoomed to fill the tile. A close-up of the status item, the camera pulls
+   out for the banner, then pushes into Terminal, where the local conversation opens on the other login. */
 .as { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; font-size: 13px; color: #1D1D1F; }
 .as-st { position: relative; flex: none; width: 608px; height: 420px; overflow: hidden; }
 .as-n { font-variant-numeric: tabular-nums; }
@@ -264,7 +264,6 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .as.t1:not(.t2) .as-c1, .as.t2 .as-c2 { display: inline-block; animation: k-blink 1s steps(1) infinite; }
 .as-dot { color: var(--cg); } .as-dim, .as-q { color: var(--dim); }
 .as-q { margin: 4px 0; padding-left: 8px; box-shadow: inset 2px 0 var(--box); }
-.as-lim { display: none; color: var(--cr); } .as:not([data-ph="drain"]) .as-lim { display: block; }
 /* Claude Code's prompt box and the status line under it */
 .as-box { margin-top: auto; padding: 3px 8px; border: 1px solid var(--box); border-radius: 5px; }
 .as-box > i { color: var(--dim); }

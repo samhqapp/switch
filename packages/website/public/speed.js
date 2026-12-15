@@ -137,7 +137,7 @@
     accounts: card('<img src="assets/tools/claude-code.webp" alt="">Claude Code', '', accRow(1, 'ada.lovelace@example', 'Max', 76, '#D97757') + accRow(0, 'katherine.johnson@example', 'Pro', 65, '#D97757')) +
       card('<img src="assets/tools/openai.webp" alt="">Codex CLI', '', accRow(1, 'grace.hopper@example', 'Plus', 59, '#10A37F') + accRow(0, 'linus.torvalds@example', 'Pro', 33, '#10A37F')),
     settings: card('Menu bar', '', `<div class="mw-sr"><span>Show remaining limits</span>${toggle(1)}</div><div class="mw-sr"><span>Privacy mode</span>${toggle(0)}</div>`) +
-      card('Auto switch', '', `<div class="mw-sr"><span>Switch accounts automatically</span>${toggle(1)}</div><div class="mw-sr"><span>Switch when an account has</span><span class="mw-pu">5% left</span></div>`),
+      card('Notifications', '', `<div class="mw-sr"><span>Almost out</span>${toggle(1)}</div><div class="mw-sr"><span>Available again</span>${toggle(1)}</div>`),
     maintenance: '<div class="mw-seg big"><i class="y">Cleanup</i><i>Backup</i></div>' +
       card('Cleanup', 'Old sessions and caches', [['Claude Code sessions', '1.2 GB'], ['Codex CLI logs', '840 MB'], ['Droid caches', '310 MB']].map(([n, s], i) => `<div class="mw-sr"><span><i class="mw-cb${i < 2 ? ' y' : ''}"></i>${n}</span><small>${s}</small></div>`).join(''), '<span class="mw-bt">Scan</span>'),
   };
