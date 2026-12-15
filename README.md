@@ -31,11 +31,11 @@
 
 ## Why Switch
 
-Switch keeps your coding accounts in one place and shows how much each one has left.
+Switch keeps your work and personal logins for each coding tool in one place, and shows how much usage is left.
 
-- **Quick.** Pick an account in the menu bar. Switch changes that tool's login for you.
+- **Quick.** Pick a login in the menu bar. Switch changes it in that tool for you.
 - **Careful.** It saves the old login and backs up what it replaces. Settings and local conversations stay.
-- **Clear.** See limits, reset times, and token use for every account.
+- **Clear.** See usage, reset times, and token use for each tool.
 - **Private.** Hide email addresses or turn on Privacy mode. Switch does not read browser cookie stores.
 - **Native.** A small Mac app, plus a terminal app.
 
