@@ -13,7 +13,7 @@ let package = Package(
     ],
     dependencies: [
         .package(
-            url: "https://github.com/samhqapp/indiecrumb-swift",
+            url: "https://github.com/samhqapp/samhq-telemetry-swift",
             .upToNextMinor(from: "0.3.8")
         ),
         .package(url: "https://github.com/samhqapp/sam-permissions.git", exact: "0.3.2"),
@@ -41,10 +41,10 @@ let package = Package(
             dependencies: [
                 "AIManagerCore",
                 "SwitchAppModel",
-                .product(name: "IndieCrumbCore", package: "indiecrumb-swift"),
-                .product(name: "IndieCrumbCrash", package: "indiecrumb-swift"),
-                .product(name: "IndieCrumbCrashUI", package: "indiecrumb-swift"),
-                .product(name: "IndieCrumbUsage", package: "indiecrumb-swift"),
+                .product(name: "IndieCrumbCore", package: "samhq-telemetry-swift"),
+                .product(name: "IndieCrumbCrash", package: "samhq-telemetry-swift"),
+                .product(name: "IndieCrumbCrashUI", package: "samhq-telemetry-swift"),
+                .product(name: "IndieCrumbUsage", package: "samhq-telemetry-swift"),
                 .product(name: "SamPermissions", package: "sam-permissions"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
