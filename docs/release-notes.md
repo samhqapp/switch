@@ -61,7 +61,7 @@ stays light on very large OpenCode and log files.
 - OpenCode token history reads only new messages: a usage pass takes 6-28 ms, down from
   about 870 ms.
 - A very long error line no longer freezes the event log for seconds.
-- A bad usage figure can no longer make auto switch change accounts.
+- A bad usage figure no longer affects which account is the default.
 - Very large Codex token totals no longer show a negative output share.
 
 Switch 3.12 shows more token history, finds your signed-in tools by itself, and works
@@ -149,7 +149,7 @@ without a security warning.
   account from a plan of what is left.
 - Overview is now a usage dashboard with daily history by account, model, and project,
   including Claude Code and Droid.
-- Switch accounts automatically when one runs low, and get action results as macOS
+- Set the order in which Switch uses your accounts, and get action results as macOS
   notifications.
 - Privacy mode shows each account as a made-up name for screenshots and screen sharing.
   Usage can show Left or Used, and every
