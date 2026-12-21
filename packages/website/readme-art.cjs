@@ -23,8 +23,7 @@ const accounts = [
   '  ⌕ Discover accounts', '  ↻ Recover interrupted work', '  ⏻ Quit', '',
   '↑↓ move   →/Enter select   Esc quit',
 ].join('\n');
-// Same text as AutoSwitchController's notification.
-const autoSwitch = 'Codex account ada.lovelace@example has 8% left. Switched to grace.hopper@example.';
+const autoSwitch = 'Codex account ada.lovelace@example has 8% left. Use grace.hopper@example?';
 
 const figure = (tile, title, text) =>
   `<figure><div class="tile">${tile}</div><figcaption><b>${title}</b><span>${text}</span></figcaption></figure>`;
@@ -57,7 +56,7 @@ ${figure(`<div class="pop"><img src="${url(`menubar-${theme}.webp`)}"></div>`, '
 </div>
 <div class="row" style="grid-template-columns:1fr 1.9fr">
 ${figure(`<div class="tw"><div class="twbar">${lights}<span>switch — 80×24</span></div><pre>${accounts}</pre></div>`, 'Also in the terminal.', 'Use the same saved accounts from the command line.')}
-${figure(`<div class="nt"><img src="${url('icon-256.webp')}"><div><div class="nth"><b>Switch</b><span>now</span></div><p>${autoSwitch}</p></div></div>`, 'Switches before you run out.', 'Auto switch moves to an account with room left.')}
+${figure(`<div class="nt"><img src="${url('icon-256.webp')}"><div><div class="nth"><b>Switch</b><span>now</span></div><p>${autoSwitch}</p></div></div>`, 'Asks before you change accounts.', 'One click moves you to an account with room left.')}
 </div></div></body></html>`;
 
 (async () => {

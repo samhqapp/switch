@@ -176,13 +176,13 @@
     });
   });
 
-  // 7. System Settings: the Auto switch settings, then each tool's accounts in grouped rows with level indicators.
+  // 7. System Settings: the account alert settings, then each tool's accounts in grouped rows with level indicators.
   mine('System Settings', el => {
     const chev = d => `<svg viewBox="0 0 10 16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
     const meter = (s, a) => a.windows.map(([w, p]) => `<span>${w}</span><span class="lm7-lv"><i class="lmx-wipe${isLow(p) ? ' low' : ''}" style="--w:${p}%;--c:${s.color}"></i></span><b>${p}%</b>`).join('');
     const row = (s, a) => `<div class="lm7-r${a.on ? ' on' : ''}"><span class="lm7-av">${initials(a)}</span><span class="lm7-tx"><b>${a.email}</b><small>${a.windows[0][0]} resets in <span data-t="${nick(a) + a.windows[0][0]}">${short(secs(a, a.windows[0][0]))}</span></small></span><span class="lm7-ms">${meter(s, a)}</span><span class="lm7-d"><span class="lm7-def">${ck('lm7-ck')}Default</span><span class="lm7-btn"><span>Switch</span>${sp('lm7-sp')}</span></span></div>`;
-    el.innerHTML = `<div class="lm7"><div class="lm7-tb"><span class="lm7-nv">${chev('M7.5 2.5 2 8l5.5 5.5')}${chev('M2.5 2.5 8 8l-5.5 5.5')}</span><b>Auto switch</b></div><div class="lm7-bd">` +
-      `<div class="lm7-g lmx-in"><div class="lm7-o"><span class="lm7-tx"><b>Switch accounts automatically</b><small>Make the next account in your Accounts order the default when one runs out.</small></span><span class="lm7-tg" aria-hidden="true"></span></div><div class="lm7-o"><span class="lm7-tx"><b>Switch when an account has</b></span><span class="lm7-pu">1% left<svg viewBox="0 0 8 12" aria-hidden="true"><path d="M1.5 4.5 4 2l2.5 2.5M1.5 7.5 4 10l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div></div>` +
+    el.innerHTML = `<div class="lm7"><div class="lm7-tb"><span class="lm7-nv">${chev('M7.5 2.5 2 8l5.5 5.5')}${chev('M2.5 2.5 8 8l-5.5 5.5')}</span><b>Account alerts</b></div><div class="lm7-bd">` +
+      `<div class="lm7-g lmx-in"><div class="lm7-o"><span class="lm7-tx"><b>Ask before changing accounts</b><small>Get an alert with a button to use another account. Nothing changes until you click.</small></span><span class="lm7-tg" aria-hidden="true"></span></div><div class="lm7-o"><span class="lm7-tx"><b>Alert when an account has</b></span><span class="lm7-pu">1% left<svg viewBox="0 0 8 12" aria-hidden="true"><path d="M1.5 4.5 4 2l2.5 2.5M1.5 7.5 4 10l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div></div>` +
       LIM.map((s, si) => `<h4 class="lmx-in" style="--d:${si * 3 + 1}">${tile(s)}${s.name}</h4><div class="lm7-g lmx-in" style="--d:${si * 3 + 2}">${s.accounts.map(a => row(s, a)).join('')}</div>`).join('') + '</div></div>';
     const [A, K] = el.querySelectorAll('.lm7-r'), bar = A.querySelector('.lm7-lv i'), n = A.querySelector('.lm7-ms b'), m = mark([A], [K]);
     const paint = v => { n.textContent = v + '%'; bar.style.setProperty('--w', v + '%'); bar.classList.toggle('low', isLow(v)); };
