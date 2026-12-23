@@ -16,7 +16,7 @@ let package = Package(
             url: "https://github.com/samhqapp/samhq-telemetry-swift",
             .upToNextMinor(from: "0.3.8")
         ),
-        .package(url: "https://github.com/samhqapp/sam-permissions.git", exact: "0.3.2"),
+        .package(url: "https://github.com/samhqapp/sam-permissions.git", exact: "0.3.6"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
     ],
     targets: [
