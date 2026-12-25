@@ -169,7 +169,7 @@ struct AddAccountFlow: View {
             VStack(alignment: .leading, spacing: 2) {
               Text("Finish signing in to \(selectedProviderName)").aimText(.section)
               Text(
-                "Sign in through a private temporary home. The saved account becomes available to \(selectedProviderName) after you finish."
+                "This sign-in uses a private temporary folder, separate from your current login. The saved account becomes available to \(selectedProviderName) after you finish."
               )
               .aimText(.secondary)
               .fixedSize(horizontal: false, vertical: true)
@@ -276,7 +276,7 @@ struct AddAccountFlow: View {
               ? "The account is ready in its own Claude Code profile. Your usual Claude session stays in place."
               : model.selectedProviderID == .grokBuild
                 ? "The account is ready in Grok Build. Its settings and sessions stay in the shared Grok home."
-                : "The account is saved. Its usage appears in Switch, and Set as Default makes it the one that \(selectedProviderName) uses.")
+                : "The account is saved. Its usage appears in Switch, and Make Default makes it the one that \(selectedProviderName) uses.")
             .aimText(.secondary)
           HStack(spacing: AIMTheme.rowSpacing) {
             DefaultAccountButton(isDefault: selectedIsDefault, disabled: model.isBusy, prominent: false) {
@@ -519,7 +519,7 @@ private struct ImportReviewPage: View {
       AIMSheetForm {
         Section("Plan") {
           DetailRow(label: "Account", value: plan.identity.displayName)
-          DetailRow(label: "Saved auth", value: plan.credentialDestination.path)
+          DetailRow(label: "Saved sign-in", value: plan.credentialDestination.path)
           if plan.mode == .full {
             DetailRow(label: "Shared Codex home", value: plan.sharedDestination.path)
             DetailRow(label: "Imported account data", value: plan.destination.path)
@@ -566,7 +566,7 @@ private struct ImportReviewPage: View {
             }
           }
         }
-        Section("Manifest · \(plan.manifest.filter(\.selected).count) selected") {
+        Section("Files to import · \(plan.manifest.filter(\.selected).count) selected") {
           ForEach(plan.manifest) { entry in
             HStack(spacing: AIMTheme.rowSpacing) {
               AIMIcon(name: entry.selected ? .check : .minimize).aimFont(.body)
@@ -614,7 +614,7 @@ private struct ImportResultPage: View {
             .accessibilityHint("Name this account. Leave it as is to keep the automatic name.")
         }
         Section("Result") {
-          DetailRow(label: "Saved auth", value: result.account.credentialFile.path)
+          DetailRow(label: "Saved sign-in", value: result.account.credentialFile.path)
           DetailRow(label: "Backup", value: result.backup.path)
           DetailRow(
             label: "Imported",
@@ -628,7 +628,7 @@ private struct ImportResultPage: View {
         Section {
           Notice(
             text:
-              "The imported account is ready. Choose Use for new Codex sessions when you want to switch.",
+              "The imported account is ready. To switch to it, choose Make Default on the Accounts page.",
             tone: AIMTheme.blue, icon: .success)
         }
       }
@@ -685,8 +685,8 @@ extension SourceSupport {
     case .supportedChatGPT: "ChatGPT account"
     case .supportedOAuth: "Subscription OAuth"
     case .apiKey: "API key"
-    case .missingAuth: "Missing auth"
-    case .malformedAuth: "Malformed auth"
+    case .missingAuth: "No sign-in found"
+    case .malformedAuth: "Unreadable sign-in file"
     case .keychainOnly: "Keychain only"
     case .unknown: "Unknown format"
     }

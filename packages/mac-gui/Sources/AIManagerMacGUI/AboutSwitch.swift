@@ -40,7 +40,7 @@ struct AboutLink: Identifiable {
 enum SwitchAbout {
   /// The About window's Animation setting. Reduce Motion always stops the glow.
   nonisolated static let animationKey = "aboutAnimation"
-  static let tagline = "Coding accounts and usage. Right in your menu bar."
+  static let tagline = "Coding accounts and usage in your menu bar."
   static let copyright = "© 2026 Suraj Mandal"
   private static let repository = URL(string: "https://github.com/samhqapp/switch")!
   static let website = AboutLink(label: "Website", title: "switch.samhq.app", url: URL(string: "https://switch.samhq.app")!)
@@ -252,7 +252,7 @@ struct SwitchAboutSettings: View {
       AIMSection("About window") {
         Toggle(isOn: $animates) {
           Text("Animation")
-          Text("The glow behind the icon breathes slowly.").aimText(.secondary)
+          Text("The glow behind the icon slowly brightens and dims.").aimText(.secondary)
         }
       }
       Text(SwitchAbout.copyright).aimText(.secondary)

@@ -2,7 +2,7 @@ import AIManagerCore
 import AppKit
 import SwiftUI
 
-/// Contract of the menu bar popover: 360 pt native layout, one row per Show in Menubar account,
+/// Contract of the menu bar popover: 360 pt native layout, one row per Show in Menu Bar account,
 /// window labels, bar colors, reset text, switching, footer actions, and the status item.
 @MainActor
 enum AIManagerMenuBarContract {
@@ -527,7 +527,7 @@ enum AIManagerMenuBarContract {
     store.didSwitch = { didSwitch += 1 }
 
     expect(store.rows.map(\.id) == [active.id, other.id, signIn.id, generic.id],
-      "Rows are not the Show in Menubar accounts in saved order")
+      "Rows are not the Show in Menu Bar accounts in saved order")
     expect(!P.canExpand(generic) && P.expansionHeight(generic) == 0
       && P.listHeight(store.rows, expandedID: generic.id) == P.listHeight(store.rows),
       "A signed-in default account without actions adds an empty expansion")

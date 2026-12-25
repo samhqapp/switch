@@ -261,7 +261,7 @@ private struct AccountDetail: View {
 
   @ViewBuilder private var files: some View {
       AIMSection("Account details") {
-        DetailRow(label: account.identity.providerID == .claudeCode ? "Profile config" : "Saved auth",
+        DetailRow(label: account.identity.providerID == .claudeCode ? "Profile config" : "Saved sign-in",
                   value: account.credentialFile.path)
         DetailRow(label: "Source", value: account.source.path)
         DetailRow(
@@ -511,7 +511,7 @@ struct AccountMenuItems: View {
   }
 }
 
-/// "Show in Menubar" (a checkmark item) and "Use Settings default".
+/// "Show in Menu Bar" (a checkmark item) and "Use Settings default".
 struct AccountMenuBarItems: View {
   let accountID: UUID
   @AppStorage(MenuBarUsagePreferences.defaultKey) private var defaultShowUsage = true
@@ -523,7 +523,7 @@ struct AccountMenuBarItems: View {
   }
 
   var body: some View {
-    Toggle("Show in Menubar", isOn: Binding(
+    Toggle("Show in Menu Bar", isOn: Binding(
       get: { showsOverride ?? defaultShowUsage },
       set: { value in
         MenuBarUsagePreferences.setOverride(value, for: accountID)

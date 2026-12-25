@@ -93,11 +93,11 @@ public enum SettingsSearch {
       Entry(id: "data.codex", section: "Data locations", title: "Codex home",
             help: "Settings, plugins, conversations, and databases stay here when accounts change.", keywords: folder),
       Entry(id: "data.codex-vault", section: "Data locations", title: "Codex account vault",
-            help: "Private Codex auth.json snapshots.", keywords: folder),
+            help: "Private copies of each Codex sign-in (auth.json).", keywords: folder),
       Entry(id: "data.grok", section: "Data locations", title: "Grok Build home",
             help: "Grok configuration, rules, plugins, sessions, and the active login.", keywords: folder),
       Entry(id: "data.grok-vault", section: "Data locations", title: "Grok Build account vault",
-            help: "Private Grok subscription OAuth snapshots.", keywords: folder),
+            help: "Private copies of each Grok subscription sign-in.", keywords: folder + " oauth"),
       Entry(id: "reset", section: "Reset", title: c.resetSettings, help: c.resetSettingsHelp,
             keywords: "default restore"),
     ]
@@ -190,7 +190,7 @@ public enum SettingsCopy {
   public static let onePerService = "One account per service"
   public static let onePerServiceHelp =
     "The \(PlatformText.trayName) shows the default account of each service, or its first account with usage."
-  public static let showAccountUsageHelp = "Accounts without their own choice show cached usage in Menubar."
+  public static let showAccountUsageHelp = "Accounts without their own choice show cached usage in the menu bar."
   public static let resetSettings = "Reset settings"
   public static let resetSettingsHelp =
     "Return every Settings choice, hidden usage row, and the menu shortcut to its default. Accounts stay."

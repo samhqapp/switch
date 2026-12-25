@@ -512,7 +512,7 @@ extension AccountViewModel {
         guard !isUnavailable else { reportUnavailable(); return }
         let account = status?.accounts.first { $0.id == (requestedID ?? selectedAccountID) }
         guard let credential = account?.credentialFile.path else { return }
-        let pathName = account?.identity.providerID == .claudeCode ? "Profile config path" : "Saved auth path"
+        let pathName = account?.identity.providerID == .claudeCode ? "Profile config path" : "Sign-in file path"
         #if AI_MANAGER_PREVIEW
         if isDemo {
             notice = "Demo \(pathName.lowercased()) ready. The clipboard was not changed."
