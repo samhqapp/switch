@@ -286,13 +286,16 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         await model.refreshAnyUsage(accountID: accountID)
     }
 
+    // Both sheets hang on the main window, so a closed window opens first.
     private func advancedImport() {
         guard !model.isBusy else { return }
+        presentWindow()
         Task { await model.beginAdvancedImport() }
     }
 
     private func addAccountFromMenuBar() {
         guard !model.isBusy else { return }
+        presentWindow()
         Task { await model.beginAddAccount() }
     }
 

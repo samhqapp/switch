@@ -721,8 +721,10 @@ struct MenuBarPopover: View {
     let rows = store.rows
     if rows.isEmpty {
       VStack(spacing: 4) {
-        Text("No accounts yet").aimText(.section)
-        Text("Open Switch to add an account.").aimText(.secondary, tint: MenuBarPresentation.secondaryInk)
+        let allHidden = !store.snapshot.accounts.isEmpty
+        Text(allHidden ? "All accounts are hidden" : "No accounts yet").aimText(.section)
+        Text(allHidden ? "Show one from its More menu on Accounts." : "Open Switch to add an account.")
+          .aimText(.secondary, tint: MenuBarPresentation.secondaryInk)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .accessibilityElement(children: .combine)

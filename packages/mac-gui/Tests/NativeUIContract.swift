@@ -574,7 +574,7 @@ enum AIManagerNativeContract {
     if AccountActionCopy.use != "Make Default"
       || AccountActionCopy.usingDefault != "Using as default"
     { failures.append("Default account action uses stale labels") }
-    if AccountActionCopy.copyAuthPath != "Copy auth path" {
+    if AccountActionCopy.copyAuthPath != "Copy sign-in file path" {
       failures.append("Account auth-path action uses stale copy")
     }
     if AccountActionCopy.useAndOpen(.codex) != "Use & Open Codex"
@@ -1439,7 +1439,7 @@ enum AIManagerNativeContract {
       ("Edit", "Paste", #selector(NSText.paste(_:))),
       ("Edit", "Select All", #selector(NSText.selectAll(_:))),
       ("Window", "Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
-      ("Help", "\(applicationName) Help", #selector(NSApplication.showHelp(_:))),
+      ("Help", "\(applicationName) Help", #selector(AIManagerMenuController.openHelp(_:))),
     ] {
       nativeCommand(menu, title, action: action)
     }
@@ -2625,7 +2625,7 @@ enum AIManagerNativeContract {
               Badge(text: "Ready", tint: AIMTheme.green)
               Badge(text: "Waiting for Codex", tint: AIMTheme.amber)
               Badge(text: "Limit reached", tint: AIMTheme.red)
-              Badge(text: "WIP", tint: .secondary)
+              Badge(text: "Unavailable", tint: .secondary)
             }
           }
         }.padding(AIMTheme.pageMargin)

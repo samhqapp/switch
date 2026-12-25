@@ -261,7 +261,7 @@ struct SettingsPage: View {
           if filter.shows("menu-usage") {
             Toggle(isOn: $defaultShowUsage) {
               Text("Show account usage")
-              settingDetail("Accounts without their own choice show cached usage in Menubar.")
+              settingDetail(SettingsCopy.showAccountUsageHelp)
             }
           }
           if filter.shows("menu-one-per-service") {
@@ -274,7 +274,7 @@ struct SettingsPage: View {
             LabeledContent {
               AIMPopUp(
                 options: MenuBarTokenPeriod.allCases, selection: $menuTokenPeriod,
-                accessibilityLabel: "Menubar token period", label: \.label)
+                accessibilityLabel: "Menu bar token period", label: \.label)
             } label: {
               Text("Token summary")
               settingDetail("Choose the period shown beside each account’s usage.")
@@ -366,7 +366,7 @@ struct SettingsPage: View {
           if filter.shows("data.codex-vault") {
             DataLocationRow(
               title: "Codex account vault",
-              detail: "Private Codex auth.json snapshots.",
+              detail: "Private copies of each Codex sign-in (auth.json).",
               path: model.paths.credentialStore.path
             ) {
               model.showDataLocation(model.paths.credentialStore, name: "Codex account vault")
@@ -384,7 +384,7 @@ struct SettingsPage: View {
           if filter.shows("data.grok-vault") {
             DataLocationRow(
               title: "Grok Build account vault",
-              detail: "Private Grok subscription OAuth snapshots.",
+              detail: "Private copies of each Grok subscription sign-in.",
               path: model.paths.grokCredentialStore.path
             ) {
               model.showDataLocation(model.paths.grokCredentialStore, name: "Grok Build account vault")

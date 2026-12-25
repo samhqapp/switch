@@ -367,7 +367,7 @@ struct BackupPage: View {
                   "Pending \(item.kind) operation (\(item.phase.rawValue))\nDestination: \(item.destination.path)"
                 ])
               }
-              Badge(text: item.phase.rawValue, tint: AIMTheme.amber)
+              Badge(text: item.phase == .conflicted ? "Needs your choice" : "Not finished", tint: AIMTheme.amber)
             }
             if item.phase == .conflicted {
               HStack(spacing: 6) {

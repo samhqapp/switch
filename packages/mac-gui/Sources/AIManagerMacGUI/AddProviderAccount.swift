@@ -103,7 +103,7 @@ struct ProviderChooserPage: View {
         Badge(text: ProviderChoices.signedInLabel)
       }
       if !choice.available {
-        Badge(text: "WIP", tint: .secondary)
+        Badge(text: "Unavailable", tint: .secondary)
       }
     }
     .opacity(choice.available ? 1 : 0.64)
@@ -321,8 +321,8 @@ struct FilesCredentialsPage: View {
   private var noticeText: String {
     identity == nil
       ? (spec.login == nil
-        ? "Sign in with the official app, then return here."
-        : "Sign in with \(spec.name), or choose Sign in another account to do it from Switch.")
+        ? "Sign in with the official app. Then choose Back and Continue here to check again."
+        : "Sign in with \(spec.name), then choose Back and Continue to check again. Or choose Sign in another account to do it from Switch.")
       : (spec.login == nil
         ? "Import saves this sign-in so Switch can switch back to it later."
         : "Import saves this sign-in. Sign in another account opens Terminal for a second login.")

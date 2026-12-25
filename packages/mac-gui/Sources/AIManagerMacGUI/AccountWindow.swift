@@ -437,7 +437,7 @@ struct AccountWindow: View {
             .disabled(model.isBusy)
           Button("Add Account") { Task { await model.beginAddAccount() } }
             .disabled(model.isBusy || !model.hasLoaded)
-          Button("Import…") { Task { await model.beginAdvancedImport() } }
+          Button("Advanced Import…") { Task { await model.beginAdvancedImport() } }
             .disabled(model.isBusy || !model.hasLoaded)
           Divider()
           Button("Settings") { show(.settings) }
@@ -840,7 +840,7 @@ enum AccountActionCopy {
     "Use & Open \(providerID == .codex ? "Codex" : providerID.displayName)"
   }
   static let check = "Check account files"
-  static let copyAuthPath = "Copy auth path"
+  static let copyAuthPath = "Copy sign-in file path"
   static let delete = "Delete account"
 }
 

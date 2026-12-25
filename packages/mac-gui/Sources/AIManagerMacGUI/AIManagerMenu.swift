@@ -92,6 +92,8 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
   }
 
   @objc func showAbout(_ sender: Any?) { SwitchAbout.show() }
+  /// The app ships no help book, so AppKit's own showHelp: only says that help is not available.
+  @objc func openHelp(_ sender: Any?) { SwitchAbout.open(SwitchAbout.website) }
   @objc func askOnForum(_ sender: Any?) { SwitchAbout.open(SwitchAbout.forum) }
   @objc func emailSupport(_ sender: Any?) { SwitchAbout.open(SwitchAbout.support) }
   @objc func performCheckForUpdates(_ sender: Any?) { checkForUpdates() }
@@ -195,7 +197,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
 
   private func helpItems() -> [NSMenuItem] {
     [
-      item("\(applicationName) Help", #selector(NSApplication.showHelp(_:)), key: "?", target: NSApp),
+      item("\(applicationName) Help", #selector(openHelp(_:)), key: "?", target: self),
       .separator(),
       item("Ask on the forum", #selector(askOnForum(_:)), target: self),
       item("Email support", #selector(emailSupport(_:)), target: self),
