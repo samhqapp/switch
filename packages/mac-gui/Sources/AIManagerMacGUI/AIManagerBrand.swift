@@ -449,6 +449,9 @@ final class AIManagerStatusItemController: NSObject {
   private var spinnerDelay: Task<Void, Never>?
   private var spinnerTimer: Timer?
   private var showsUsed: Bool { UsagePercentagePreferences.showsUsed(defaults: defaults) }
+  private var dismissal: MenuBarPopoverDismissal?
+  private var closeRequested = false
+  private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
 
   init(
     bundle: Bundle = .main,
@@ -655,13 +658,55 @@ final class AIManagerStatusItemController: NSObject {
     guard let button = statusItem.button else { return }
     installPopoverHost()
     resizePopover()
+    dismissal = MenuBarPopoverDismissal(
+      openedAt: ProcessInfo.processInfo.systemUptime, display: button.window?.screen?.frame)
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    // On every Space, so the display that becomes active on the opening click does not drop it.
+    popover.contentViewController?.view.window?.collectionBehavior = [
+      .canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle,
+    ]
+    followStatusItem()
     resizePopover()
     if PopoverRefreshPreference.isEnabled(defaults: defaults) { Task { await store.refreshUsage(automatic: true) } }
   }
 
   private func closePopover() {
+    closeRequested = true
     popover.performClose(nil)
+    closeRequested = false
+  }
+
+  /// NSPopover stays at the edge of the old display when its status item moves to another one.
+  private func followStatusItem() {
+    guard let anchor = statusItem.button?.window else { return }
+    observe(.default, NSWindow.didMoveNotification, anchor) { controller in
+      guard let button = controller.statusItem.button, let dismissal = controller.dismissal else { return }
+      let display = button.window?.screen?.frame
+      switch dismissal.itemMoved(to: display, at: ProcessInfo.processInfo.systemUptime) {
+      case .follow:
+        controller.dismissal?.display = display
+        controller.popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        controller.resizePopover()
+      case .close: controller.closePopover()
+      case .stay: break
+      }
+    }
+    observe(
+      NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification, nil
+    ) { controller in
+      if controller.dismissal?.isSettling(at: ProcessInfo.processInfo.systemUptime) == false {
+        controller.closePopover()
+      }
+    }
+  }
+
+  private func observe(
+    _ center: NotificationCenter, _ name: Notification.Name, _ object: Any?,
+    _ run: @escaping @MainActor (AIManagerStatusItemController) -> Void
+  ) {
+    observers.append((center, center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { if let self, self.popover.isShown { run(self) } }
+    }))
   }
 
   /// The SwiftUI host lives only while the popover shows, so tray updates and countdown ticks
@@ -677,8 +722,50 @@ final class AIManagerStatusItemController: NSObject {
   }
 }
 
+/// When the popover stays, follows its status item, or closes. A click in the menu bar of the display that is
+/// not active makes that display active: macOS moves the item's window there and changes the Space just after
+/// the popover opened, and a transient popover closed on that at once (samhqapp/sam-ui#53).
+struct MenuBarPopoverDismissal {
+  enum Move { case stay, follow, close }
+  static let settleTime: TimeInterval = 0.5
+
+  let openedAt: TimeInterval
+  var display: CGRect?
+
+  func isSettling(at now: TimeInterval) -> Bool { now - openedAt < Self.settleTime }
+
+  /// `requested`: the app itself closes it. `userActs`: Esc, or a mouse button that is down outside the item.
+  func mayClose(at now: TimeInterval, requested: Bool, userActs: Bool) -> Bool {
+    requested || userActs || !isSettling(at: now)
+  }
+
+  /// `display` is nil while the item's window is between two displays.
+  func itemMoved(to display: CGRect?, at now: TimeInterval) -> Move {
+    guard let display else { return .stay }
+    if isSettling(at: now) { return .follow }
+    // On the same display, another app's icon came, went, or changed its width.
+    return display == self.display ? .stay : .close
+  }
+}
+
 extension AIManagerStatusItemController: NSPopoverDelegate {
+  func popoverShouldClose(_ popover: NSPopover) -> Bool {
+    guard let dismissal else { return true }
+    let button = statusItem.button
+    let item = button.flatMap { button in
+      button.window?.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+    let clicksOutside = NSEvent.pressedMouseButtons != 0
+      && item.map { NSMouseInRect(NSEvent.mouseLocation, $0, false) } != true
+    return dismissal.mayClose(
+      at: ProcessInfo.processInfo.systemUptime, requested: closeRequested,
+      userActs: clicksOutside || NSApp.currentEvent?.type == .keyDown)
+  }
+
   func popoverDidClose(_ notification: Notification) {
+    observers.forEach { $0.center.removeObserver($0.token) }
+    observers = []
+    dismissal = nil
     store.clockView = nil
     popover.contentViewController = nil
   }
