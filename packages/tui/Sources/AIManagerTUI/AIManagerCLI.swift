@@ -671,6 +671,8 @@ struct AIManagerCLI {
                    let code = readSecret("Grok authorization code or callback URL:") {
                     try await manager.submitAccountLoginCode(id: session.id, input: code)
                     message = "Authorization code sent. Choose Check pending login."
+                } else if grokSessions.isEmpty {
+                    message = "No Grok sign-in is waiting for a code. Choose Add account to start one."
                 }
             }
         case .cancelLogin:
@@ -691,6 +693,7 @@ struct AIManagerCLI {
         case .recover:
             try await terminal.withCookedInput {
                 try await interactiveRecovery(manager, terminal: terminal)
+                terminal.waitForReturn()
             }
             message = "Recovery review finished."
         case .quit:
@@ -793,6 +796,7 @@ struct AIManagerCLI {
                 guard askYes(prompt, terminal: terminal) else { throw CLIError.cancelled }
                 let started = try await manager.startAccountLogin(accountID: account.id, confirmDroidAccount: true)
                 await output(SafeLoginStart(started), json: false)
+                terminal.waitForReturn()
                 return "Sign-in started. Choose Check pending login when finished."
             }
         case .deleteAccount:
@@ -891,8 +895,7 @@ struct AIManagerCLI {
         }
         let (providerID, name, enabled, reason) = providers[index]
         guard enabled else {
-            print("Unavailable. \(reason ?? "This provider cannot be added yet.")")
-            return (nil, nil)
+            return (nil, "Unavailable. \(reason ?? "This provider cannot be added yet.")")
         }
         guard providerID.isGenericProvider, let spec = ProviderCatalog.spec(providerID) else {
             guard askYes("Start an isolated \(name) login?", terminal: terminal) else {
@@ -901,7 +904,8 @@ struct AIManagerCLI {
             }
             let started = try await manager.startAccountLogin(providerID: providerID)
             await output(SafeLoginStart(started), json: false)
-            print("Finish sign-in, then choose Check Login.")
+            print("Finish sign-in, then choose Check pending login.")
+            terminal.waitForReturn()
             return (started.session, nil)
         }
         return spec.style == .secret
@@ -1058,6 +1062,7 @@ struct AIManagerCLI {
         }
         let result = try await manager.importAccount(plan: plan, decisions: decisions)
         await output(result, json: false)
+        terminal.waitForReturn()
         if !result.unresolved.isEmpty {
             throw CLIError.message("Import completed with unresolved items; review the reported paths before using this account.")
         }
@@ -1799,6 +1804,13 @@ private final class TerminalInput {
         if shouldResume { restore() }
         defer { if shouldResume { enableRaw() } }
         return try await operation()
+    }
+
+    /// Keeps printed text readable: the next menu draw clears an attached terminal.
+    func waitForReturn() {
+        guard attached else { return }
+        print("Press Return to continue.", terminator: " ")
+        _ = readLine()
     }
 
     func choose(
