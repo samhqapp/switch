@@ -22,13 +22,41 @@
 .lg p a:hover, .lg li a:hover { text-decoration-color: currentColor; }
 .lg code { padding: 2px 6px; border-radius: 6px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); font-size: .86em; }
 .lg pre { margin-top: 14px; padding: 16px 18px; overflow-x: auto; border-radius: 14px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); font: 14px/1.5 var(--mono); }
+.lg.lg-wide { max-width: 980px; }
+.lg-tbl { margin-top: 18px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 .5px var(--line); overflow-x: auto; }
+.lg-tbl table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14.5px; line-height: 1.5; }
+.lg-tbl th, .lg-tbl td { padding: 14px 18px; vertical-align: top; }
+.lg-tbl thead th { font-size: 12.5px; font-weight: 600; color: var(--ink2); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.lg-tbl tbody tr + tr { border-top: 1px solid var(--line); }
+.lg-tbl tbody th { font-weight: 600; color: var(--ink); white-space: nowrap; }
+.lg-tbl tbody td { color: #3A3A3F; }
+.lg-tbl tbody tr:nth-child(even) { background: rgba(0, 0, 0, .018); }
+.lg-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.lg-card { display: flex; flex-direction: column; gap: 10px; padding: 22px 24px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 .5px var(--line); }
+.lg-card h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
+.lg-card p { margin-top: 0; font-size: 15px; line-height: 1.55; color: var(--ink2); }
+.lg-card pre { margin-top: auto; }
+.lg-faqs { margin-top: 18px; background: #fff; border-radius: 22px; padding: 4px 26px; box-shadow: 0 0 0 .5px var(--line); }
+.lg-faqs details + details { border-top: 1px solid var(--line); }
+.lg-faqs summary { padding: 18px 0; font-size: 16.5px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
+.lg-faqs details p { margin-top: 0; padding: 0 28px 18px 0; font-size: 15.5px; line-height: 1.58; color: #3A3A3F; }
+.lg-steps { display: grid; gap: 12px; margin-top: 16px; counter-reset: step; list-style: none; padding: 0; }
+.lg-steps li { position: relative; padding: 16px 20px 16px 52px; border-radius: 18px; background: #fff; box-shadow: 0 0 0 .5px var(--line); font-size: 15.5px; line-height: 1.55; color: #3A3A3F; }
+.lg-steps li::before { counter-increment: step; content: counter(step); position: absolute; left: 16px; top: 15px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0, 0, 0, .06); color: var(--ink); font-size: 13px; font-weight: 600; display: grid; place-items: center; }
+.lg-steps li b { display: block; margin-bottom: 2px; color: var(--ink); }
 .lg-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 .lg-cta .bk1, .lg-cta .ghb { height: 48px; padding: 0 20px; border-radius: 14px; font-size: 15px; }
 .lg-cta .ghb svg { width: 17px; height: 17px; }
 .lg + .foot { margin-top: 110px; }
+@media (max-width: 700px) {
+  .lg-cards { grid-template-columns: minmax(0, 1fr); }
+  .lg-tbl th, .lg-tbl td { padding: 12px 14px; font-size: 13.5px; }
+  .lg-tbl tbody th { white-space: normal; }
+}
 @media (max-width: 560px) {
   .lg { padding-top: 56px; }
   .lg-sum { padding: 22px; }
+  .lg-faqs { padding: 4px 18px; }
   .lg section h2 { font-size: 23px; }
   .lg section p, .lg section li { font-size: 16px; }
 }

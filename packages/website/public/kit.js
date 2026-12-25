@@ -470,7 +470,9 @@
     },
   };
   function init() {
-    document.querySelectorAll('[data-faq]').forEach(el => { el.innerHTML = FAQ.map(([q, a], i) => `<details class="faq"${i === 0 ? ' open' : ''}><summary>${q}</summary><p>${a}</p></details>`).join(''); });
+    document.querySelectorAll('[data-faq]').forEach(el => {
+      if (!el.children.length) el.innerHTML = FAQ.map(([q, a], i) => `<details class="faq"${i === 0 ? ' open' : ''}><summary>${q}</summary><p>${a}</p></details>`).join('');
+    });
     initFit();
     document.querySelectorAll('[data-pop]').forEach(initPop);
     document.querySelectorAll('[data-mbar]').forEach(initMbar);

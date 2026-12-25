@@ -3,20 +3,48 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Switch: coding accounts and usage in your menu bar</title>
-<meta name="description" content="See usage and reset times for your coding tools in your Mac's menu bar, and move between your work and personal logins. Local conversations stay on your Mac.">
+<title>Switch: Claude Code, Codex &amp; AI CLI usage in your Mac menu bar</title>
+<meta name="description" content="Free, open-source macOS menu bar app for Claude Code, Codex, Droid, and Gemini CLI usage, reset times, and switching work and personal logins locally.">
+<meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#FFFFFF">
 <link rel="canonical" href="https://switch.samhq.app/">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Switch">
+<meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://switch.samhq.app/">
-<meta property="og:title" content="Switch: coding accounts and usage in your menu bar">
-<meta property="og:description" content="See usage and reset times for your coding tools in your Mac's menu bar, and move between your work and personal logins. Local conversations stay on your Mac.">
+<meta property="og:title" content="Switch: Claude Code, Codex &amp; AI CLI usage in your Mac menu bar">
+<meta property="og:description" content="Free, open-source macOS menu bar app for Claude Code, Codex, Droid, and Gemini CLI usage, reset times, and switching work and personal logins locally.">
 <meta property="og:image" content="https://switch.samhq.app/assets/og.jpg?v=monument">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Switch: coding tool accounts and usage in your Mac menu bar">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Switch: Claude Code, Codex &amp; AI CLI usage in your Mac menu bar">
+<meta name="twitter:description" content="Free, open-source macOS menu bar app for Claude Code, Codex, Droid, and Gemini CLI usage, reset times, and switching work and personal logins locally.">
+<meta name="twitter:image" content="https://switch.samhq.app/assets/og.jpg?v=monument">
+<meta name="twitter:image:alt" content="Switch: coding tool accounts and usage in your Mac menu bar">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"Organization","@id":"https://samhq.app/#org","name":"samhq","url":"https://samhq.app/","sameAs":["https://github.com/samhqapp"]},
+{"@type":"WebSite","@id":"https://switch.samhq.app/#website","name":"Switch","url":"https://switch.samhq.app/","publisher":{"@id":"https://samhq.app/#org"}},
+{"@type":"SoftwareApplication","@id":"https://switch.samhq.app/#app","name":"Switch","url":"https://switch.samhq.app/","description":"Free, open-source native macOS menu bar app and terminal CLI for viewing usage limits and reset times across Claude Code, Codex CLI, Droid, Gemini CLI, Cursor, and 78 total coding tools and providers, and switching work and personal logins locally.","operatingSystem":"macOS 14.0 or later","applicationCategory":"DeveloperApplication","softwareVersion":"3.15.2","softwareRequirements":"Apple silicon Mac, macOS 14 Sonoma or later","fileSize":"26.4 MB","downloadUrl":"https://github.com/samhqapp/switch/releases/download/v3.15.2/Switch-v3.15.2-mac-arm64.dmg","installUrl":"https://switch.samhq.app/guide/","image":"https://switch.samhq.app/assets/og.jpg?v=monument","isAccessibleForFree":true,"license":"https://github.com/samhqapp/switch/blob/master/LICENSE","codeRepository":"https://github.com/samhqapp/switch","offers":{"@type":"Offer","price":"0","priceCurrency":"USD","url":"https://switch.samhq.app/"},"author":{"@type":"Person","name":"Suraj Mandal"},"publisher":{"@id":"https://samhq.app/#org"},"featureList":["Live menu bar usage limits and reset countdowns for Claude Code, Codex CLI, Droid, Gemini CLI, Cursor, and 78 tools and providers","Switch between work and personal logins locally with automatic backup of outgoing credentials","Keep local conversations and settings in place across account switches","Privacy mode replaces email addresses with stable aliases during screen sharing","Native Swift and SwiftUI macOS app (~68 MB idle memory) plus matching terminal CLI"]},
+{"@type":"FAQPage","@id":"https://switch.samhq.app/#faq","mainEntity":[
+{"@type":"Question","name":"How do I check Claude Code, Codex, and Gemini CLI usage limits in the macOS menu bar?","acceptedAnswer":{"@type":"Answer","text":"Install Switch for Mac (via Homebrew with brew install --cask samhqapp/tap/switch or the signed DMG), then choose Add Account for Claude Code, Codex CLI, Gemini CLI, Droid, or any of the 78 supported tools. Switch reads usage windows directly from each provider and displays remaining percentages and reset countdowns in your macOS menu bar, refreshing about every three minutes and on demand."}},
+{"@type":"Question","name":"How do I switch between work and personal Claude Code or Codex logins on Mac without signing out manually?","acceptedAnswer":{"@type":"Answer","text":"Save your work and personal logins once in Switch, then pick the account you want from the menu bar popover, main window, or terminal CLI. For Claude Code, Switch maintains separate account profiles with shared local conversations and settings (and optional terminal integration for plain claude commands). For Codex CLI, Switch backs up the outgoing auth.json file and writes the selected account's auth file while keeping local workspace data in place."}},
+{"@type":"Question","name":"Which coding tools support account switching vs usage checks only?","acceptedAnswer":{"@type":"Answer","text":"Switch supports login switching plus live usage for file-backed coding tools including Claude Code, Codex CLI, Droid (Factory), Grok Build, Gemini CLI, Cursor, GitHub Copilot, Kimi Code, Kiro, Vertex AI, Antigravity CLI, Codebuff, Kilo, OpenCode Go, Devin, Ollama, and Muse Code. API-key and session providers across the 78 supported tools (such as OpenRouter, DeepSeek, AWS Bedrock, Azure OpenAI, Windsurf, and Amp) show usage and spend without changing a coding tool login."}},
+{"@type":"Question","name":"How does Switch compare to browser dashboards and manual CLI status checks?","acceptedAnswer":{"@type":"Answer","text":"Browser dashboards require keeping tabs open and signing in separately for each tool, and manual CLI checks only show the single active login. Switch runs as a native Swift and SwiftUI menu bar app (~68 MB idle memory, 0.6% day-average CPU, no Electron or web views) that shows every saved login and reset time side by side, backs up logins before switching, and records local token history by model and project."}},
+{"@type":"Question","name":"Where do my logins stay, and what macOS permissions does Switch need?","acceptedAnswer":{"@type":"Answer","text":"Every saved login stays in its own private folder on your Mac readable only by your macOS user account. Switch has no cloud account, no proxy, and never reads browser cookie stores. It does not request Full Disk Access, Accessibility, or Automation permissions. Only Droid (Factory CLI) reads its single file-encryption key from the login Keychain, and only after you click."}},
+{"@type":"Question","name":"How do I install and update Switch on macOS?","acceptedAnswer":{"@type":"Answer","text":"Install Switch on Apple silicon Macs running macOS 14 or later using Homebrew (brew install --cask samhqapp/tap/switch), the signed and Apple-notarized DMG or ZIP from GitHub Releases, or the terminal script. Update anytime with Check for Updates inside Switch, brew upgrade --cask switch, or by re-running the installer. The matching terminal CLI is also available via npx --yes @samhq/switch."}},
+{"@type":"Question","name":"Is Switch free, and which Macs does it support?","acceptedAnswer":{"@type":"Answer","text":"Yes. Switch is free and open source under the MIT license, with full source code on GitHub. It requires a Mac with Apple silicon and macOS 14 Sonoma or later. The optional npm CLI package also supports Apple silicon Macs."}},
+{"@type":"Question","name":"How much CPU and memory does Switch use?","acceptedAnswer":{"@type":"Answer","text":"Switch is a native Swift app with no Electron or web views. It refreshes usage in under a second and sleeps between checks. Measured on an Apple silicon Mac, it averaged 0.6% CPU over a day on Switch 3.8.2 and used about 68 MB of memory when idle on Switch 3.15.1."}},
+{"@type":"Question","name":"What happens if a login switch fails?","acceptedAnswer":{"@type":"Answer","text":"Before every switch, Switch saves the outgoing login and backs up any files it replaces. If a switch is interrupted or fails, the prior state stays usable and Switch keeps a recovery record so you can restore it."}}
+]}
+]}
+</script>
 <link rel="stylesheet" href="kit.css?v=brew">
-<link rel="stylesheet" href="b.css?v=phonenav">
+<link rel="stylesheet" href="b.css?v=aeo">
 <link rel="stylesheet" href="speed.css">
 <link rel="stylesheet" href="meters.css">
 <link rel="stylesheet" href="ring.css">
@@ -62,7 +90,7 @@
   </section>
   <div class="desk" data-desk data-fit="1184">
     <div data-mbar data-app="Switch"></div>
-    <div class="dk-win"><div class="wsh"><div class="win"><img src="assets/overview-fullday-light.webp?v=315" alt=""><i class="tl"><b></b><b></b><b></b></i></div></div></div>
+    <div class="dk-win"><div class="wsh"><div class="win"><img src="assets/overview-fullday-light.webp?v=315" alt="Switch main window showing token usage, active coding tool accounts, and daily charts on macOS"><i class="tl"><b></b><b></b><b></b></i></div></div></div>
     <div class="dk-pop"><div data-pop></div></div>
     <svg class="dk-cur" viewBox="0 0 19 28" aria-hidden="true"><path d="M2 2v20.5l5-4.7 3.2 7.4 3.4-1.5-3.2-7.3H17z" fill="#000" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
   </div>
@@ -114,7 +142,7 @@
     <div class="t g" data-reveal>
       <div class="lab"><h3>See your usage in detail</h3><p>See tokens per hour and per day, activity, account trends, and estimated API costs.</p>
         <ul class="gl"><li style="--c:#B57EDC">Tokens per hour and day</li><li style="--c:#2F7CF6">A year of activity</li><li style="--c:#E0735B">Trends by model</li><li style="--c:#2AB7CA">Share of tokens</li><li style="--c:#8BC34A">Estimated API cost</li></ul></div>
-      <div class="gw"><div class="wsh dk"><div class="win dark pan"><img src="assets/ins-frame-today-dark.webp?v=315" alt=""><div class="pc"><img src="assets/ins-content-today-dark.webp?v=315" alt=""></div><i class="tl"><b></b><b></b><b></b></i></div></div></div>
+      <div class="gw"><div class="wsh dk"><div class="win dark pan"><img src="assets/ins-frame-today-dark.webp?v=315" alt="Switch Insights window showing hourly token usage, model trends, and estimated API cost"><div class="pc"><img src="assets/ins-content-today-dark.webp?v=315" alt=""></div><i class="tl"><b></b><b></b><b></b></i></div></div></div>
     </div>
   </section>
   </div>
@@ -130,6 +158,24 @@
   <div class="grp" data-g="tools">
   <div class="sh" id="tools" data-reveal><h2>Switch supported tools. <span>Check provider usage.</span></h2></div>
   <section class="wall" data-reveal data-wall aria-label="Supported tools"><div class="wall-rows"></div></section>
+  <section class="tmatrix" aria-label="Supported tools capabilities matrix">
+    <div class="tmatrix-wrap">
+      <table>
+        <thead><tr><th scope="col">Tool</th><th scope="col">Usage windows shown</th><th scope="col">How login switching works</th><th scope="col">Local conversations &amp; settings</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Claude Code</th><td>5-hour session, weekly, and per-model limits with reset countdowns</td><td>Separate profile per account; launches through Switch or plain <code>claude</code> with optional shell integration</td><td>Shared local conversations and settings stay in place</td></tr>
+          <tr><th scope="row">Codex CLI</th><td>Session and weekly quota windows with reset times</td><td>Backs up outgoing login and swaps <code>~/.codex/auth.json</code>; reopen running sessions to pick up the new login</td><td>Local config and workspace files stay in place; cloud threads follow account rules</td></tr>
+          <tr><th scope="row">Droid (Factory)</th><td>Active usage pools and reset countdowns</td><td>Replaces auth files and queues eligible local conversation updates with backoff retries</td><td>Original session IDs and message bodies remain intact; cloud missions stay with their owner</td></tr>
+          <tr><th scope="row">Gemini CLI</th><td>Per-model quota windows and reset times</td><td>Backs up and swaps <code>~/.gemini/oauth_creds.json</code> and <code>google_accounts.json</code></td><td>Local settings stay intact; quit active CLI sessions before switching</td></tr>
+          <tr><th scope="row">Cursor</th><td>Plan usage limits and local spend history</td><td>Updates Cursor editor auth entries (separate from Cursor CLI; quit Cursor before switching)</td><td>Local editor settings and workspace files remain untouched</td></tr>
+          <tr><th scope="row">Grok Build</th><td>Quota windows and local spend breakdown</td><td>Backs up and replaces <code>~/.grok/auth.json</code>, reloaded before the next API call</td><td>Local settings stay in place</td></tr>
+          <tr><th scope="row">GitHub Copilot, Kimi Code, Kiro &amp; more</th><td>Monthly credits, rate windows, and reset times</td><td>File-backed auth swap across 17 switchable coding tools (also Vertex AI, Antigravity CLI, Codebuff, Kilo, OpenCode Go, Devin, Ollama, Muse Code)</td><td>Only supported auth files or entries change; outgoing logins are backed up first</td></tr>
+          <tr><th scope="row">API-key &amp; session providers (78 total)</th><td>Balances, rate windows, and spend across OpenRouter, DeepSeek, Bedrock, Windsurf, Amp, and more</td><td>Stores credentials locally for live usage checks without changing a coding tool login</td><td>No coding tool config files are modified</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="tmatrix-foot"><span>Every supported tool keeps outgoing logins backed up locally on your Mac.</span><span><a href="tools/">Full 78-tool matrix &amp; comparison</a> · <a href="guide/">Install &amp; setup guide</a></span></div>
+  </section>
   </div>
 
   <div class="grp" data-g="safety">
@@ -147,7 +193,17 @@
     <div class="tw msh" data-reveal style="--i:1"><div data-macterm></div></div>
   </section>
 
-  <section class="faqs grp" data-g="faq" id="faq"><div class="q" data-reveal><h2 class="h2">Questions about Switch</h2><p>For other questions, open an issue on GitHub.</p></div><div data-faq data-reveal style="--i:1"></div></section>
+  <section class="faqs grp" data-g="faq" id="faq"><div class="q" data-reveal><h2 class="h2">Questions about Switch</h2><p>Read the <a href="tools/">supported tools matrix</a> or the <a href="guide/">install &amp; troubleshooting guide</a>, or ask on the <a href="https://forum.samhq.app/" target="_blank" rel="noopener">forum</a>.</p></div><div data-faq data-reveal style="--i:1">
+    <details class="faq" open><summary>How do I check Claude Code, Codex, and Gemini CLI usage limits in the macOS menu bar?</summary><p>Install Switch for Mac (via Homebrew with <code>brew install --cask samhqapp/tap/switch</code> or the signed DMG), then choose Add Account for Claude Code, Codex CLI, Gemini CLI, Droid, or any of the 78 supported tools. Switch reads usage windows directly from each provider and displays remaining percentages and reset countdowns in your macOS menu bar, refreshing about every three minutes and on demand.</p></details>
+    <details class="faq"><summary>How do I switch between work and personal Claude Code or Codex logins on Mac without signing out manually?</summary><p>Save your work and personal logins once in Switch, then pick the account you want from the menu bar popover, main window, or terminal CLI. For Claude Code, Switch maintains separate account profiles with shared local conversations and settings (and optional terminal integration for plain <code>claude</code> commands). For Codex CLI, Switch backs up the outgoing <code>auth.json</code> file and writes the selected account's auth file while keeping local workspace data in place.</p></details>
+    <details class="faq"><summary>Which coding tools support account switching vs usage checks only?</summary><p>Switch supports login switching plus live usage for file-backed coding tools including Claude Code, Codex CLI, Droid (Factory), Grok Build, Gemini CLI, Cursor, GitHub Copilot, Kimi Code, Kiro, Vertex AI, Antigravity CLI, Codebuff, Kilo, OpenCode Go, Devin, Ollama, and Muse Code. API-key and session providers across the 78 supported tools (such as OpenRouter, DeepSeek, AWS Bedrock, Azure OpenAI, Windsurf, and Amp) show usage and spend without changing a coding tool login.</p></details>
+    <details class="faq"><summary>How does Switch compare to browser dashboards and manual CLI status checks?</summary><p>Browser dashboards require keeping tabs open and signing in separately for each tool, and manual CLI checks only show the single active login. Switch runs as a native Swift and SwiftUI menu bar app (~68 MB idle memory, 0.6% day-average CPU, no Electron or web views) that shows every saved login and reset time side by side, backs up logins before switching, and records local token history by model and project.</p></details>
+    <details class="faq"><summary>Where do my logins stay, and what macOS permissions does Switch need?</summary><p>Every saved login stays in its own private folder on your Mac readable only by your macOS user account. Switch has no cloud account, no proxy, and never reads browser cookie stores. It does not request Full Disk Access, Accessibility, or Automation permissions. Only Droid (Factory CLI) reads its single file-encryption key from the login Keychain, and only after you click.</p></details>
+    <details class="faq"><summary>How do I install and update Switch on macOS?</summary><p>Install Switch on Apple silicon Macs running macOS 14 or later using Homebrew (<code>brew install --cask samhqapp/tap/switch</code>), the signed and Apple-notarized DMG or ZIP from GitHub Releases, or the terminal script. Update anytime with Check for Updates inside Switch, <code>brew upgrade --cask switch</code>, or by re-running the installer. The matching terminal CLI is also available via <code>npx --yes @samhq/switch</code>.</p></details>
+    <details class="faq"><summary>Is Switch free, and which Macs does it support?</summary><p>Yes. Switch is free and open source under the MIT license, with full source code on GitHub. It requires a Mac with Apple silicon and macOS 14 Sonoma or later. The optional npm CLI package also supports Apple silicon Macs.</p></details>
+    <details class="faq"><summary>How much CPU and memory does Switch use?</summary><p>Switch is a native Swift app with no Electron or web views. It refreshes usage in under a second and sleeps between checks. Measured on an Apple silicon Mac, it averaged 0.6% CPU over a day on Switch 3.8.2 and used about 68 MB of memory when idle on Switch 3.15.1.</p></details>
+    <details class="faq"><summary>What happens if a login switch fails?</summary><p>Before every switch, Switch saves the outgoing login and backs up any files it replaces. If a switch is interrupted or fails, the prior state stays usable and Switch keeps a recovery record so you can restore it.</p></details>
+  </div></section>
 
   <section class="cta-wrap grp" data-g="get" id="get">
     <div class="bigicon" data-reveal><button type="button" data-noedit aria-label="Switch"><img src="assets/icon-512.webp" alt=""></button><h2>Download Switch for Mac</h2><p class="bi-sub">Save logins, check usage, and choose an account from the menu bar.</p><div class="row"><span class="dd"><a class="bk1" data-dl href="#"><svg class="ap" aria-hidden="true"><use href="#i-apple"/></svg><span class="tx">Download for Mac<small>Free · Apple silicon</small></span></a><button type="button" class="dd-c" aria-haspopup="menu" aria-expanded="false" aria-label="Download options"><svg aria-hidden="true"><use href="#i-chev"/></svg></button></span><a class="ghb" data-gh href="#" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-gh"/></svg><span class="g1">View on GitHub</span></a></div><div class="meta"><span>v<span data-version>3.15.2</span></span><i></i>26.4 MB<i></i>macOS 14 or later</div><button type="button" class="brew" data-copy="brew install --cask samhqapp/tap/switch" aria-label="Copy the Homebrew install command"><span>Or with Homebrew:</span><span class="chip"><code>brew install --cask samhqapp/tap/switch</code><span class="k-copy"></span></span></button></div>

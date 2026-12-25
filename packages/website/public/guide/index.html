@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install &amp; Troubleshooting Guide · Switch for Mac</title>
+<meta name="description" content="Install Switch on Apple silicon macOS with Homebrew, DMG, or the terminal CLI, configure Claude Code, Codex, Droid, and Gemini CLI logins, and fix common auth issues.">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="canonical" href="https://switch.samhq.app/guide/">
+<link rel="icon" href="../assets/favicon.png">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Switch">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://switch.samhq.app/guide/">
+<meta property="og:title" content="Install &amp; Troubleshooting Guide · Switch for Mac">
+<meta property="og:description" content="Step-by-step Homebrew, DMG, and CLI installation for Switch on macOS 14+, plus setup and troubleshooting for Claude Code, Codex, Droid, and Gemini CLI.">
+<meta property="og:image" content="https://switch.samhq.app/assets/og.jpg?v=monument">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Switch for Mac install and troubleshooting guide">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Install &amp; Troubleshooting Guide · Switch for Mac">
+<meta name="twitter:description" content="Step-by-step Homebrew, DMG, and CLI installation for Switch on macOS 14+, plus setup and troubleshooting for Claude Code, Codex, Droid, and Gemini CLI.">
+<meta name="twitter:image" content="https://switch.samhq.app/assets/og.jpg?v=monument">
+<meta name="twitter:image:alt" content="Switch for Mac install and troubleshooting guide">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"TechArticle","@id":"https://switch.samhq.app/guide/#article","url":"https://switch.samhq.app/guide/","headline":"Install & Troubleshooting Guide for Switch on macOS","description":"Install Switch on Apple silicon Macs with Homebrew, DMG, or the terminal CLI, configure work and personal logins, and resolve common CLI auth issues.","inLanguage":"en","dateModified":"2026-12-25","author":{"@type":"Person","name":"Suraj Mandal"},"publisher":{"@id":"https://samhq.app/#org"},"isPartOf":{"@id":"https://switch.samhq.app/#website"},"breadcrumb":{"@id":"https://switch.samhq.app/guide/#crumbs"}},
+{"@type":"BreadcrumbList","@id":"https://switch.samhq.app/guide/#crumbs","itemListElement":[{"@type":"ListItem","position":1,"name":"Switch","item":"https://switch.samhq.app/"},{"@type":"ListItem","position":2,"name":"Install & Troubleshooting Guide","item":"https://switch.samhq.app/guide/"}]},
+{"@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"How do I install Switch with Homebrew?","acceptedAnswer":{"@type":"Answer","text":"Run brew install --cask samhqapp/tap/switch in Terminal on an Apple silicon Mac running macOS 14 Sonoma or later. To update later, run brew upgrade --cask switch or use Check for Updates inside the app."}},
+{"@type":"Question","name":"Why does an already-open Codex CLI session still use my previous login after switching?","acceptedAnswer":{"@type":"Answer","text":"Codex CLI reads ~/.codex/auth.json when a session starts. Reopen the running Codex session after selecting a different default login in Switch so it loads the updated auth file."}},
+{"@type":"Question","name":"Why does Switch ask for a login Keychain prompt for Droid (Factory CLI)?","acceptedAnswer":{"@type":"Answer","text":"Droid encrypts its local credential file using a key stored in your macOS login Keychain. Switch reads only that single Keychain item after you click, keeps the key in memory, and never writes to the Keychain or reads Keychain items for any other tool."}},
+{"@type":"Question","name":"How do I make plain claude commands in Terminal use my active Switch account?","acceptedAnswer":{"@type":"Answer","text":"Switch keeps separate profiles for each Claude Code login. Launches started through Switch use your default profile automatically; turn on Switch's optional terminal integration in Settings to route plain claude commands in your shell through your selected default."}},
+{"@type":"Question","name":"Why didn't switching Cursor change my Cursor CLI login?","acceptedAnswer":{"@type":"Answer","text":"Cursor desktop editor and Cursor CLI store credentials separately. Switch updates the Cursor editor's auth entries; quit the Cursor editor before switching logins."}},
+{"@type":"Question","name":"Why can't another account resume a cloud mission or remote thread?","acceptedAnswer":{"@type":"Answer","text":"Local conversations and workspace files stay on your Mac, while cloud history stays bound to the account that owns it. Droid cloud missions remain with their original owner, and Codex or other providers can restrict resuming cloud-hosted threads across accounts."}}
+]}
+]}
+</script>
+<link rel="stylesheet" href="../kit.css">
+<link rel="stylesheet" href="../b.css?v=aeo">
+<link rel="stylesheet" href="../legal.css">
+<script>addEventListener("load",function(){var n=navigator,h=location.hostname;if(!h||h=="localhost"||h=="127.0.0.1"||/\.local$/.test(h)||n.doNotTrack=="1"||window.doNotTrack=="1"||n.globalPrivacyControl)return;(window.requestIdleCallback||function(f){setTimeout(f,1500)})(function(){var s=document.createElement("script");s.src="/ga.js";s.async=true;document.head.appendChild(s)})})</script>
+</head>
+<body data-base="../">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+  <symbol id="i-arr" viewBox="0 0 16 16"><path d="M8 2.5v10.5M3.5 8.8 8 13.3l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap"><a class="brand" href="../" aria-label="Switch home"><img src="../assets/icon-256.webp" alt=""><span class="bt">Switch</span></a><nav class="lg-nav"><a href="../tools/">Tools</a><a href="../guide/" aria-current="page">Guide</a><a href="../about/">About</a><a href="../privacy/">Privacy</a><a href="../security/">Security</a></nav>
+    <div class="dlw"><a class="ghn" data-gh href="https://github.com/samhqapp/switch" target="_blank" rel="noopener" aria-label="Switch on GitHub"><svg aria-hidden="true"><use href="#i-gh"/></svg></a><a class="dl" href="../#get"><svg class="dl-ar" aria-hidden="true"><use href="#i-arr"/></svg><span class="dl-t"><span class="dl-m">Download</span></span></a></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <main class="lg lg-wide">
+    <p class="lg-eye">Switch for Mac · v<span data-version>3.15.2</span></p>
+    <h1>Install &amp; Troubleshooting Guide</h1>
+    <p class="lg-lede">Install Switch on Apple silicon Macs (macOS 14 Sonoma or later), add your work and personal coding tool logins, keep the app updated, and solve common CLI auth questions.</p>
+
+    <section id="install">
+      <h2>1. Install Switch on macOS</h2>
+      <p>Install each coding tool (such as Claude Code, Codex CLI, Droid, or Gemini CLI) on its own first. Then choose any of these four install paths:</p>
+      <div class="lg-cards">
+        <div class="lg-card">
+          <h3>Homebrew cask (recommended)</h3>
+          <p>Installs the signed, Apple-notarized Mac app into Applications.</p>
+          <pre><code>brew install --cask samhqapp/tap/switch</code></pre>
+        </div>
+        <div class="lg-card">
+          <h3>Direct DMG or ZIP download</h3>
+          <p>Download <a href="https://github.com/samhqapp/switch/releases/latest" target="_blank" rel="noopener">the latest DMG or ZIP from GitHub Releases</a>, open it, and drag <b>Switch</b> to Applications.</p>
+          <pre><code>shasum -a 256 ~/Downloads/Switch-v<span data-version>3.15.2</span>-mac-arm64.dmg</code></pre>
+        </div>
+        <div class="lg-card">
+          <h3>Terminal installer (app + CLI)</h3>
+          <p>Installs <code>Switch.app</code> in <code>~/Applications</code> and the CLI in <code>~/.local/bin</code> with no admin prompt.</p>
+          <pre><code>curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh</code></pre>
+        </div>
+        <div class="lg-card">
+          <h3>Terminal CLI via npm</h3>
+          <p>Uses the exact same account store and switching engine as the Mac app.</p>
+          <pre><code>npx --yes @samhq/switch</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup">
+      <h2>2. Add logins and view usage in the menu bar</h2>
+      <ol class="lg-steps">
+        <li><b>Open Switch</b>Launch Switch from Applications (or run <code>~/.local/bin/switch</code> in Terminal). The menu bar icon appears immediately without asking for Full Disk Access, Accessibility, or Automation permissions.</li>
+        <li><b>Add your work and personal logins</b>Choose <b>Add Account</b> and pick your tool (Claude Code, Codex CLI, Droid, Gemini CLI, Cursor, or any of the <a href="../tools/">78 supported tools</a>). Switch opens new sign-ins in a private temporary home separate from your active login.</li>
+        <li><b>Check usage and reset times at a glance</b>Your menu bar shows remaining session percentages for each active tool. Click the icon to inspect session and weekly windows, reset countdowns, and other saved logins.</li>
+        <li><b>Switch logins cleanly</b>Select any saved account and choose <b>Switch</b> (or run <code>switch use &lt;account-uuid&gt;</code>). Switch backs up the outgoing login before replacing auth files so local settings and supported conversations stay intact.</li>
+      </ol>
+    </section>
+
+    <section id="updates">
+      <h2>3. Keeping Switch up to date</h2>
+      <p>Switch includes built-in in-app updates, and you can also update from the command line depending on how you installed it:</p>
+      <ul>
+        <li><b>Inside Switch:</b> Open Switch and choose <b>Check for Updates</b> from the app menu, or enable automatic updates in <b>Settings &gt; General</b>.</li>
+        <li><b>Homebrew:</b> Run <code>brew upgrade --cask switch</code>.</li>
+        <li><b>Install script:</b> Quit Switch and re-run <code>curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh</code>. Your saved accounts remain in place.</li>
+        <li><b>npm CLI:</b> Run <code>npm install --global @samhq/switch@latest</code> (or run on demand with <code>npx --yes @samhq/switch</code>).</li>
+      </ul>
+    </section>
+
+    <section id="cli-commands">
+      <h2>4. Useful terminal commands</h2>
+      <p>The Switch CLI shares the same local account store as the Mac app, making it easy to inspect usage or script checks in Terminal:</p>
+      <pre><code>switch status
+switch providers
+switch usage --json
+switch guard --provider codex --min-remaining 10</code></pre>
+    </section>
+
+    <section id="troubleshooting">
+      <h2>5. Common CLI auth &amp; usage troubleshooting</h2>
+      <div class="lg-faqs">
+        <details class="faq" open><summary>How do I install Switch with Homebrew?</summary><p>Run <code>brew install --cask samhqapp/tap/switch</code> in Terminal on an Apple silicon Mac running macOS 14 Sonoma or later. To update later, run <code>brew upgrade --cask switch</code> or use Check for Updates inside the app.</p></details>
+        <details class="faq"><summary>Why does an already-open Codex CLI session still use my previous login after switching?</summary><p>Codex CLI reads <code>~/.codex/auth.json</code> when a session starts. Reopen the running Codex session after selecting a different default login in Switch so it loads the updated auth file.</p></details>
+        <details class="faq"><summary>Why does Switch ask for a login Keychain prompt for Droid (Factory CLI)?</summary><p>Droid encrypts its local credential file using a key stored in your macOS login Keychain. Switch reads only that single Keychain item after you click, keeps the key in memory, and never writes to the Keychain or reads Keychain items for any other tool.</p></details>
+        <details class="faq"><summary>How do I make plain claude commands in Terminal use my active Switch account?</summary><p>Switch keeps separate profiles for each Claude Code login. Launches started through Switch use your default profile automatically; turn on Switch's optional terminal integration in Settings to route plain <code>claude</code> commands in your shell through your selected default.</p></details>
+        <details class="faq"><summary>Why didn't switching Cursor change my Cursor CLI login?</summary><p>Cursor desktop editor and Cursor CLI store credentials separately. Switch updates the Cursor editor's auth entries; quit the Cursor editor before switching logins.</p></details>
+        <details class="faq"><summary>Why can't another account resume a cloud mission or remote thread?</summary><p>Local conversations and workspace files stay on your Mac, while cloud history stays bound to the account that owns it. Droid cloud missions remain with their original owner, and Codex or other providers can restrict resuming cloud-hosted threads across accounts.</p></details>
+      </div>
+      <p>Need more help? Check the <a href="../tools/">supported tools matrix</a>, read the <a href="../security/">security page</a>, or post on the <a href="https://forum.samhq.app/" target="_blank" rel="noopener">samhq forum</a>.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="f2"><div class="top2"><a class="fbrand" href="../"><img src="../assets/icon-256.webp" alt=""><div><b>Switch</b><span>Coding accounts and usage, in your menu bar.</span></div></a><div class="fcols" data-links></div></div><div class="wm"><b>Switch</b></div><div class="fbar"><span>© 2026 Suraj Mandal</span><span>MIT License</span></div></div>
+  </footer>
+</div>
+
+<div class="dtoast" role="status" aria-live="polite"><i><svg aria-hidden="true"><use href="#i-ok"/></svg></i><div><b>Downloading Switch 3.15.2</b><span>Open it from Downloads, then move it to Applications.</span></div></div>
+<script src="../site.js?v=contact"></script>
+</body>
+</html>
