@@ -1439,7 +1439,7 @@ enum AIManagerNativeContract {
       ("Edit", "Paste", #selector(NSText.paste(_:))),
       ("Edit", "Select All", #selector(NSText.selectAll(_:))),
       ("Window", "Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
-      ("Help", "\(applicationName) Help", #selector(NSApplication.showHelp(_:))),
+      ("Help", "\(applicationName) Help", #selector(AIManagerMenuController.openHelp(_:))),
     ] {
       nativeCommand(menu, title, action: action)
     }
