@@ -1,8 +1,24 @@
 import AIManagerCore
+import SwiftUI
 import XCTest
 @testable import AIManagerMacGUI
 
 final class UsageRefreshScheduleTests: XCTestCase {
+    @MainActor
+    func testPauseMenuItemTogglesTheSameAccountAcrossMenus() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("NSHostingMenu requires macOS 14.4") }
+        let id = UUID()
+        defer { UserDefaults.standard.removeObject(forKey: UsageRefreshPause.key(id)) }
+        for paused in [false, true] {
+            let menu = NSHostingMenu(rootView: PauseUsageToggle(accountID: id))
+            menu.update()
+            let item = try XCTUnwrap(menu.item(withTitle: "Pause Automatic Refresh"))
+            XCTAssertEqual(item.state, paused ? .on : .off)
+            menu.performActionForItem(at: menu.index(of: item))
+            XCTAssertEqual(UsageRefreshPause.isPaused(id), !paused)
+        }
+    }
+
     @MainActor
     func testPauseSurvivesReloadAndExcludesBothSidesOfAutoSwitch() throws {
         let name = UUID().uuidString
