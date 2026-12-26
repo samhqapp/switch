@@ -33,6 +33,23 @@ enum ResetDisplay {
     (usedPercent ?? 0).rounded() <= 0 ? "Not started" : "Resetting…"
   }
 
+  static func clockText(
+    _ reset: Date, hourFormat: HourFormat, timeZone: TimeZone, includeWeekday: Bool = false
+  ) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = hourFormat == .auto ? .current : Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = timeZone
+    let pattern: String
+    switch hourFormat {
+    case .twelve: pattern = "h:mm a"
+    case .twentyFour: pattern = "HH:mm"
+    case .auto:
+      pattern = DateFormatter.dateFormat(fromTemplate: "j:mm", options: 0, locale: .current) ?? "h:mm a"
+    }
+    formatter.dateFormat = (includeWeekday ? "EEE, " : "") + pattern
+    return formatter.string(from: reset)
+  }
+
   /// "Resets 5:30 PM" today, "Resets tomorrow 5:30 PM", "Resets Thu 5:30 PM" inside a week,
   /// otherwise "Resets Oct 14, 5:30 PM". `pastText` once the time has passed.
   static func exactText(
@@ -42,22 +59,14 @@ enum ResetDisplay {
     guard reset > now else { return pastText(usedPercent: usedPercent) }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = timeZone
-    let posix = Locale(identifier: "en_US_POSIX")
-    func format(_ pattern: String, locale: Locale = posix) -> String {
+    func format(_ pattern: String) -> String {
       let formatter = DateFormatter()
-      formatter.locale = locale
+      formatter.locale = Locale(identifier: "en_US_POSIX")
       formatter.timeZone = timeZone
       formatter.dateFormat = pattern
       return formatter.string(from: reset)
     }
-    let clock: String
-    switch hourFormat {
-    case .twelve: clock = format("h:mm a")
-    case .twentyFour: clock = format("HH:mm")
-    case .auto:
-      let pattern = DateFormatter.dateFormat(fromTemplate: "j:mm", options: 0, locale: .current) ?? "h:mm a"
-      clock = format(pattern, locale: .current)
-    }
+    let clock = clockText(reset, hourFormat: hourFormat, timeZone: timeZone)
     let days = calendar.dateComponents(
       [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: reset)).day ?? 0
     switch days {

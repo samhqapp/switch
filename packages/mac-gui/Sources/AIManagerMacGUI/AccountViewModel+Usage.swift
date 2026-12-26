@@ -53,7 +53,7 @@ extension AccountViewModel {
     private func shouldRefreshCodexUsage(
         accountID: UUID, onCadence: Bool, interval: TimeInterval = AccountManager.usageRefreshInterval
     ) -> Bool {
-        guard paths.isolationRoot == nil else { return false }
+        guard paths.isolationRoot == nil, !UsageRefreshPause.isPaused(accountID) else { return false }
         guard let cached = cachedUsage(for: accountID) else { return true }
         return Self.automaticUsageRefreshIsDue(
             fetchedAt: cached.snapshot == nil ? nil : cached.fetchedAt,
@@ -93,7 +93,7 @@ extension AccountViewModel {
                         accountID: $0, onCadence: false, interval: Self.backgroundUsageRefreshInterval)
                 : shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
         }
-        for id in due { await refreshCodexUsage(accountID: id) }
+        for id in due where !UsageRefreshPause.isPaused(id) { await refreshCodexUsage(accountID: id) }
     }
 
     private func refreshCodexUsage(accountID: UUID) async {
@@ -614,6 +614,7 @@ extension AccountViewModel {
         let requested = Set(requested)
         let ids = usageAccountIDs(for: .provider).filter {
             requested.contains($0) && providerUsage[$0]?.isRefreshing != true
+                && (!automatic || !UsageRefreshPause.isPaused($0))
         }
         guard !ids.isEmpty, paths.isolationRoot == nil, let manager else { return }
         let claudeIDs = Set(status?.accounts.filter { $0.identity.providerID == .claudeCode }.map(\.id) ?? [])
@@ -624,7 +625,13 @@ extension AccountViewModel {
         }
         await withTaskGroup(of: (UUID, Result<ProviderUsage, Error>).self) { group in
             var pending = ids[...]
-            @MainActor func launch(_ id: UUID) {
+            @MainActor func launchNext() {
+                // A queued account may have been paused while another read was in flight.
+                while automatic, let id = pending.first, UsageRefreshPause.isPaused(id) {
+                    pending.removeFirst()
+                    providerUsage[id]?.isRefreshing = false
+                }
+                guard let id = pending.popFirst() else { return }
                 let claudeRefresh: ClaudeUsageRefresh? = claudeIDs.contains(id)
                     ? (automatic ? .automatic(cached: providerUsage[id]?.usage, surfacesVisible: usageSurfacesVisible)
                                  : .manual)
@@ -633,12 +640,10 @@ extension AccountViewModel {
                     await Self.fetchProviderUsage(manager, id, interactive: interactive, claudeRefresh: claudeRefresh)
                 }
             }
-            for _ in 0..<min(ProviderUsagePolicy.maxConcurrent, ids.count) {
-                if let id = pending.popFirst() { launch(id) }
-            }
+            for _ in 0..<min(ProviderUsagePolicy.maxConcurrent, ids.count) { launchNext() }
             while let (id, result) = await group.next() {
                 applyProviderUsage(id, result)
-                if let next = pending.popFirst() { launch(next) }
+                launchNext()
             }
         }
         persistProviderUsage()
