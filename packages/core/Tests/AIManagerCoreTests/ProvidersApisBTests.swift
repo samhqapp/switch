@@ -102,6 +102,7 @@ final class ProvidersApisBTests: XCTestCase {
 
     func testCatalogListsAllProviders() {
         XCTAssertEqual(ProviderCatalog.apisB.map(\.id.rawValue),
-                       ["groq", "bedrock", "azureopenai", "wayfinder", "ibmbob", "warp", "abliteration", "soniox", "tripo", "siliconflow", "trustedrouter"])
+                       ["groq", "bedrock", "azureopenai", "wayfinder", "ibmbob", "warp", "abliteration", "soniox", "tripo", "siliconflow", "trustedrouter",
+                        "sakana", "mistral", "capy", "morse", "meshy"])
     }
 }
