@@ -341,6 +341,23 @@ final class ProviderAccountStoreTests: XCTestCase {
         XCTAssertEqual(try authObject()["token"] as? String, "rotated")
     }
 
+    func testSelectingLiveAccountPublishesANewerSignIn() throws {
+        let store = try makeStore([filesSpec()])
+        let (a, _) = try seedAB(store)
+        let start = try store.startLogin(ProviderID(rawValue: "test-files"))
+        let home = URL(fileURLWithPath: try XCTUnwrap(start.launchSpec.environment["HOME"]))
+        try writeState("A", in: home, token: "signed-in-again")
+        XCTAssertEqual(try store.checkLogin(start.session.id).account?.id, a.id)
+
+        let result = try store.makeDefault(a.id)
+
+        XCTAssertEqual(try authObject()["token"] as? String, "signed-in-again")
+        let live = try Data(contentsOf: userHome.appending(path: authPath))
+        XCTAssertEqual(try vaultCredential(a).files[authPath], live)
+        let backup = try JSONDecoder().decode(ProviderCredential.self, from: Data(contentsOf: result.backup))
+        XCTAssertTrue(String(decoding: try XCTUnwrap(backup.files[authPath]), as: UTF8.self).contains("t-A"))
+    }
+
     func testMakeDefaultSavesAnUnsavedLiveLoginBeforeReplacingIt() throws {
         let store = try makeStore([filesSpec()])
         let (_, b) = try seedAB(store)
