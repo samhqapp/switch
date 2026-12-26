@@ -356,6 +356,15 @@ enum LimitsCommands {
         let window: UsageWindow?
         if let windowID {
             window = usage.windows.first { $0.id == windowID }
+        } else if provider == .antigravityCLI {
+            // The Gemini quota needs both windows. A different model pool cannot stand in for either.
+            let gemini = usage.windows.filter { $0.id == "session" || $0.id == "weekly" }
+            let tightest = gemini.max { ($0.usedPercent ?? 0) < ($1.usedPercent ?? 0) }
+            let blocked = tightest.flatMap(LimitFormat.remaining).map { $0 <= threshold } ?? false
+            if gemini.count < 2 && !blocked {
+                return finish("unknown", "A Gemini limit is missing. Select a reported limit with --window.")
+            }
+            window = tightest
         } else {
             window = usage.windows.first
         }
