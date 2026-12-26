@@ -135,8 +135,9 @@ enum CopilotUsage {
         if body["access_type_sku"].string == "subscription_ended" {
             throw ProviderError.unavailable("Your Copilot subscription has ended. Renew it or use another account.")
         }
-        let reset = (body["quota_reset_date"].string ?? body["limited_user_reset_date"].string).flatMap(Fmt.iso)
+        let reset = body["quota_reset_date"].string.flatMap(Fmt.iso) ?? body["limited_user_reset_date"].string.flatMap(Fmt.iso)
         let snapshots = body["quota_snapshots"]
+        let premium = snapshots["premium_interactions"]
         var windows = [("credits", "Credits", "premium_interactions"), ("chat", "Chat", "chat"),
                        ("completions", "Completions", "completions")].compactMap { id, title, key in
             window(id: id, title: title, snapshots[key], reset: reset)
@@ -150,8 +151,13 @@ enum CopilotUsage {
                                            resetsAt: reset, windowMinutes: 43_200)
             }
         }
+        // The empty meter stays first, so no reader takes Chat or Completions for the premium quota.
+        if body["token_based_billing"].bool == true, isContradictory(premium),
+           let index = windows.firstIndex(where: { $0.id == "credits" }) {
+            windows[index].usedPercent = nil
+            windows[index].detail = "Unavailable"
+        }
         var rows: [UsageRow] = []
-        let premium = snapshots["premium_interactions"]
         // The seat's own AI credits used this cycle: a plain count, since no allotment is published.
         let creditsUsed = premium["credits_used"].double ?? 0
         if creditsUsed > 0 { rows.append(UsageRow("Credits used", Fmt.number(creditsUsed))) }
@@ -165,6 +171,13 @@ enum CopilotUsage {
             $0.replacingOccurrences(of: "_", with: " ").capitalized
         }
         return ProviderUsage(windows: windows, sections: [UsageSection(nil, rows)], plan: plan)
+    }
+
+    /// Token billing can keep reporting an untouched premium quota after the seat went into overage.
+    private static func isContradictory(_ premium: JSON) -> Bool {
+        guard let entitlement = premium["entitlement"].double, entitlement > 0 else { return false }
+        return (premium["overage_count"].double ?? 0) > 0 && premium["credits_used"].double == 0
+            && premium["remaining"].double == entitlement && premium["percent_remaining"].double == 100
     }
 
     private static func window(id: String, title: String, _ snapshot: JSON, reset: Date?) -> UsageWindow? {

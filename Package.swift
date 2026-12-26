@@ -65,7 +65,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AIManagerTUITests",
-            dependencies: ["AIManagerTUI"],
+            dependencies: ["AIManagerTUI", "AIManagerCore"],
             path: "packages/tui/UnitTests"
         ),
         .testTarget(

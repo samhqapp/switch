@@ -338,6 +338,31 @@ final class ProvidersIDETests: XCTestCase {
         XCTAssertEqual(usage.sections.first?.rows.first?.label, "Extra usage")
     }
 
+    func testCopilotContradictorySeatLosesOnlyThePremiumPercent() throws {
+        let usage = try CopilotUsage.map(json("""
+        {"token_based_billing":true,"quota_reset_date":"soon","limited_user_reset_date":"2026-03-01","quota_snapshots":{
+         "premium_interactions":{"entitlement":1500,"remaining":1500,"percent_remaining":100,"credits_used":0,"overage_count":42.5,"overage_permitted":true},
+         "chat":{"entitlement":200,"remaining":150}}}
+        """))
+        XCTAssertEqual(usage.windows.map(\.id), ["credits", "chat"])
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [nil, 25])
+        XCTAssertEqual(usage.windows[0].detail, "Unavailable")
+        // An unreadable primary date falls back to the second one.
+        XCTAssertEqual(usage.windows[0].resetsAt, Fmt.iso("2026-03-01"))
+        XCTAssertNotNil(usage.windows[0].resetsAt)
+    }
+
+    func testCopilotIdleSeatKeepsItsFullPremiumQuota() throws {
+        for (billing, overage, credits) in [(true, 0, 0), (false, 42, 0), (true, 42, 7)] {
+            let usage = try CopilotUsage.map(json("""
+            {"token_based_billing":\(billing),"quota_snapshots":{"premium_interactions":
+             {"entitlement":1500,"remaining":1500,"percent_remaining":100,"credits_used":\(credits),"overage_count":\(overage)}}}
+            """))
+            XCTAssertEqual(usage.windows.first?.usedPercent, 0)
+            XCTAssertNil(usage.windows.first?.detail)
+        }
+    }
+
     func testCopilotLegacyFreeAndOrgSeat() throws {
         let free = try CopilotUsage.map(json(#"{"copilot_plan":"free","limited_user_reset_date":"2026-03-01","limited_user_quotas":{"chat":182},"monthly_quotas":{"chat":200}}"#))
         XCTAssertEqual(free.windows.first?.usedPercent ?? -1, 9, accuracy: 0.001)
