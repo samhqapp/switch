@@ -335,12 +335,15 @@ public struct CodexAppServerAccountReader: Sendable {
             source: source
         )
         let records = try await transport.performAccountRead(launch: launch, limits: limits)
+        if Task.isCancelled { throw CodexAppServerError.cancelled }
         let snapshot = try Self.decode(records: records, fetchedAt: now())
         // Read after the app-server exits so a token it refreshed in this private copy is used.
         let (client, authFile, at) = (extras, source.authFile, now())
         async let fetched = client?.fetch(authFile: authFile, now: at)
         async let charts = history ? client?.fetchHistory(authFile: authFile, now: at) : nil
-        return snapshot.replacing(extras: await fetched, charts: await charts)
+        let result = snapshot.replacing(extras: await fetched, charts: await charts)
+        if Task.isCancelled { throw CodexAppServerError.cancelled }
+        return result
     }
 
     static func scrubbedEnvironment(_ source: [String: String], codexHome: URL) -> [String: String] {
@@ -358,7 +361,7 @@ public struct CodexAppServerAccountReader: Sendable {
     }
 
     private static func validate(source: CodexAppServerSource, limits: CodexAppServerLimits) throws {
-        guard limits.timeout > 0, limits.maximumOutputBytes > 0, limits.maximumLineBytes > 0,
+        guard limits.timeout.isFinite, limits.timeout > 0, limits.maximumOutputBytes > 0, limits.maximumLineBytes > 0,
               limits.maximumLineBytes <= limits.maximumOutputBytes else {
             throw CodexAppServerError.invalidLimits
         }
@@ -519,7 +522,7 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
         limits: CodexAppServerLimits,
         processBox: ProcessBox
     ) throws -> [Data] {
-        if Task.isCancelled { throw CodexAppServerError.cancelled }
+        if processBox.isCancelled { throw CodexAppServerError.cancelled }
         let process = Process()
         let input = Pipe()
         let output = Pipe()
@@ -529,21 +532,25 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        processBox.set(process)
         if processBox.isCancelled { throw CodexAppServerError.cancelled }
         do { try process.run() } catch {
             throw CodexAppServerError.launchFailed("Could not start Codex app-server: \(error.localizedDescription)")
         }
         defer {
             try? input.fileHandleForWriting.close()
-            processBox.stop()
+            if process.isRunning {
+                process.terminate()
+                usleep(100_000)
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
             process.waitUntilExit()
         }
         if processBox.isCancelled { throw CodexAppServerError.cancelled }
 
-        let deadline = Date().addingTimeInterval(limits.timeout)
+        let deadline = ProcessInfo.processInfo.systemUptime + limits.timeout
         let readerDescriptor = output.fileHandleForReading.fileDescriptor
         let reader = BoundedJSONLReader(
+            processBox: processBox,
             descriptor: readerDescriptor,
             maximumTotalBytes: limits.maximumOutputBytes,
             maximumLineBytes: limits.maximumLineBytes
@@ -602,7 +609,7 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
     private static func readResponse(
         id: Int,
         reader: BoundedJSONLReader,
-        deadline: Date,
+        deadline: TimeInterval,
         records: inout [Data]
     ) throws -> Data {
         while true {
@@ -630,14 +637,7 @@ public struct ProcessCodexAppServerRPCTransport: CodexAppServerRPCTransport {
 
 private final class ProcessBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var process: Process?
     private var cancelled = false
-
-    func set(_ process: Process) {
-        lock.lock()
-        self.process = process
-        lock.unlock()
-    }
 
     var isCancelled: Bool {
         lock.lock()
@@ -649,46 +649,40 @@ private final class ProcessBox: @unchecked Sendable {
         lock.lock()
         cancelled = true
         lock.unlock()
-        stop()
-    }
-
-    func stop() {
-        lock.lock()
-        let process = self.process
-        lock.unlock()
-        guard let process, process.isRunning else { return }
-        process.terminate()
-        usleep(100_000)
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 }
 
 private final class BoundedJSONLReader {
+    private let processBox: ProcessBox
     private let descriptor: Int32
     private let maximumTotalBytes: Int
     private let maximumLineBytes: Int
     private var totalBytes = 0
     private var buffer = Data()
 
-    init(descriptor: Int32, maximumTotalBytes: Int, maximumLineBytes: Int) {
+    init(processBox: ProcessBox, descriptor: Int32, maximumTotalBytes: Int, maximumLineBytes: Int) {
+        self.processBox = processBox
         self.descriptor = descriptor
         self.maximumTotalBytes = maximumTotalBytes
         self.maximumLineBytes = maximumLineBytes
     }
 
-    func nextLine(deadline: Date) throws -> Data {
+    func nextLine(deadline: TimeInterval) throws -> Data {
         while true {
+            // This runs on a dispatch queue, outside the cancelled Swift task. A child
+            // can also inherit stdout, so waiting for the pipe to close is insufficient.
+            if processBox.isCancelled { throw CodexAppServerError.cancelled }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw CodexAppServerError.timedOut }
             if let newline = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[..<newline]
                 buffer.removeSubrange(...newline)
                 guard line.count <= maximumLineBytes else { throw CodexAppServerError.outputLimitExceeded }
                 return Data(line)
             }
-            if Task.isCancelled { throw CodexAppServerError.cancelled }
-            let remaining = deadline.timeIntervalSinceNow
-            guard remaining > 0 else { throw CodexAppServerError.timedOut }
+            guard buffer.count <= maximumLineBytes else { throw CodexAppServerError.outputLimitExceeded }
             var descriptorState = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-            let milliseconds = Int32(min(100, max(1, Int(remaining * 1_000))))
+            let milliseconds = Int32(min(100, max(1, remaining * 1_000)))
             let pollResult = poll(&descriptorState, 1, milliseconds)
             if pollResult == 0 { continue }
             if pollResult < 0 {
@@ -705,7 +699,6 @@ private final class BoundedJSONLReader {
             totalBytes += count
             guard totalBytes <= maximumTotalBytes else { throw CodexAppServerError.outputLimitExceeded }
             buffer.append(contentsOf: bytes.prefix(count))
-            guard buffer.count <= maximumLineBytes else { throw CodexAppServerError.outputLimitExceeded }
         }
     }
 }

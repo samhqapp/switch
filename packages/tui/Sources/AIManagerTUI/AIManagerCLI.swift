@@ -232,6 +232,7 @@ struct AIManagerCLI {
                 try await importAccount(input, manager: manager)
             }
         case "use":
+            try WorkflowCommands.validate(input, flags: ["--yes", "--json"], arguments: 1...1)
             let id = try input.requiredAccountID()
             let status = try await manager.status()
             guard let account = status.accounts.first(where: { $0.id == id }) else {
@@ -244,6 +245,7 @@ struct AIManagerCLI {
                 if unfinished > 0 { print("\(unfinished) unfinished missions remain with the previous Droid account.") }
             }
         case "open":
+            try WorkflowCommands.validate(input, flags: [], arguments: 1...1)
             let id = try input.requiredAccountID()
             let status = try await manager.status()
             guard let account = status.accounts.first(where: { $0.id == id }) else {
@@ -261,6 +263,8 @@ struct AIManagerCLI {
             guard let account = status.accounts.first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
             print(account.credentialFile.path)
         case "remove", "delete-account":
+            try WorkflowCommands.validate(
+                input, flags: ["--yes", "--json"], options: ["--replacement"], arguments: 1...1)
             let id = try input.requiredAccountID()
             let replacement = try input.optionalAccountID("--replacement")
             let status = try await manager.status()
@@ -2207,6 +2211,9 @@ struct CommandLineInput {
         loginCredentialChoice = loginChoices.first == "--keep-saved" ? .keepShared
             : loginChoices.first == "--use-login" ? .useImported : nil
         forwardedArguments = arguments.firstIndex(of: "--").map { Array(arguments.dropFirst($0 + 1)) } ?? []
+        if ["use", "remove", "delete-account"].contains(command), !forwardedArguments.isEmpty {
+            throw CLIError.message("Unexpected arguments after --. Only open forwards provider arguments.")
+        }
         paths = ManagerPaths.environment(environment)
     }
 

@@ -252,21 +252,26 @@ struct ProviderAccountStore {
             var backup = indexURL
             var publish: (() throws -> Void)?
             if spec.style == .files {
-                let targetCredential = try readVault(target)
-                try validateLiveWrite(spec, targetCredential, home: nil)
                 let outgoing = try readLive(spec, home: nil, requireReadableRows: true)
+                // A provider can rotate its tokens while this account is selected. Capturing that
+                // login below must not be followed by publishing the older saved copy over it.
+                let liveKey = isComplete(spec, outgoing) ? identity(spec, outgoing).key : nil
+                let alreadyLive = liveKey != nil && liveKey == target.identity.userID
                 // ponytail: OpenCode 2 reads only its database, so auth.json would do nothing; write the credential row when the owner needs to switch between OpenCode Go accounts.
                 var databaseOwned = false
                 for file in spec.files where file.databaseRow != nil {
                     databaseOwned = try OpenCodeGoUsage.hasCredentialTable(directory: liveURL(file, home: nil).deletingLastPathComponent())
                 }
-                if databaseOwned, !isComplete(spec, outgoing) || identity(spec, outgoing).key != target.identity.userID {
+                if databaseOwned, !alreadyLive {
                     throw AIManagerError.operationFailed(
                         "OpenCode 2 keeps its login in its database. Run opencode auth login to change it.")
                 }
+                // A sign-in from a private home saves a newer login than the live one; publish that instead.
+                let savedIsNewer = try alreadyLive && !databaseOwned && isNewerThanLive(target, spec)
+                let targetCredential = alreadyLive && !savedIsNewer ? outgoing : try readVault(target)
+                try validateLiveWrite(spec, targetCredential, home: nil)
                 // (a) Capture the outgoing live login so rotated tokens are never lost.
-                if isComplete(spec, outgoing) {
-                    let key = identity(spec, outgoing).key
+                if let key = liveKey, !savedIsNewer {
                     if let saved = index.accounts.first(where: {
                         $0.identity.providerID == spec.id && $0.identity.userID == key
                     }) {
@@ -796,6 +801,18 @@ struct ProviderAccountStore {
             }
         }
         return ProviderCredential(files: files)
+    }
+
+    /// Whether the saved copy was written after every live file, including a SQLite write-ahead log.
+    private func isNewerThanLive(_ record: AccountRecord, _ spec: ProviderSpec) throws -> Bool {
+        func modified(_ path: String) -> Date? {
+            (try? fileManager.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        }
+        guard let saved = modified(record.credentialFile.path) else { return false }
+        return try spec.files.allSatisfy { file in
+            let path = try liveURL(file, home: nil).resolvingSymlinksInPath().path
+            return [path, path + "-wal"].compactMap(modified).allSatisfy { $0 < saved }
+        }
     }
 
     private func writeLive(_ spec: ProviderSpec, _ credential: ProviderCredential, home: URL?,
