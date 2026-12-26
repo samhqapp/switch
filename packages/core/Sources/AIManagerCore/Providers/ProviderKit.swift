@@ -641,7 +641,9 @@ public enum HTTP {
         return try await json(url, method: method, headers: headers, body: body)
     }
 
-    public static func check(_ response: HTTPResponse) throws {
+    /// `rejected` is the message for a refused credential.
+    public static func check(_ response: HTTPResponse,
+                             rejected: String = "The provider rejected this credential. Sign in again or replace it.") throws {
         switch response.status {
         case 200..<300: return
         case 403 where isRateLimited(response.headers), 429:
@@ -651,7 +653,7 @@ public enum HTTP {
                 + (wait.map { "Try again in about \($0) minute\($0 == 1 ? "" : "s")." } ?? "Switch will retry later."),
                 retryAfter: delay)
         case 401, 403:
-            throw ProviderError.unauthorized("The provider rejected this credential. Sign in again or replace it.")
+            throw ProviderError.unauthorized(rejected)
         case 500...:
             throw ProviderError.unavailable("The provider is unavailable (HTTP \(response.status)).")
         default:
@@ -749,6 +751,15 @@ public struct JSON: @unchecked Sendable {
         }
     }
     public var int: Int? { double.flatMap(Fmt.int) }
+    /// A finite JSON number. Unlike `double`, text is not a number here.
+    var number: Double? {
+        guard let value = raw as? NSNumber, !JSON.isBoolean(raw), value.doubleValue.isFinite else { return nil }
+        return value.doubleValue
+    }
+    /// A whole JSON number that a Double holds exactly.
+    var wholeNumber: Double? {
+        number.flatMap { $0.rounded() == $0 && abs($0) <= 9_007_199_254_740_991 ? $0 : nil }
+    }
     var tokenCount: Int64? {
         guard let text = string else { return nil }
         let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
