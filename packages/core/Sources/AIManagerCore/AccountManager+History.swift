@@ -297,6 +297,7 @@ extension AccountManager {
 
 final class JSONLReader {
     private let handle: FileHandle
+    private let decoder: ZstdReader?
     private var buffer = Data()
     private var offset = 0
     private var bufferOffset: UInt64 = 0
@@ -308,9 +309,11 @@ final class JSONLReader {
     init(
         url: URL,
         maximumRecordBytes: Int = 64 * 1_024 * 1_024,
-        startingAt startOffset: UInt64 = 0
+        startingAt startOffset: UInt64 = 0,
+        decoder: ZstdReader? = nil
     ) throws {
         self.maximumRecordBytes = maximumRecordBytes
+        self.decoder = decoder
         handle = try FileHandle(forReadingFrom: url)
         if startOffset > 0 {
             try handle.seek(toOffset: startOffset)
@@ -321,8 +324,9 @@ final class JSONLReader {
     deinit { try? handle.close() }
 
     func next() throws -> Data? {
+        var searchFrom = offset
         while true {
-            if offset < buffer.count, let newline = buffer[offset...].firstIndex(of: 0x0A) {
+            if searchFrom < buffer.count, let newline = buffer[searchFrom...].firstIndex(of: 0x0A) {
                 guard newline - offset <= maximumRecordBytes else {
                     throw AIManagerError.invalidSource("A JSONL record exceeds the validation limit.")
                 }
@@ -331,7 +335,7 @@ final class JSONLReader {
                 let record = Data(buffer[offset..<newline])
                 offset = newline + 1
                 compactIfNeeded()
-                if record.isEmpty { continue }
+                if record.isEmpty { searchFrom = offset; continue }
                 return record
             }
             if reachedEnd {
@@ -348,7 +352,11 @@ final class JSONLReader {
             guard buffer.count - offset <= maximumRecordBytes else {
                 throw AIManagerError.invalidSource("A JSONL record exceeds the validation limit.")
             }
-            if let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty { buffer.append(chunk) }
+            searchFrom = buffer.count
+            let chunk: Data?
+            if let decoder { chunk = try decoder.read(from: handle) }
+            else { chunk = try handle.read(upToCount: 1_048_576) }
+            if let chunk, !chunk.isEmpty { buffer.append(chunk) }
             else { reachedEnd = true }
         }
     }

@@ -150,6 +150,7 @@ final class UsageReminderTests: XCTestCase {
         }
         let claude = R.group(provider: "antigravity-cli", title: "Claude weekly")
         XCTAssertEqual(claude, "antigravity-cli|Claude")
+        XCTAssertEqual(R.group(provider: "antigravity-cli", title: "Claude & GPT weekly"), claude)
         XCTAssertEqual(hit(), "Claude weekly")
 
         R.setMuted(claude, true, defaults: defaults)

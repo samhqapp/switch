@@ -353,20 +353,33 @@ enum LimitsCommands {
         } catch {
             return finish("unknown", "Usage could not be read: \(LimitFormat.message(error))")
         }
-        let answer = guardAnswer(usage, windowID: windowID, threshold: threshold)
+        let answer = guardAnswer(usage, provider: provider, windowID: windowID, threshold: threshold)
         return finish(answer.decision, answer.reason, window: answer.window, remaining: answer.remaining)
     }
 
     /// One reading's decision. Without a window ID it reads the provider's first window, and never skips to
     /// another one when that window has no percent. When it is the plan's short window, a used-up weekly or
     /// monthly one blocks too: the provider refuses requests until that resets.
-    static func guardAnswer(_ usage: ProviderUsage, windowID: String?, threshold: Double)
+    static func guardAnswer(_ usage: ProviderUsage, provider: ProviderID, windowID: String?, threshold: Double)
         -> (decision: String, reason: String, window: String?, remaining: Double?) {
-        var window = windowID == nil ? usage.windows.first : usage.windows.first { $0.id == windowID }
-        if windowID == nil, let first = window, ["session", "daily"].contains(first.id), LimitFormat.remaining(first) != 0 {
+        let window: UsageWindow?
+        if let windowID {
+            window = usage.windows.first { $0.id == windowID }
+        } else if provider == .antigravityCLI {
+            // The Gemini quota needs both windows. A different model pool cannot stand in for either.
+            let gemini = usage.windows.filter { $0.id == "session" || $0.id == "weekly" }
+            let tightest = gemini.max { ($0.usedPercent ?? 0) < ($1.usedPercent ?? 0) }
+            let blocked = tightest.flatMap(LimitFormat.remaining).map { $0 <= threshold } ?? false
+            if gemini.count < 2 && !blocked {
+                return ("unknown", "A Gemini limit is missing. Select a reported limit with --window.", nil, nil)
+            }
+            window = tightest
+        } else if let first = usage.windows.first, ["session", "daily"].contains(first.id), LimitFormat.remaining(first) != 0 {
             window = usage.windows.first {
                 ["weekly", "monthly"].contains($0.id) && LimitFormat.remaining($0) == 0
             } ?? first
+        } else {
+            window = usage.windows.first
         }
         guard let window else {
             return ("unknown", windowID.map { "The provider returned no window '\($0)'." }

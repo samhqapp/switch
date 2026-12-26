@@ -4,7 +4,7 @@ extension ProviderCatalog {
     /// `agy` keeps this file only when SSH_TTY is set, which selects its file token store.
     private static let antigravityToken = LiveFile(".gemini/antigravity-cli/antigravity-oauth-token")
 
-    /// Limits come only from the official `agy -p "/usage"` command (Antigravity terms allow no internal APIs).
+    /// Limits come only from the official agy CLI.
     static let antigravityCLI = ProviderSpec(
         id: "antigravity-cli", name: "Antigravity CLI", style: .files,
         files: [antigravityToken], login: ["agy"], loginEnv: ["SSH_TTY": "1"],
@@ -29,7 +29,8 @@ public enum AntigravityLimits {
 }
 
 enum AntigravityCLIUsage {
-    static let arguments = ["-p", "/usage", "--output-format", "json"]
+    static let arguments = ["usage", "--json"]
+    private enum CommandError: Error { case unsupportedUsage }
     static let timeout: TimeInterval = 30
 
     /// What one `agy` run said, and the account it ran as (from the log that run wrote).
@@ -41,24 +42,24 @@ enum AntigravityCLIUsage {
     /// One `agy` run answers every Antigravity account in a refresh: the CLI only knows its signed-in account.
     private actor SharedRun {
         static let shared = SharedRun()
-        private var last: (at: Date, result: Result<Answer, Error>)?
-        private var running: Task<Answer, Error>?
+        private var last: (home: URL, at: Date, result: Result<Answer, Error>)?
+        private var running: [URL: Task<Answer, Error>] = [:]
 
-        func answer(_ run: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
-            if let last, Date().timeIntervalSince(last.at) < 60 { return try last.result.get() }
-            if let running { return try await running.value }
+        func answer(home: URL, _ run: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
+            if let last, last.home == home, Date().timeIntervalSince(last.at) < 60 { return try last.result.get() }
+            if let task = running[home] { return try await task.value }
             let task = Task { try await run() }
-            running = task
+            running[home] = task
             let result = await task.result
-            running = nil
-            last = (Date(), result)
+            running[home] = nil
+            last = (home, Date(), result)
             return try result.get()
         }
     }
 
     /// Live limits for the account `accountEmail`, only when `agy` is signed in to it right now.
     static func read(accountEmail: String?, paths: ProviderPaths = .current) async throws -> ProviderUsage {
-        let answer = try await SharedRun.shared.answer { try await run(paths: paths) }
+        let answer = try await SharedRun.shared.answer(home: paths.home) { try await run(paths: paths) }
         guard let email = accountEmail?.lowercased(), answer.email == email else {
             throw ProviderError.unavailable(AntigravityLimits.notSignedIn)
         }
@@ -69,50 +70,58 @@ enum AntigravityCLIUsage {
         guard let agy = ProviderAccountStore.resolveExecutable("agy", home: paths.home, environment: paths.env) else {
             throw ProviderError.unavailable(AntigravityLimits.notInstalled)
         }
-        let started = Date()
-        let output = try await capture(agy, arguments, timeout: timeout)
         let logs = paths.home.appending(path: ".gemini/antigravity-cli/log", directoryHint: .isDirectory)
-        return Answer(output: output, email: signedInEmail(logs: logs, since: started))
+        func attempt(_ args: [String]) async throws -> Answer {
+            let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: logs.path)) ?? [])
+            let started = Date()
+            var environment = paths.env
+            environment["HOME"] = paths.home.path
+            let output = try await capture(agy, args, timeout: timeout, environment: environment)
+            return Answer(output: output, email: signedInEmail(logs: logs, since: started, excluding: existing))
+        }
+        do { return try await attempt(arguments) }
+        catch CommandError.unsupportedUsage { return try await attempt(["-p", "/usage", "--output-format", "json"]) }
     }
 
-    /// The email in the newest `agy` process log started at or after `since`: the run that just answered.
-    static func signedInEmail(logs: URL, since: Date) -> String? {
+    /// Reject ambiguous concurrent logins and logs from a previous attempt in the same second.
+    static func signedInEmail(logs: URL, since: Date, excluding: Set<String> = []) -> String? {
         let keys: Set<URLResourceKey> = [.creationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: logs, includingPropertiesForKeys: Array(keys))) ?? []
         let fresh = files.compactMap { file -> (URL, Date)? in
-            guard file.pathExtension == "log",
+            guard file.pathExtension == "log", !excluding.contains(file.lastPathComponent),
                   let created = (try? file.resourceValues(forKeys: keys))?.creationDate,
                   created >= since.addingTimeInterval(-1) else { return nil }
             return (file, created)
         }
-        for (file, created) in fresh.sorted(by: { $0.1 > $1.1 }) {
-            guard let data = try? Data(contentsOf: file) else { continue }
-            if let log = AntigravityTokenIngest.processLog(String(decoding: data, as: UTF8.self), created: created) {
-                return log.email
-            }
-        }
-        return nil
+        guard fresh.count == 1, let (file, created) = fresh.first, let data = try? Data(contentsOf: file) else { return nil }
+        return AntigravityTokenIngest.processLog(String(decoding: data, as: UTF8.self), created: created)?.email
     }
 
-    /// agy's stderr so far; `append` is true once, when the sign-in prompt first shows up.
+    /// Drain once more after exit. A fast CLI can exit before the first readability callback.
     private final class StderrWatch: @unchecked Sendable {
         private let lock = NSLock()
-        private var text = ""
-        private var found = false
-        var signedOut: Bool { lock.withLock { found } }
+        private var bytes = Data()
+        var text: String { lock.withLock { String(decoding: bytes, as: UTF8.self).lowercased() } }
+        var signedOut: Bool {
+            text.contains("authentication required") || text.contains("please sign in to view account usage")
+        }
 
-        func append(_ data: Data) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            guard !found, !data.isEmpty else { return false }
-            text += String(decoding: data, as: UTF8.self)
-            found = text.contains("Authentication required")
-            return found
+        func drain(_ handle: FileHandle) {
+            lock.withLock {
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while true {
+                    let count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+                    guard count > 0 else { return }
+                    bytes.append(contentsOf: buffer.prefix(count))
+                    if bytes.count > 65536 { bytes.removeFirst(bytes.count - 65536) }
+                }
+            }
         }
     }
 
     /// Runs off the main thread; stdout goes to a temp file so a child that keeps the pipe open cannot hang us.
-    static func capture(_ executable: URL, _ arguments: [String], timeout: TimeInterval) async throws -> Data {
+    static func capture(_ executable: URL, _ arguments: [String], timeout: TimeInterval,
+                        environment: [String: String] = ProcessInfo.processInfo.environment) async throws -> Data {
         let outURL = FileManager.default.temporaryDirectory.appending(path: "switch-agy-\(UUID().uuidString).json")
         guard FileManager.default.createFile(atPath: outURL.path, contents: nil),
               let out = try? FileHandle(forWritingTo: outURL) else {
@@ -126,12 +135,15 @@ enum AntigravityCLIUsage {
         process.executableURL = executable
         process.arguments = arguments
         // PATH holds only agy's own folder, so a signed-out agy cannot reach `open` and pop a browser.
-        var environment = ProcessInfo.processInfo.environment
+        var environment = environment
         environment["PATH"] = executable.deletingLastPathComponent().path
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = out
         let errors = Pipe(), stderr = StderrWatch()
+        guard fcntl(errors.fileHandleForReading.fileDescriptor, F_SETFL, O_NONBLOCK) != -1 else {
+            throw ProviderError.unavailable("agy could not read Antigravity limits.")
+        }
         process.standardError = errors
         let stop: @Sendable () -> Void = {
             process.terminate()
@@ -142,7 +154,8 @@ enum AntigravityCLIUsage {
         }
         // Signed out, agy waits for a browser sign-in until its own timeout; stop it at the first sign of that.
         errors.fileHandleForReading.readabilityHandler = { handle in
-            if stderr.append(handle.availableData) { stop() }
+            stderr.drain(handle)
+            if stderr.signedOut && process.isRunning { stop() }
         }
         defer { errors.fileHandleForReading.readabilityHandler = nil }
         var watchdog: Task<Void, Error>?
@@ -160,7 +173,14 @@ enum AntigravityCLIUsage {
             }
         }
         watchdog?.cancel()
+        stderr.drain(errors.fileHandleForReading)
         if stderr.signedOut { throw ProviderError.unavailable(AntigravityLimits.signedOut) }
+        if launched, process.terminationReason == .exit, process.terminationStatus != 0,
+           arguments == Self.arguments,
+           stderr.text.range(of: #"(?m)^(?:error:\s*)?(?:unknown|unsupported|unrecognized|invalid) (?:sub)?command:?\s+['" ]*usage\b"#,
+                             options: .regularExpression) != nil {
+            throw CommandError.unsupportedUsage
+        }
         guard launched, process.terminationReason == .exit, process.terminationStatus == 0,
               let data = try? Data(contentsOf: outURL) else {
             throw ProviderError.unavailable("agy could not read Antigravity limits.")
@@ -168,25 +188,33 @@ enum AntigravityCLIUsage {
         return data
     }
 
-    /// Pure mapper for `agy -p "/usage" --output-format json`: `command.data.groups[].buckets[]`.
+    /// The usage subcommand returns groups directly. Older versions wrap them in a command result.
     static func map(cli: JSON, email: String?) throws -> ProviderUsage {
-        guard cli["status"].string == "SUCCESS" else {
+        let wrapped = cli["command"].exists
+        guard (!wrapped && !cli["status"].exists) || cli["status"].string == "SUCCESS" else {
             throw ProviderError.unavailable("agy could not read Antigravity limits.")
         }
-        let data = cli.at("command.data")
-        guard data["groups"].exists else { throw ProviderError.parse("agy returned no Antigravity limits.") }
-        return ProviderUsage(windows: windows(data["groups"].array), email: email)
+        let data = wrapped ? cli.at("command.data") : cli
+        let limits = windows(data["groups"].array)
+        guard !limits.isEmpty else { throw ProviderError.parse("agy returned no Antigravity limits.") }
+        return ProviderUsage(windows: limits, email: email)
     }
 
     private static let knownBuckets: [(bucket: String, id: String, title: String, minutes: Int)] = [
         ("gemini-5h", "session", "Gemini 5-hour", 300), ("gemini-weekly", "weekly", "Gemini weekly", 10080),
-        ("3p-5h", "claude-session", "Claude 5-hour", 300), ("3p-weekly", "claude-weekly", "Claude weekly", 10080),
+        ("3p-5h", "claude-session", "Claude & GPT 5-hour", 300), ("3p-weekly", "claude-weekly", "Claude & GPT weekly", 10080),
     ]
     private static let argonGroup = "Gemini 4 Argon"
 
     private static func isArgonGroup(_ group: JSON) -> Bool { group["name"].string == argonGroup }
 
-    private static func used(_ fraction: Double) -> Double { (1 - min(max(fraction, 0), 1)) * 100 }
+    private static func used(_ bucket: JSON, window: String) -> Double? {
+        let disabled = bucket["disabled"]
+        guard !disabled.exists || (JSON.isBoolean(disabled.raw) && disabled.bool == false),
+              bucket["window"].string == window, let left = bucket["remaining_fraction"].double,
+              left.isFinite, (0...1).contains(left) else { return nil }
+        return (1 - left) * 100
+    }
 
     /// An unused bucket reports 1970-01-01: it has no reset date, never a past one.
     private static func reset(_ bucket: JSON) -> Date? {
@@ -194,17 +222,14 @@ enum AntigravityCLIUsage {
     }
 
     private static func windows(_ all: [JSON]) -> [UsageWindow] {
-        var found: [String: JSON] = [:]
         // The Argon group is read below; its bucket must never take a shared pool's id.
-        for bucket in all.filter({ !isArgonGroup($0) }).flatMap({ $0["buckets"].array }) {
-            // Exact ids only: a new bucket must never join a pool by its display name.
-            guard let id = bucket["id"].string, found[id] == nil, bucket["remaining_fraction"].double != nil
-            else { continue }
-            found[id] = bucket
-        }
+        let buckets = all.filter { !isArgonGroup($0) }.flatMap { $0["buckets"].array }
         var windows = knownBuckets.compactMap { entry -> UsageWindow? in
-            guard let bucket = found[entry.bucket], let left = bucket["remaining_fraction"].double else { return nil }
-            return pool(id: entry.id, title: entry.title, used: used(left), reset: reset(bucket), minutes: entry.minutes)
+            for bucket in buckets where bucket["id"].string == entry.bucket {
+                guard let percent = used(bucket, window: entry.minutes == 300 ? "5h" : "weekly") else { continue }
+                return pool(id: entry.id, title: entry.title, used: percent, reset: reset(bucket), minutes: entry.minutes)
+            }
+            return nil
         }
         if let argon = argonWindow(all) { windows.insert(argon, at: windows.firstIndex { $0.id.hasPrefix("claude") } ?? windows.endIndex) }
         return windows
@@ -212,15 +237,14 @@ enum AntigravityCLIUsage {
 
     /// The separate Gemini 4 Argon weekly quota: one unambiguous, enabled weekly bucket with its own id.
     private static func argonWindow(_ groups: [JSON]) -> UsageWindow? {
-        let weekly = groups.filter(isArgonGroup).flatMap { $0["buckets"].array }.filter { $0["window"].string == "weekly" }
-        guard weekly.count == 1, let bucket = weekly.first,
-              let id = bucket["id"].string, !id.isEmpty,
-              !knownBuckets.contains(where: { $0.bucket == id }),
-              // A malformed flag cannot establish access.
-              !(bucket["disabled"].exists && bucket["disabled"].bool == nil), bucket["disabled"].bool != true,
-              let left = bucket["remaining_fraction"].double else { return nil }
-        return pool(id: "argon-weekly", title: "Gemini 4 Argon weekly", used: used(left),
-                    reset: reset(bucket), minutes: 10080)
+        var found: [String: UsageWindow] = [:]
+        for bucket in groups.filter(isArgonGroup).flatMap({ $0["buckets"].array }) {
+            guard let id = bucket["id"].string, !knownBuckets.contains(where: { $0.bucket == id }),
+                  let percent = used(bucket, window: "weekly"), found[id] == nil else { continue }
+            found[id] = pool(id: "argon-weekly", title: "Gemini 4 Argon weekly", used: percent,
+                             reset: reset(bucket), minutes: 10080)
+        }
+        return found.count == 1 ? found.values.first : nil
     }
 
     /// A 5-hour pool with no usage has not started its window yet; the reset then only restates the window.

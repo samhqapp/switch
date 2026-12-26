@@ -21,10 +21,13 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CSQLite", path: "packages/core/Sources/CSQLite"),
+        .systemLibrary(name: "CZstd", path: "packages/core/Sources/c_zstd", providers: [.brew(["zstd"])]),
         .target(
             name: "AIManagerCore",
-            dependencies: ["CSQLite"],
-            path: "packages/core/Sources/AIManagerCore"
+            dependencies: ["CSQLite", "CZstd"],
+            path: "packages/core/Sources/AIManagerCore",
+            // Ship a self-contained app and CLI without a runtime dependency on Homebrew.
+            linkerSettings: [.unsafeFlags(["/opt/homebrew/opt/zstd/lib/libzstd.a"])]
         ),
         .target(
             name: "SwitchAppModel",
@@ -52,7 +55,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AIManagerCoreTests",
-            dependencies: ["AIManagerCore", "CSQLite"],
+            dependencies: ["AIManagerCore", "CSQLite", "CZstd"],
             path: "packages/core/Tests/AIManagerCoreTests"
         ),
         .testTarget(

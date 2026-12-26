@@ -23,6 +23,7 @@ swiftc \
   -lAIManagerCore \
   -lSwitchAppModel \
   -lsqlite3 \
+  -I "$repo_root/packages/core/Sources/c_zstd" /opt/homebrew/opt/zstd/lib/libzstd.a \
   -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/DefaultsChanges.swift" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/BackgroundUsagePreferences.swift" \

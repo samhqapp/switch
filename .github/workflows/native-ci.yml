@@ -45,6 +45,9 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Ensure the static Zstandard library is available
+        run: test -f /opt/homebrew/opt/zstd/lib/libzstd.a || brew install zstd
+
       - name: Validate package and run core tests
         run: scripts/check-native.sh
 

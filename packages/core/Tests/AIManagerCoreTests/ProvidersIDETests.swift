@@ -107,11 +107,117 @@ final class ProvidersIDETests: XCTestCase {
     func testAntigravityMapsBucketsByExactIdFirstWins() throws {
         let usage = try AntigravityCLIUsage.map(cli: json("""
         {"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[
-          {"id":"gemini-5h","remaining_fraction":0.75},{"id":"gemini-image-5h","remaining_fraction":0.1},
-          {"id":"gemini-5h","remaining_fraction":0.0},{"id":"3p-weekly"}]}]}}}
+          {"id":"gemini-5h","window":"5h","remaining_fraction":0.75},{"id":"gemini-image-5h","window":"5h","remaining_fraction":0.1},
+          {"id":"gemini-5h","window":"5h","remaining_fraction":0.0},{"id":"3p-weekly"}]}]}}}
         """), email: nil)
         XCTAssertEqual(usage.windows.map(\.id), ["session"])
         XCTAssertEqual(usage.windows[0].usedPercent ?? -1, 25, accuracy: 1e-9)
+    }
+
+    private let directUsage = """
+    {"groups":[{"name":"Gemini Models","buckets":[
+      {"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":0},
+      {"id":"gemini-5h","window":"weekly","remaining_fraction":0},
+      {"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":0},
+      {"id":"gemini-weekly","window":"weekly","remaining_fraction":0}]},
+      {"name":"Claude and GPT models","buckets":[
+      {"id":"3p-weekly","window":"weekly","remaining_fraction":1.1},
+      {"id":"3p-weekly","window":"weekly","remaining_fraction":"NaN"},
+      {"id":"3p-weekly","window":"weekly","remaining_fraction":-1},
+      {"id":"3p-weekly","remaining_fraction":0.8},
+      {"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}
+    """
+
+    func testAntigravityValidatesBucketsBeforeDeduplication() throws {
+        let windows = try AntigravityCLIUsage.map(cli: json(directUsage), email: nil).windows
+        XCTAssertEqual(windows.map(\.id), ["session", "weekly", "claude-session"])
+        XCTAssertEqual(windows.map(\.usedPercent), [25, 100, 0])
+        XCTAssertEqual(windows.last?.title, "Claude & GPT 5-hour")
+        XCTAssertTrue(windows.allSatisfy { $0.resetsAt == nil })
+        for bad in [#"{"groups":{}}"#, #"{"groups":[]}"#, #"{"status":"ERROR","groups":[]}"#] {
+            XCTAssertThrowsError(try AntigravityCLIUsage.map(cli: json(bad), email: nil))
+        }
+    }
+
+    private func fakeAgy(_ body: String) throws -> ProviderPaths {
+        let home = FileManager.default.temporaryDirectory.appending(path: "agy-\(UUID())")
+        let logs = home.appending(path: ".gemini/antigravity-cli/log")
+        try FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        let script = """
+        #!/bin/sh
+        echo "$*" >> "$HOME/calls"
+        echo "auth email=User@example.test" > "$HOME/.gemini/antigravity-cli/log/cli-$$.log"
+        \(body)
+        """
+        _ = try TestCLI.write(script, to: home.appending(path: "agy"))
+        return ProviderPaths(home: home, env: ["PATH": home.path])
+    }
+
+    func testAntigravitySharesOnlyMatchingUsageAndRetriesOnlyUnsupportedCommand() async throws {
+        for legacy in [false, true] {
+            let paths = try fakeAgy("""
+            if [ "$1" = usage ]; then
+              \(legacy ? "echo 'Error: unknown command \"usage\" for \"agy\"' >&2; exit 1" : "echo '\(directUsage)'; exit 0")
+            fi
+            echo '\(agyUsage)'
+            """)
+            defer { try? FileManager.default.removeItem(at: paths.home) }
+            async let first = AntigravityCLIUsage.read(accountEmail: "user@example.test", paths: paths)
+            async let other = AntigravityCLIUsage.read(accountEmail: "other@example.test", paths: paths)
+            let result = try await first
+            XCTAssertEqual(result.windows.first?.usedPercent, legacy ? 0 : 25)
+            do {
+                _ = try await other
+                XCTFail("Mismatched account received limits")
+            } catch ProviderError.unavailable(let message) { XCTAssertEqual(message, AntigravityLimits.notSignedIn) }
+            let calls = try String(contentsOf: paths.home.appending(path: "calls"), encoding: .utf8)
+            XCTAssertEqual(calls, "usage --json\n" + (legacy ? "-p /usage --output-format json\n" : ""))
+        }
+        for error in ["Please sign in to view account usage.", "network error"] {
+            let paths = try fakeAgy("echo '\(error)' >&2; exit 1")
+            defer { try? FileManager.default.removeItem(at: paths.home) }
+            do {
+                _ = try await AntigravityCLIUsage.run(paths: paths)
+                XCTFail("Expected a failed command")
+            } catch ProviderError.unavailable(let message) {
+                XCTAssertEqual(message == AntigravityLimits.signedOut, error.hasPrefix("Please"))
+            }
+            XCTAssertEqual(try String(contentsOf: paths.home.appending(path: "calls"), encoding: .utf8), "usage --json\n")
+        }
+    }
+
+    func testAntigravityCLIUsageJSONAndGuard() throws {
+        let paths = try fakeAgy("/bin/cat \"$HOME/response\"")
+        defer { try? FileManager.default.removeItem(at: paths.home) }
+        let file = paths.home.appending(path: ".gemini/antigravity-cli/antigravity-oauth-token")
+        let token = jwt(#"{"email":"user@example.test","sub":"99"}"#)
+        try Data(#"{"id_token":"\#(token)"}"#.utf8).write(to: file)
+        let response = paths.home.appending(path: "response")
+        try Data(directUsage.utf8).write(to: response)
+        func cli(_ args: [String], exit: Int32 = 0) throws -> JSON {
+            let process = Process(), pipe = Pipe()
+            process.executableURL = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appending(path: "ai-manager")
+            process.environment = ["AI_MANAGER_ROOT": paths.home.path, "HOME": paths.home.path, "PATH": paths.home.path]
+            process.arguments = args + ["--json"]
+            process.standardOutput = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, exit)
+            return try JSON(data: data)
+        }
+        _ = try cli(["import", "antigravity-cli", "--yes"])
+        let usage = try cli(["usage"])
+        let windows = usage["accounts"][0]["windows"].array
+        XCTAssertEqual(windows.map { $0["remainingPercent"].int }, [75, 0, 100])
+        XCTAssertFalse(windows.contains { $0["resetsAt"].exists })
+        let args = ["guard", "--provider", "antigravity-cli", "--min-remaining", "10"]
+        XCTAssertEqual(try cli(args, exit: 1)["window"].string, "weekly")
+        let disabled = directUsage.replacingOccurrences(of: #""id":"gemini-weekly""#, with: #""id":"gemini-weekly","disabled":true"#)
+        try Data(disabled.utf8).write(to: response)
+        XCTAssertEqual(try cli(args, exit: 69)["decision"].string, "unknown")
+        XCTAssertEqual(try cli(args + ["--window", "weekly"], exit: 69)["decision"].string, "unknown")
+        XCTAssertEqual(try cli(args + ["--window", "claude-session"])["decision"].string, "allow")
     }
 
     func testAntigravitySignedInEmailComesFromTheNewestLogOfThisRun() throws {

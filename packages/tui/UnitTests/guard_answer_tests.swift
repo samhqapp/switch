@@ -5,8 +5,19 @@ import XCTest
 /// The default guard never turns a missing or used-up meter into "allow" for another quota.
 final class GuardAnswerTests: XCTestCase {
     private func json(_ text: String) throws -> JSON { try JSON(data: Data(text.utf8)) }
-    private func decision(_ usage: ProviderUsage, window: String? = nil) -> String {
-        LimitsCommands.guardAnswer(usage, windowID: window, threshold: 10).decision
+    private func answer(_ usage: ProviderUsage, provider: ProviderID = .init(rawValue: "synthetic"), window: String? = nil)
+        -> (decision: String, reason: String, window: String?, remaining: Double?) {
+        LimitsCommands.guardAnswer(usage, provider: provider, windowID: window, threshold: 10)
+    }
+    private func decision(_ usage: ProviderUsage, window: String? = nil) -> String { answer(usage, window: window).decision }
+
+    func testAntigravityNeedsBothGeminiLimits() {
+        let session = UsageWindow(id: "session", title: "Session", usedPercent: 20)
+        let weekly = UsageWindow(id: "weekly", title: "Weekly", usedPercent: 95)
+        let other = UsageWindow(id: "other", title: "Other models", usedPercent: 0)
+        XCTAssertEqual(answer(ProviderUsage(windows: [session, other]), provider: .antigravityCLI).decision, "unknown")
+        XCTAssertEqual(answer(ProviderUsage(windows: [session, weekly]), provider: .antigravityCLI).decision, "block")
+        XCTAssertEqual(answer(ProviderUsage(windows: [weekly, other]), provider: .antigravityCLI).window, "weekly")
     }
 
     func testSuppressedCopilotPremiumMeterIsUnknownBesideAnOpenSibling() throws {
@@ -15,7 +26,7 @@ final class GuardAnswerTests: XCTestCase {
          "premium_interactions":{"entitlement":1500,"remaining":1500,"percent_remaining":100,"credits_used":0,"overage_count":100},
          "chat":{"entitlement":200,"remaining":150}}}
         """))
-        let answer = LimitsCommands.guardAnswer(usage, windowID: nil, threshold: 10)
+        let answer = self.answer(usage)
         XCTAssertEqual(answer.decision, "unknown")
         XCTAssertEqual(answer.window, "credits")
         XCTAssertNil(answer.remaining)
@@ -37,7 +48,7 @@ final class GuardAnswerTests: XCTestCase {
         let usage = try OpenCodeGoUsage.map(json("""
         {"usage":{"rolling":{"status":"ok","percent":10},"weekly":{"status":"rate-limited","percent":99},"monthly":{"status":"ok","percent":50}}}
         """))
-        let answer = LimitsCommands.guardAnswer(usage, windowID: nil, threshold: 10)
+        let answer = self.answer(usage)
         XCTAssertEqual(answer.decision, "block")
         XCTAssertEqual(answer.window, "weekly")
         XCTAssertEqual(decision(usage, window: "session"), "allow")

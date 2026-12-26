@@ -12,6 +12,13 @@ public enum CodexTokenScanner {
         let url: URL
         let archived: Bool
         let signature: FileSignature
+
+        var compressed: Bool { url.pathExtension.lowercased() == "zst" }
+        var rolloutName: String {
+            guard compressed else { return url.lastPathComponent }
+            let plain = url.deletingPathExtension()
+            return plain.pathExtension.lowercased() == "jsonl" ? plain.lastPathComponent : plain.lastPathComponent + ".jsonl"
+        }
     }
 
     public static func scan(paths: ManagerPaths, accounts: [AccountRecord],
@@ -42,13 +49,16 @@ public enum CodexTokenScanner {
                      accountID: String?) async throws {
         guard !files.isEmpty else { return }
         let headers = try await ledger.tokenCursors(provider: "codex", includingState: false)
+        let plain = Set(files.lazy.filter { !$0.compressed }.map(\.rolloutName))
         var firstError: Error?
         for file in files {
             try Task.checkCancellation()
+            if file.compressed && plain.contains(file.rolloutName) { continue }
             do {
                 try await ingest(file, home: home, ledger: ledger, accountID: accountID, header: headers[file.url.path],
                                  preserving: false)
             } catch is CancellationError { throw CancellationError() }
+            catch is ZstdReader.Failure { continue } // Leave the last good cursor untouched and retry next scan.
             catch { if firstError == nil { firstError = error } }
         }
         if let firstError { throw firstError }
@@ -87,7 +97,7 @@ public enum CodexTokenScanner {
                 }
                 guard let value = try? url.resourceValues(forKeys: keys) else { continue }
                 if value.isSymbolicLink == true { continue }  // skipDescendants on a file would skip its siblings
-                guard value.isRegularFile == true, url.pathExtension.lowercased() == "jsonl",
+                guard value.isRegularFile == true, ["jsonl", "zst"].contains(url.pathExtension.lowercased()),
                       let size = value.fileSize, let date = value.contentModificationDate else { continue }
                 files.append(.init(url: url.standardizedFileURL, archived: directory == "archived_sessions",
                                    signature: .init(byteCount: Int64(size), modifiedAt: date)))
@@ -248,8 +258,8 @@ public enum CodexTokenScanner {
 
     private static func ingest(_ file: Candidate, home: URL, ledger: CodexUsageStatisticsCache,
                                accountID: String?, header: TokenUsageCursor? = nil, preserving: Bool) async throws {
-        let url = file.url, source = url.path
-        let fallback = CoreSupport.digest(Data((home.path + "\u{0}" + url.lastPathComponent).utf8))
+        let url = file.url, source = url.path, compressed = file.compressed
+        let fallback = CoreSupport.digest(Data((home.path + "\u{0}" + file.rolloutName).utf8))
         // The inode also distinguishes same-sized replacement files with a preserved mtime.
         let attributes = try FileManager.default.attributesOfItem(atPath: source)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
@@ -269,7 +279,7 @@ public enum CodexTokenScanner {
             let sameFile = old?.version == 1 && old?.boundary?.hasPrefix(prefix) == true
             if !preserving, unchanged(old) { return }
             var state = State(), offset: Int64 = 0
-            if !preserving, let old, sameFile, size > old.size, old.offset >= 0, old.offset <= old.size,
+            if !compressed, !preserving, let old, sameFile, size > old.size, old.offset >= 0, old.offset <= old.size,
                let stored = old.state, old.boundary == prefix + (try boundary(url, offset: old.offset)) + ":" + CoreSupport.digest(stored),
                let resumed = try? JSONDecoder().decode(State.self, from: stored) {
                 state = resumed
@@ -279,14 +289,16 @@ public enum CodexTokenScanner {
             state.quarters = state.quarters.filter {
                 ($0.key.split(separator: "\u{1F}").first.flatMap { Int64($0) } ?? 0) >= dates.firstQuarter
             }
-            let reader = try JSONLReader(url: url, startingAt: UInt64(offset))
+            // Compressed cursors describe physical bytes. Replay changed streams from the first frame.
+            let decoder = compressed ? try ZstdReader() : nil
+            let reader = try JSONLReader(url: url, startingAt: UInt64(offset), decoder: decoder)
             var partial = false
-            while offset < size, let record = try withAutoreleasePool({ try reader.next() }) {
+            while compressed || offset < size, let record = try withAutoreleasePool({ try reader.next() }) {
                 try Task.checkCancellation()
                 let start = Int64(reader.lastRecordOffset)
-                guard reader.lastRecordEndedWithNewline else { offset = start; partial = true; break }
+                guard compressed || reader.lastRecordEndedWithNewline else { offset = start; partial = true; break }
                 let end = start + Int64(record.count) + 1
-                guard end <= size else { throw AIManagerError.sourceChanged }
+                guard compressed || end <= size else { throw AIManagerError.sourceChanged }
                 withAutoreleasePool {
                     let bytes = start == 0 && record.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(record.dropFirst(3)) : record
                     if let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] {
@@ -295,6 +307,7 @@ public enum CodexTokenScanner {
                 }
                 offset = end
             }
+            if compressed && state.unreadable { throw ZstdReader.Failure.invalidFrame }
             // JSONLReader skips empty, newline-terminated records.
             if !partial { offset = size }
             let digest = try boundary(url, offset: offset)
