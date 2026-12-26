@@ -26,6 +26,18 @@ rg -x 'Switch [0-9]+\.[0-9]+\.[0-9]+' "$test_root/version.log" >/dev/null
 "$binary" version --json | jq -e '.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' >/dev/null
 
 missing_account=00000000-0000-0000-0000-000000000001
+for command in use open remove delete-account; do
+  if "$binary" "$command" "$missing_account" "$missing_account" >"$test_root/extra.log" 2>&1; then
+    printf 'Unexpected second account accepted by %s\n' "$command" >&2
+    exit 1
+  fi
+  rg -F 'Unexpected arguments' "$test_root/extra.log" >/dev/null
+done
+if "$binary" remove "$missing_account" --replacment "$missing_account" --yes >"$test_root/typo.log" 2>&1; then
+  printf '%s\n' 'Unknown removal option accepted.' >&2
+  exit 1
+fi
+rg -F "Unknown option '--replacment'" "$test_root/typo.log" >/dev/null
 if "$binary" open "$missing_account" -- --mode provider-mode --keep-saved --use-login >"$test_root/forwarded.log" 2>&1; then
   printf '%s\n' 'Opening an unknown account unexpectedly succeeded.' >&2
   exit 1
