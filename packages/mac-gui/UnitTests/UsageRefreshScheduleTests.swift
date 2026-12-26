@@ -5,16 +5,23 @@ import XCTest
 
 final class UsageRefreshScheduleTests: XCTestCase {
     @MainActor
-    func testPauseMenuItemTogglesTheSameAccountAcrossMenus() throws {
+    func testPauseMenuItemTogglesTheSameAccountAcrossMenus() async throws {
         guard #available(macOS 14.4, *) else { throw XCTSkip("NSHostingMenu requires macOS 14.4") }
+        // AppKit routes menu actions through NSApp, which a headless XCTest host may lack.
+        _ = NSApplication.shared
         let id = UUID()
         defer { UserDefaults.standard.removeObject(forKey: UsageRefreshPause.key(id)) }
         for paused in [false, true] {
             let menu = NSHostingMenu(rootView: PauseUsageToggle(accountID: id))
             menu.update()
             let item = try XCTUnwrap(menu.item(withTitle: "Pause Automatic Refresh"))
+            XCTAssertTrue(item.isEnabled)
             XCTAssertEqual(item.state, paused ? .on : .off)
             menu.performActionForItem(at: menu.index(of: item))
+            let deadline = Date().addingTimeInterval(1)
+            while UsageRefreshPause.isPaused(id) == paused, Date() < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
             XCTAssertEqual(UsageRefreshPause.isPaused(id), !paused)
         }
     }
