@@ -1,4 +1,5 @@
 import CSQLite
+import CZstd
 import Foundation
 import XCTest
 @testable import AIManagerCore
@@ -83,6 +84,106 @@ final class UsageHistoryTests: XCTestCase {
     }
 
     // MARK: Codex ledger
+
+    private func compressed(_ data: Data) throws -> Data {
+        var result = Data(count: ZSTD_compressBound(data.count))
+        let count = result.withUnsafeMutableBytes { target in
+            data.withUnsafeBytes { source in
+                ZSTD_compress(target.baseAddress, target.count, source.baseAddress, source.count, 3)
+            }
+        }
+        guard ZSTD_isError(count) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        return result.prefix(count)
+    }
+
+    func testCompressedRolloutStreamsAcrossFramesAndReplacesThreadEstimate() async throws {
+        let ledger = try ledger()
+        let home = root.appending(path: "codex"), plain = home.appending(path: "sessions/alpha.jsonl")
+        try writeLines([meta("alpha", cwd: "/Projects/alpha"), context("gpt-5.1-codex"),
+                        tokens(450, input: 300, cached: 60, output: 150, at: "2026-03-10T09:00:00Z")], to: plain)
+        let data = Data(repeating: 10, count: 300_000) + (try Data(contentsOf: plain))
+        try fileManager.removeItem(at: plain)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(home.appending(path: "state_5.sqlite").path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, """
+            CREATE TABLE threads(id TEXT, rollout_path TEXT, updated_at INTEGER, tokens_used INTEGER,
+                                 creator_user_id TEXT, creator_account_id TEXT, model TEXT, cwd TEXT);
+            INSERT INTO threads VALUES('alpha','\(plain.path)',\(Int(now.timeIntervalSince1970)),450,NULL,NULL,'old','/old');
+            """, nil, nil, nil), SQLITE_OK)
+        try await CodexThreadBackfill.ingest(home: home, accounts: [], ledger: ledger, now: now)
+        let file = plain.appendingPathExtension("zst")
+        let bytes = try compressed(data.dropLast(20)) + compressed(data.suffix(20))
+        try bytes.dropLast().write(to: file)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        try await CodexThreadBackfill.ingest(home: home, accounts: [], ledger: ledger, now: now)
+        let estimate = try await ledger.threadDays(from: utcDay(0), through: utcDay(0))
+        XCTAssertEqual(estimate.map(\.model), ["old"])
+        try bytes.write(to: file)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let exact = try await ledger.threadDays(from: utcDay(0), through: utcDay(0))
+        XCTAssertEqual(exact.map(\.model), ["gpt-5.1-codex"])
+        XCTAssertEqual(exact.map(\.tokens), [450])
+        try await CodexThreadBackfill.ingest(home: home, accounts: [], ledger: ledger, now: now)
+        let again = try await ledger.threadDays(from: utcDay(0), through: utcDay(0))
+        XCTAssertEqual(again.map(\.tokens), [450])
+        let cursor = try await ledger.tokenCursor(provider: "codex", source: CoreSupport.canonical(file).path)
+        XCTAssertEqual(cursor?.offset, Int64(bytes.count))
+    }
+
+    func testPlainRolloutWinsThenCompressedArchiveKeepsFallbackIdentity() async throws {
+        let ledger = try ledger(), home = root.appending(path: "codex")
+        let plain = home.appending(path: "sessions/alpha.jsonl")
+        let archive = home.appending(path: "archived_sessions/alpha.zst")
+        try fileManager.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try writeLines([context("plain"), tokens(70, input: 50, cached: 10, output: 20,
+                                                 at: "2026-03-10T08:00:00Z")], to: plain)
+        let bytes = try Data(contentsOf: plain)
+        try compressed(Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "plain", with: "copy").utf8))
+            .write(to: archive)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let only = try await ledger.tokenCursors(provider: "codex")
+        XCTAssertEqual(Array(only.keys), [CoreSupport.canonical(plain).path])
+        let first = try await ledger.threadDays(from: utcDay(0), through: utcDay(0))
+        XCTAssertEqual(first.map(\.model), ["plain"])
+        try fileManager.removeItem(at: plain)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let other = plain.appendingPathExtension("zst")
+        try compressed(bytes).write(to: other)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let rows = try await ledger.threadDays(from: utcDay(0), through: utcDay(0))
+        XCTAssertEqual(rows.map(\.tokens), [70])
+        XCTAssertEqual(rows.map(\.model), ["plain"])
+    }
+
+    func testCorruptOrTruncatedFrameCannotCommitPartialUsage() async throws {
+        let ledger = try ledger(), home = try codexHome()
+        let plain = home.appending(path: "sessions/alpha.jsonl"), file = plain.appendingPathExtension("zst")
+        let bytes = try compressed(Data(contentsOf: plain))
+        try bytes.write(to: file)
+        try fileManager.removeItem(at: plain)
+        try await CodexTokenScanner.scan(home: home, ledger: ledger)
+        let original = try await ledger.tokenCursors(provider: "codex")
+        for damaged in [Data(bytes.dropLast()), bytes + bytes.dropLast(), Data([1, 2, 3]), Data()] {
+            try damaged.write(to: file, options: .atomic)
+            try await CodexTokenScanner.scan(home: home, ledger: ledger)
+            let rows = try await ledger.threadDays(from: utcDay(-1), through: utcDay(0))
+            XCTAssertEqual(rows.map(\.tokens).reduce(0, +), 2_200)
+            let cursors = try await ledger.tokenCursors(provider: "codex")
+            XCTAssertEqual(cursors, original)
+        }
+    }
+
+    func testZstdLimitIsCumulativeAcrossFrames() throws {
+        let file = root.appending(path: "bounded.zst")
+        let bytes = try compressed(Data(repeating: 65, count: 1024))
+        try (bytes + bytes).write(to: file)
+        let reader = try JSONLReader(url: file, decoder: ZstdReader(maximumBytes: 1500))
+        XCTAssertThrowsError(try reader.next()) { error in
+            guard case ZstdReader.Failure.limitExceeded = error else { return XCTFail("Unexpected error \(error)") }
+        }
+    }
 
     func testSharedTranscriptsGroupByModelAndProjectNeverByAccount() async throws {
         let ledger = try ledger()

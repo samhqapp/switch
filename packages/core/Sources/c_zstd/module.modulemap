@@ -1,0 +1,4 @@
+module CZstd [system] {
+    header "/opt/homebrew/opt/zstd/include/zstd.h"
+    export *
+}
