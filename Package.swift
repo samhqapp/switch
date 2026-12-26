@@ -61,6 +61,11 @@ let package = Package(
             path: "packages/app-model/Tests/SwitchAppModelTests"
         ),
         .testTarget(
+            name: "AIManagerTUITests",
+            dependencies: ["AIManagerTUI"],
+            path: "packages/tui/UnitTests"
+        ),
+        .testTarget(
             name: "AIManagerMacGUITests",
             dependencies: ["AIManagerMacGUI"],
             path: "packages/mac-gui/UnitTests"

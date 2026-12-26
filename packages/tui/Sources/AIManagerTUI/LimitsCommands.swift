@@ -546,12 +546,13 @@ enum LimitsCommands {
         _ fetch: @escaping @Sendable (AccountRecord) async throws -> ProviderUsage
     ) async -> [Result<ProviderUsage, Error>] {
         var results = [Result<ProviderUsage, Error>](
-            repeating: .failure(CLIError.message("Not checked.")), count: accounts.count)
+            repeating: .failure(CancellationError()), count: accounts.count)
         await withTaskGroup(of: (Int, Result<ProviderUsage, Error>).self) { group in
             var next = 0
             var running = 0
             while next < accounts.count || running > 0 {
-                while running < concurrency && next < accounts.count {
+                guard !Task.isCancelled else { break }
+                while running < max(1, concurrency) && next < accounts.count {
                     let index = next, account = accounts[next]
                     group.addTask {
                         do {
@@ -576,33 +577,31 @@ enum LimitsCommands {
     static func withTimeout<T: Sendable>(
         _ seconds: TimeInterval, _ work: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            let once = Once(continuation)
-            let timer = Task {
-                guard (try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))) != nil else { return }
-                once.finish(.failure(CLIError.message("The provider did not answer within \(Int(seconds)) seconds.")))
-            }
-            Task {
-                do { once.finish(.success(try await work())) } catch { once.finish(.failure(error)) }
-                timer.cancel()
-            }
+        try Task.checkCancellation()
+        guard seconds.isFinite, seconds > 0, seconds * 1_000_000_000 < Double(UInt64.max) else {
+            throw CLIError.message("The provider timeout is invalid.")
         }
-    }
-
-    private final class Once<T: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var done = false
-        private let continuation: CheckedContinuation<T, Error>
-
-        init(_ continuation: CheckedContinuation<T, Error>) { self.continuation = continuation }
-
-        func finish(_ result: Result<T, Error>) {
-            lock.lock()
-            defer { lock.unlock() }
-            guard !done else { return }
-            done = true
-            continuation.resume(with: result)
+        // Waiting on the stream lets the caller leave even when the provider ignores cancellation.
+        let (results, continuation) = AsyncThrowingStream<T, Error>.makeStream()
+        let timer = Task {
+            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            continuation.finish(throwing: CLIError.message("The provider did not answer within \(Int(seconds)) seconds."))
         }
+        let request = Task {
+            do {
+                try Task.checkCancellation()
+                continuation.yield(try await work())
+                continuation.finish()
+            } catch { continuation.finish(throwing: error) }
+        }
+        defer {
+            timer.cancel()
+            request.cancel()
+        }
+        var iterator = results.makeAsyncIterator()
+        guard let result = try await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        return result
     }
 }
 
