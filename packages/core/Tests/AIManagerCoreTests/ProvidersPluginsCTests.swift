@@ -28,6 +28,45 @@ final class ProvidersPluginsCTests: XCTestCase {
         let usage = try VercelUsage.map(json(#"{"balance":"12.50","total_used":"7.25"}"#))
         XCTAssertEqual(usage.cost?.balance, 12.5)
         XCTAssertEqual(usage.cost?.used, 7.25)
+        XCTAssertTrue(usage.windows.isEmpty)
+    }
+
+    func testVercelTokenPass() throws {
+        func map(_ pass: String) throws -> ProviderUsage {
+            try VercelUsage.map(json(#"{"balance":"12.50","total_used":"7.25","token_pass":\#(pass)}"#))
+        }
+        let monthly = "2026-10-01T00:00:00Z", hourly = "2026-09-21T15:00:00Z"
+        // $1 left this month caps an unused $4 window at 25%.
+        let capped = try map(#"{"granted":"20.00","remaining":"1.00","resets_at":"\#(monthly)","window":{"used":"0","limit":"4.00","resets_at":null}}"#)
+        XCTAssertEqual(capped.windows.map(\.id), ["token-pass-window", "token-pass-monthly"])
+        XCTAssertEqual(capped.windows.map(\.usedPercent), [75, 95])
+        XCTAssertEqual(capped.windows.map(\.resetsAt), [Fmt.iso(monthly), Fmt.iso(monthly)])
+        let rows = capped.sections.flatMap(\.rows)
+        XCTAssertEqual(rows.first { $0.label == "5-hour window" }?.value, "$0.00 / $4.00")
+        XCTAssertEqual(rows.first { $0.label == "Monthly usage" }?.value, "$19.00 / $20.00")
+        XCTAssertEqual(capped.cost?.balance, 12.5)
+
+        let active = try map(#"{"granted":"20","remaining":"15","resets_at":"\#(monthly)","window":{"used":"3","limit":"4","resets_at":"\#(hourly)"}}"#)
+        XCTAssertEqual(active.windows.map(\.usedPercent), [75, 25])
+        XCTAssertEqual(active.windows.first?.resetsAt, Fmt.iso(hourly))
+
+        let idle = try map(#"{"granted":"20","remaining":"20","resets_at":"\#(monthly)","window":{"used":"0","limit":"4","resets_at":null}}"#)
+        XCTAssertEqual(idle.windows.map(\.usedPercent), [0, 0])
+        XCTAssertNil(idle.windows.first?.resetsAt)
+
+        let monthlyOnly = try map(#"{"granted":"20","remaining":"5","resets_at":"\#(monthly)","window":null}"#)
+        XCTAssertEqual(monthlyOnly.windows.map(\.id), ["token-pass-monthly"])
+        XCTAssertEqual(monthlyOnly.windows.first?.usedPercent, 75)
+
+        let unknown = try map(#"{"granted":"20","remaining":null,"window":{"used":"1","limit":"4"}}"#)
+        XCTAssertEqual(unknown.windows.map(\.usedPercent), [25, nil])
+        XCTAssertEqual(unknown.windows.last?.detail, "Unavailable")
+        XCTAssertEqual(unknown.sections.flatMap(\.rows).first { $0.label == "Remaining credit" }?.value, "Unavailable")
+
+        XCTAssertTrue(try map("null").windows.isEmpty)
+        let broken = try map(#"{"granted":"-1","remaining":"x","window":{"used":"1","limit":"0"}}"#)
+        XCTAssertEqual(broken.windows.map(\.usedPercent), [nil])
+        XCTAssertEqual(broken.cost?.balance, 12.5)
     }
 
     func testVenice() throws {

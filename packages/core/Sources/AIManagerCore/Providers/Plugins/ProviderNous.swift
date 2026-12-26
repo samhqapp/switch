@@ -50,35 +50,64 @@ enum NousUsage {
         let rollover = sub["rollover_credits"].double
         let purchased = root["purchased_credits_remaining"].double ?? access["purchased_credits_remaining"].double
         let total = access["total_usable_credits"].double
-        guard [monthly, remaining, rollover, purchased, total].contains(where: { $0 != nil }) else {
-            throw ProviderError.parse("Nous Portal account response has no credit amounts.")
+        var windows = gauges(root.at("usage_window.gauges"), now: now)
+        let metered = windows.contains { $0.usedPercent != nil }
+        guard metered || [monthly, remaining, rollover, purchased, total].contains(where: { $0 != nil }) else {
+            throw ProviderError.parse("Nous Portal account response has no usage windows or credit amounts.")
         }
         let renewal = sub["current_period_end"].date
-        var windows: [UsageWindow] = []
-        if let monthly, monthly > 0, let remaining,
+        if !metered, let monthly, monthly > 0, let remaining,
            let window = UsageWindow.amounts(id: "monthly", title: "Monthly credits",
                                             used: monthly - max(0, remaining), limit: monthly, resetsAt: renewal) {
             var window = window
             window.detail = "\(Fmt.money(max(0, remaining))) left of \(Fmt.money(monthly))"
+            windows.removeAll { $0.id == window.id }
             windows.append(window)
         }
         var subscriptionRows: [UsageRow] = []
-        if let remaining {
+        // Plans metered by gauges report a zero credit grant; "$0.00 left" would read as used up.
+        let noGrant = (remaining ?? 0) <= 0 && (monthly.map { $0 <= 0 } ?? metered)
+        if !noGrant, let remaining {
             let grant = (monthly ?? 0) > 0 ? " of \(Fmt.money(monthly!))" : ""
             subscriptionRows.append(UsageRow("Subscription credits", "\(Fmt.money(max(0, remaining)))\(grant) left"))
-        } else if let monthly {
+        } else if !noGrant, let monthly {
             subscriptionRows.append(UsageRow("Monthly grant", Fmt.money(monthly)))
         }
         if let rollover, rollover > 0 { subscriptionRows.append(UsageRow("Rollover credits", Fmt.money(rollover))) }
         if let renewal { subscriptionRows.append(UsageRow("Renews", PluginFmt.monthDay(renewal))) }
         var rows: [UsageRow] = []
         if let purchased { rows.append(UsageRow("Top-up credits", Fmt.money(purchased))) }
-        if let total { rows.append(UsageRow("Total usable", Fmt.money(total))) }
+        // Beside gauges, a zero credit total says nothing about what the plan has left.
+        let usable = (total ?? purchased).flatMap { metered && $0 == 0 ? nil : $0 }
+        if let total, usable != nil { rows.append(UsageRow("Total usable", Fmt.money(total))) }
         let plan = sub["plan"].string ?? (access["has_active_subscription"].bool == true ? "Subscription" : nil)
         return ProviderUsage(
             windows: windows,
-            cost: (total ?? purchased).map { UsageCost(balance: $0, period: "Usable credits") },
+            cost: usable.map { UsageCost(balance: $0, period: "Usable credits") },
             sections: [UsageSection("Subscription", subscriptionRows), UsageSection("Credits", rows)], plan: plan,
             email: root.at("user.email").string, organization: root.at("organisation.name").string)
+    }
+
+    /// `usage_window.gauges[]`: `used_bp` is an integer from 0 to 10,000 (hundredths of a percent). The first
+    /// readable entry of an id wins. A gauge with only unreadable entries stays in place without a percent.
+    private static func gauges(_ list: JSON, now: Date) -> [UsageWindow] {
+        [("day", "all", "daily", "Daily", 1_440), ("week", "all", "weekly", "Weekly", 10_080),
+         ("month", "all", "monthly", "Monthly", 43_200),
+         ("top_tier", "top_tier", "top_tier", "Large models monthly", 43_200)].compactMap { key, scope, id, title, minutes in
+            let entries = list.array.filter { $0["id"].string == key && $0["scope"].string == scope }
+            guard !entries.isEmpty else { return nil }
+            func percent(_ gauge: JSON) -> Double? {
+                guard gauge["used_bp"].raw is NSNumber, let points = gauge["used_bp"].double,
+                      points.rounded() == points, (0...10_000).contains(points) else { return nil }
+                return points / 100
+            }
+            guard let gauge = entries.first(where: { percent($0) != nil }) else {
+                return UsageWindow(id: id, title: title, usedPercent: nil, windowMinutes: minutes, detail: "Unavailable")
+            }
+            // Milliseconds; a reset more than a year ahead is not a real one.
+            let reset = gauge["resets_at_ms"].double.map { Date(timeIntervalSince1970: $0 / 1_000) }
+                .flatMap { $0.timeIntervalSince1970 > 0 && $0 <= now.addingTimeInterval(366 * 86_400) ? $0 : nil }
+            return UsageWindow(id: id, title: title, usedPercent: percent(gauge), resetsAt: reset, windowMinutes: minutes)
+        }
     }
 }

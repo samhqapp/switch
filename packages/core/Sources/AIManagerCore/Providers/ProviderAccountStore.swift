@@ -167,6 +167,9 @@ struct ProviderAccountStore {
                 throw AIManagerError.invalidSource(
                     "\(spec.name) is not signed in: \(missing.path) was not found.")
             }
+            guard isComplete(spec, credential) else {
+                throw AIManagerError.invalidSource("Switch cannot save this \(spec.name) sign-in. Run opencode auth login, then import it again.")
+            }
             return try saveCredential(spec, credential, source: home ?? paths.userHome,
                                       rule: home == nil ? .always : .never, auto: auto)
         }
@@ -262,14 +265,17 @@ struct ProviderAccountStore {
                 for file in spec.files where file.databaseRow != nil {
                     databaseOwned = try OpenCodeGoUsage.hasCredentialTable(directory: liveURL(file, home: nil).deletingLastPathComponent())
                 }
-                if databaseOwned, !alreadyLive {
-                    throw AIManagerError.operationFailed(
-                        "OpenCode 2 keeps its login in its database. Run opencode auth login to change it.")
-                }
+                let databaseLogin = AIManagerError.operationFailed(
+                    "OpenCode 2 keeps its login in its database. Run opencode auth login to change it.")
+                if databaseOwned, !alreadyLive { throw databaseLogin }
                 // A sign-in from a private home saves a newer login than the live one; publish that instead.
                 let savedIsNewer = try alreadyLive && !databaseOwned && isNewerThanLive(target, spec)
                 let targetCredential = alreadyLive && !savedIsNewer ? outgoing : try readVault(target)
                 try validateLiveWrite(spec, targetCredential, home: nil)
+                // A saved workspace sign-in holds no tokens, so it must never replace a login in auth.json.
+                if !databaseOwned, spec.files.contains(where: {
+                    $0.databaseRow != nil && OpenCodeGoUsage.workspace(targetCredential.json($0.id)) != nil
+                }) { throw databaseLogin }
                 // (a) Capture the outgoing live login so rotated tokens are never lost.
                 if let key = liveKey, !savedIsNewer {
                     if let saved = index.accounts.first(where: {
@@ -732,7 +738,11 @@ struct ProviderAccountStore {
     }
 
     private func isComplete(_ spec: ProviderSpec, _ credential: ProviderCredential) -> Bool {
-        spec.files.allSatisfy { $0.optional || credential.files[$0.id] != nil }
+        spec.files.allSatisfy {
+            // An OpenCode login without a stable identity (an OAuth entry in auth.json) would save rotating
+            // tokens and look like a new account after each rotation.
+            $0.optional || (credential.files[$0.id] != nil && ($0.databaseRow == nil || spec.identify?(credential) != nil))
+        }
     }
 
     // MARK: Backups

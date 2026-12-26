@@ -297,6 +297,48 @@ final class ProvidersAgentCLIsTests: XCTestCase {
         XCTAssertEqual(spec.id.rawValue, "opencodego")
     }
 
+    func testOpenCodeGoRateLimitedStatusBeatsTheRoundedPercent() throws {
+        let started = ISO8601DateFormatter().string(from: now.addingTimeInterval(5 * 3600))
+        let usage = try OpenCodeGoUsage.map(json("""
+        {"usage":{"rolling":{"status":"rate-limited","percent":0,"resetsAt":"\(started)"},
+         "weekly":{"status":"rate-limited","percent":99},"monthly":{"status":"ok","percent":99}}}
+        """), serverDate: now)
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [100, 100, 99])
+        XCTAssertNil(usage.windows[0].detail)
+        XCTAssertNotNil(usage.windows[0].resetsAt)
+    }
+
+    func testOpenCodeGoUnreadableMeterKeepsItsPlace() throws {
+        let usage = try OpenCodeGoUsage.map(json(#"{"usage":{"weekly":{"percent":8},"monthly":{"percent":3}}}"#))
+        XCTAssertEqual(usage.windows.map(\.id), ["session", "weekly", "monthly"])
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [nil, 8, 3])
+        XCTAssertEqual(usage.windows[0].detail, "Unavailable")
+        XCTAssertThrowsError(try OpenCodeGoUsage.map(json(#"{"usage":{}}"#)))
+    }
+
+    func testOpenCodeGoErrorResponses() throws {
+        func reply(_ status: Int, _ body: String, _ headers: [String: String] = [:]) -> HTTPResponse {
+            HTTPResponse(status: status, data: Data(body.utf8), headers: headers)
+        }
+        for message in ["OpenCode Go subscription required.", "Subscription is paused.", "Subscription has lapsed.", "Subscription has ended."] {
+            let body = #"{"type":"error","error":{"type":"EntitlementError","message":"\#(message)"}}"#
+            let usage = try OpenCodeGoUsage.map(reply(403, body))
+            XCTAssertEqual(usage.availability, .noPlan, message)
+            XCTAssertTrue(usage.windows.isEmpty)
+        }
+        XCTAssertThrowsError(try OpenCodeGoUsage.map(reply(401, "{}"))) {
+            guard case ProviderError.unauthorized = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertThrowsError(try OpenCodeGoUsage.map(reply(429, "{}", ["retry-after": "30"]))) {
+            guard case ProviderError.rateLimited = $0 else { return XCTFail("\($0)") }
+        }
+        // Not documented for this route, so it stays an error instead of a guessed plan state.
+        for reason in ["paused", "lapsed", "ended"] {
+            let body = #"{"error":{"type":"permission_error","message":"No access"},"metadata":{"workspace":"wrk_go","reason":"\#(reason)"}}"#
+            XCTAssertThrowsError(try OpenCodeGoUsage.map(reply(403, body)), reason)
+        }
+    }
+
     func testOpenCodeGoNoSubscriptionIsNotAnError() throws {
         let response = HTTPResponse(status: 403, data: Data(#"{"name":"EntitlementError","message":"No subscription"}"#.utf8), headers: [:])
         let usage = try OpenCodeGoUsage.map(response)
