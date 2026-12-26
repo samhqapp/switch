@@ -364,6 +364,16 @@ enum MenuBarPresentation {
     return "\(rest)m"
   }
 
+  static func resetHelp(
+    _ reset: Date?, now: Date, hourFormat: HourFormat, timeZone: TimeZone = .current, used: Int? = nil
+  ) -> String? {
+    guard let reset else { return nil }
+    let countdown = resetText(reset, now: now, exact: false, hourFormat: hourFormat, used: used)
+    guard reset > now else { return countdown }
+    let clock = ResetDisplay.clockText(reset, hourFormat: hourFormat, timeZone: timeZone, includeWeekday: true)
+    return "Resets in \(countdown) · \(clock)"
+  }
+
   /// Arrow-key order: the neighbor of `id`, clamped at both ends. Without a start, down picks
   /// the first row and up the last.
   static func neighbor(of id: UUID?, in ids: [UUID], step: Int) -> UUID? {
@@ -414,7 +424,7 @@ enum MenuBarPresentation {
   static func displayLabel(_ line: Line) -> String? { line.label ?? (line.balance == nil ? nil : balanceLabel) }
 
   static func accessibilityLabel(
-    _ account: MenuBarAccountSnapshot, expanded: Bool, showsUsed: Bool, now: Date, exact: Bool
+    _ account: MenuBarAccountSnapshot, expanded: Bool, showsUsed: Bool, now: Date, hourFormat: HourFormat
   ) -> String {
     var parts = [account.identity, providerLabel(account)]
     if account.isActive { parts.append("Default") }
@@ -428,11 +438,8 @@ enum MenuBarPresentation {
           ?? "Usage unknown"
         let name = line.key.map(TrayPresentation.displayTitle) ?? line.label
         parts.append([name, value].compactMap { $0 }.joined(separator: " "))
-      }
-      for line in lines where !line.isHeading {
-        if let reset = line.resetsAt {
-          let text = resetText(reset, now: now, exact: exact, used: line.used)
-          parts.append(reset > now ? "Resets " + text : text)
+        if let help = resetHelp(line.resetsAt, now: now, hourFormat: hourFormat, used: line.used) {
+          parts.append(help)
         }
       }
     }
@@ -464,7 +471,6 @@ struct MenuBarRow: View, Equatable {
       && lhs.showsInTray == rhs.showsInTray
   }
 
-  @AppStorage(ResetDisplay.exactKey) private var exact = false
   @AppStorage(ResetDisplay.hourFormatKey) private var hourFormat = HourFormat.auto.rawValue
   @State private var hovered = false
   @State private var pointerInside = false
@@ -560,7 +566,8 @@ struct MenuBarRow: View, Equatable {
     .onTapGesture { store.toggleExpanded(account) }
     .contextMenu { menu }
     .accessibilityElement(children: isExpanded || account.showsPrompt ? .contain : .ignore)
-    .accessibilityLabel(P.accessibilityLabel(account, expanded: isExpanded, showsUsed: showsUsed, now: now, exact: exact))
+    .accessibilityLabel(P.accessibilityLabel(account, expanded: isExpanded, showsUsed: showsUsed,
+      now: now, hourFormat: HourFormat(rawValue: hourFormat) ?? .auto))
     .accessibilityAddTraits(canExpand ? .isButton : [])
     .accessibilityRemoveTraits(canExpand ? [] : .isButton)
     .accessibilityHint(canExpand ? "Shows every usage window and account actions" : "")
@@ -802,16 +809,16 @@ struct MenuBarLine: View {
           .animation(.easeOut(duration: 0.24), value: showsUsed)
           .frame(width: P.percentWidth, alignment: .trailing)
           .help(line.used.map { "\(UsagePercentagePreferences.displayedPercentage(forUsed: $0, showsUsed: showsUsed))%" } ?? "—")
+        let format = HourFormat(rawValue: hourFormat) ?? .auto
+        let help = P.resetHelp(line.resetsAt, now: now, hourFormat: format, used: line.used)
         Text(line.resetsAt.map {
-          P.resetText($0, now: now, exact: exact,
-            hourFormat: HourFormat(rawValue: hourFormat) ?? .auto, used: line.used)
+          P.resetText($0, now: now, exact: exact, hourFormat: format, used: line.used)
         } ?? "")
           .aimText(.secondary, tint: P.secondaryInk).monospacedDigit().lineLimit(1)
           .frame(width: P.resetWidth, alignment: .trailing)
-          .help(line.resetsAt.map {
-            P.resetText($0, now: now, exact: exact,
-              hourFormat: HourFormat(rawValue: hourFormat) ?? .auto, used: line.used)
-          } ?? "")
+          .help(help ?? "")
+          .accessibilityLabel(help ?? "")
+          .accessibilityHidden(help == nil)
       }
     }
     .frame(height: P.lineHeight)
