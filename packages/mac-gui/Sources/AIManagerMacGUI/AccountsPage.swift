@@ -137,6 +137,7 @@ struct AccountsPage: View {
         model.copySavedAuthPath(for: account.id)
       }
     }
+    PauseUsageToggle(accountID: account.id)
     Button("Rename…") { model.renamingAccountID = account.id }
       .disabled(model.isBusy || !model.canRename(account))
     Divider()
@@ -497,6 +498,7 @@ struct AccountMenuItems: View {
     Divider()
     Button("Refresh Usage") { Task { await model.refreshAnyUsage(accountID: account.id) } }
       .disabled(model.isBusy)
+    PauseUsageToggle(accountID: account.id)
     if Self.canSignInAgain(account.identity.providerID) {
       Button("Sign in again") { Task { await model.beginSignIn(for: account.id) } }
         .disabled(model.isBusy)
@@ -508,6 +510,18 @@ struct AccountMenuItems: View {
     Divider()
     Button("Delete…", role: .destructive, action: delete)
       .disabled(model.isBusy || !model.canDeleteAccount(account.id))
+  }
+}
+
+struct PauseUsageToggle: View {
+  @AppStorage private var paused: Bool
+
+  init(accountID: UUID) {
+    _paused = AppStorage(wrappedValue: false, UsageRefreshPause.key(accountID))
+  }
+
+  var body: some View {
+    Toggle("Pause Automatic Refresh", isOn: $paused)
   }
 }
 

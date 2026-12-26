@@ -828,6 +828,7 @@ extension MenuBarRow {
     }
     Button("Refresh") { Task { await store.refresh(account) } }
       .disabled(!account.supportsUsageRefresh || isRefreshingUsage)
+    if account.supportsUsageRefresh { PauseUsageToggle(accountID: account.id) }
     if account.showsUsage {
       Button(trayVisibilityTitle) { MenuBarServicePreferences.toggleAccountVisibility(account.id) }
     }

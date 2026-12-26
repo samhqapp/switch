@@ -31,6 +31,13 @@ final class AutoSwitchController {
     .store(in: &observers)
   }
 
+  static func candidate(_ id: UUID, input: QuotaAccountInput?, defaults: UserDefaults = .standard) -> AutoSwitch.Candidate {
+    guard !UsageRefreshPause.isPaused(id, defaults: defaults), let input, input.signIn != .needsSignIn else {
+      return .init(id: id, leftPercent: nil)
+    }
+    return .init(id: id, leftPercent: AutoSwitch.leftPercent(of: input.windows))
+  }
+
   func evaluate() {
     guard AutoSwitchPreferences.isEnabled(), model.paths.isolationRoot == nil,
           !model.isBusy, !isSwitching, let status = model.status else { return }
@@ -50,11 +57,7 @@ final class AutoSwitchController {
     }
     for (provider, accounts) in groups {
       guard let defaultID = status.defaultAccountID(for: provider) else { continue }
-      let order = accounts.map { account -> AutoSwitch.Candidate in
-        let input = usage[account.id]
-        let left = input.flatMap { $0.signIn == .needsSignIn ? nil : AutoSwitch.leftPercent(of: $0.windows) }
-        return .init(id: account.id, leftPercent: left)
-      }
+      let order = accounts.map { Self.candidate($0.id, input: usage[$0.id]) }
       let key = provider.rawValue
       switch AutoSwitch.decide(order: order, defaultID: defaultID, threshold: Double(threshold)) {
       case .stay:
@@ -86,6 +89,8 @@ final class AutoSwitchController {
     let restart = AutoSwitchPreferences.runningCLIs() == .restart
     // Look before the switch: a Claude Code session belongs to the account it started on.
     let sessions = restart ? await runningSessions(provider: provider, oldAccountID: from.id) : []
+    guard !UsageRefreshPause.isPaused(from.id), !UsageRefreshPause.isPaused(to.id),
+          model.status?.defaultAccountID(for: provider) == from.id else { return }
     await model.switchDefault(to: to.id, announce: false)
     guard model.status?.defaultAccountID(for: provider) == to.id else {
       failed[key] = "\(from.id)>\(to.id)"

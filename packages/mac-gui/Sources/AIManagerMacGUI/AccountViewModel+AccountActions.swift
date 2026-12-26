@@ -215,7 +215,7 @@ extension AccountViewModel {
             if status?.defaultAccountID(for: providerID) == id {
                 await loadCachedUsage()
                 if shouldRefreshDefaultUsage, let defaultID = status?.defaultAccountID {
-                    Task { await self.refreshAnyUsage(accountID: defaultID) }
+                    Task { await self.refreshAnyUsage(accountIDs: [defaultID], automatic: true) }
                 }
             }
             return
@@ -455,6 +455,7 @@ extension AccountViewModel {
                     _ = try await manager.deleteAccount(
                         accountID: accountID,
                         replacementDefaultAccountID: replacement)
+                    UserDefaults.standard.removeObject(forKey: UsageRefreshPause.key(accountID))
                 } catch {
                     try? await reloadStatus(using: manager)
                     throw error

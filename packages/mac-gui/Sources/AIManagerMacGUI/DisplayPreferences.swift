@@ -71,7 +71,7 @@ enum SettingsReset {
     UsageReminder.mutedKey,
   ] + AutoSwitchPreferences.keys
   /// Per-account keys share a prefix.
-  static let prefixes = ["showAccountUsageInMenuBar.account.", "hiddenUsageRows."]
+  static let prefixes = ["showAccountUsageInMenuBar.account.", "hiddenUsageRows.", UsageRefreshPause.prefix]
 
   static func reset(defaults: UserDefaults = .standard) {
     for key in keys { defaults.removeObject(forKey: key) }

@@ -33,6 +33,15 @@ enum AutoSwitchPreferences {
   }
 }
 
+enum UsageRefreshPause {
+  static let prefix = "pauseAutomaticUsage.account."
+  static func key(_ id: UUID) -> String { prefix + id.uuidString }
+
+  static func isPaused(_ id: UUID, defaults: UserDefaults = .standard) -> Bool {
+    defaults.bool(forKey: key(id))
+  }
+}
+
 enum MenuBarUsagePreferences {
   static let expandedAccountKey = "menuBarExpandedAccount"
   static let defaultKey = "showAccountUsageInMenuBar"
