@@ -277,6 +277,23 @@ final class CodexAppServerAccountUsageTests: XCTestCase {
         XCTAssertFalse(lines.contains { ($0["method"] as? String)?.contains("model") == true })
     }
 
+    func testLineLimitAppliesToEachResponseInOneWrite() async throws {
+        let server = try syntheticServer(
+            """
+            IFS= read -r line
+            printf '{"id":1,"result":{}}\\n'
+            for i in 1 2 3 4; do IFS= read -r line; done
+            printf '{"id":2,"result":{}}\\n{"id":3,"result":{}}\\n{"id":4,"result":{}}\\n'
+            """
+        )
+        let transport = ProcessCodexAppServerRPCTransport()
+        let records = try await transport.performAccountRead(
+            launch: .init(executable: server, arguments: [], environment: [:], source: source),
+            limits: .init(timeout: 2, maximumOutputBytes: 256, maximumLineBytes: 20)
+        )
+        XCTAssertEqual(records.count, 4)
+    }
+
     func testProcessTransportEnforcesTimeoutAndOutputBounds() async throws {
         let slow = try syntheticServer("exec sleep 2")
         await XCTAssertThrowsErrorAsync(
@@ -307,7 +324,8 @@ final class CodexAppServerAccountUsageTests: XCTestCase {
     }
 
     func testCancellingReadTerminatesTheChildPromptly() async throws {
-        let slow = try syntheticServer("exec sleep 10")
+        // The second process holds stdout open even after the shell receives SIGTERM.
+        let slow = try syntheticServer("sleep 2 & wait")
         let reader = CodexAppServerAccountReader(environment: { ["PATH": TestCLI.searchPath] })
         let started = Date()
         let task = Task {
