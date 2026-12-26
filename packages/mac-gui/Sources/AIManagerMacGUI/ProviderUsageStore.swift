@@ -110,7 +110,7 @@ extension ProviderIncident {
   }
 }
 
-/// Polls provider incident feeds: each provider at most once every five minutes, four at a time,
+/// Polls provider incident feeds: each feed at most once every five minutes, four at a time,
 /// and a failed fetch keeps the last good value. Pass `enabled: false` to stop all requests.
 actor ProviderStatusPoller {
   static let interval: TimeInterval = 5 * 60
@@ -125,8 +125,9 @@ actor ProviderStatusPoller {
   typealias Fetch = @Sendable (ProviderID, URL?) async -> ProviderIncident?
 
   private let fetch: Fetch
-  private var attempts: [ProviderID: Date] = [:]
-  private var entries: [ProviderID: ProviderStatusEntry] = [:]
+  private typealias Feed = ProviderStatusFetcher.Feed
+  private var attempts: [Feed: Date] = [:]
+  private var entries: [Feed: ProviderStatusEntry] = [:]
 
   init(fetch: @escaping Fetch = { id, page in await ProviderStatusFetcher.fetch(id, statusPage: page) }) {
     self.fetch = fetch
@@ -139,28 +140,36 @@ actor ProviderStatusPoller {
       entries = [:]
       return [:]
     }
-    let wanted = Set(ids)
-    entries = entries.filter { wanted.contains($0.key) }
-    let due = Array(Set(ids)).sorted { $0.rawValue < $1.rawValue }.filter { id in
-      guard let last = attempts[id] else { return true }
+    let feeds = Dictionary(grouping: Set(ids)) { id in
+      ProviderStatusFetcher.feed(id, statusPage: ProviderCatalog.spec(id)?.statusPage)
+    }
+    let due = feeds.keys.filter { feed in
+      guard let last = attempts[feed] else { return true }
       return now.timeIntervalSince(last) >= Self.interval
     }
-    for id in due { attempts[id] = now }
+    for feed in due { attempts[feed] = now }
     let fetch = fetch
-    await withTaskGroup(of: (ProviderID, ProviderIncident?).self) { group in
+    await withTaskGroup(of: (Feed, ProviderIncident?).self) { group in
       var pending = due[...]
-      func launch(_ id: ProviderID) {
-        group.addTask { (id, await fetch(id, ProviderCatalog.spec(id)?.statusPage)) }
+      func launch(_ feed: Feed) {
+        guard let id = feeds[feed]?.first else { return }
+        group.addTask { (feed, await fetch(id, ProviderCatalog.spec(id)?.statusPage)) }
       }
       for _ in 0..<min(Self.maxConcurrent, due.count) {
-        if let id = pending.popFirst() { launch(id) }
+        if let feed = pending.popFirst() { launch(feed) }
       }
-      while let (id, incident) = await group.next() {
-        if let incident { entries[id] = ProviderStatusEntry(incident: incident, checkedAt: now) }
+      while let (feed, incident) = await group.next() {
+        if let incident, attempts[feed] == now {
+          entries[feed] = ProviderStatusEntry(incident: incident, checkedAt: now)
+        }
         if let next = pending.popFirst() { launch(next) }
       }
     }
-    return entries
+    var result = [ProviderID: ProviderStatusEntry]()
+    for (feed, providers) in feeds {
+      for id in providers { result[id] = entries[feed] }
+    }
+    return result
   }
 }
 

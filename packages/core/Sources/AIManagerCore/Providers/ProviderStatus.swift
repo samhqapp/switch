@@ -49,36 +49,51 @@ public enum ProviderStatusFetcher {
         "huggingface": "https://status.huggingface.co",
     ]
 
-    /// Current incident for a provider, or nil when it has no feed or the fetch failed.
+    /// Google and OpenAI each have one fixed endpoint and parser.
+    public enum Feed: Hashable, Sendable {
+        case googleWorkspace, incidentIO, statuspage(URL), unavailable(ProviderID)
+    }
+
+    public static func feed(_ providerID: ProviderID, statusPage: URL?) -> Feed {
+        let id = providerID.rawValue
+        if googleProviders.contains(id) { return .googleWorkspace }
+        if openAIProviders.contains(id) || statusPage?.host == openAIBase.host {
+            return .incidentIO
+        }
+        guard let base = statusPage ?? statusPages[id].flatMap(URL.init(string:)) else {
+            return .unavailable(providerID)
+        }
+        return .statuspage(base.appendingPathComponent("api/v2/status.json"))
+    }
+
     /// Callers keep their last good value on nil.
     public static func fetch(_ providerID: ProviderID, statusPage: URL?) async -> ProviderIncident? {
-        let id = providerID.rawValue
-        if googleProviders.contains(id) {
+        await fetch(feed(providerID, statusPage: statusPage), get: get)
+    }
+
+    static func fetch(_ feed: Feed, get: (String) async -> Data?) async -> ProviderIncident? {
+        switch feed {
+        case .googleWorkspace:
             guard let data = await get(googleFeed) else { return nil }
             return parseGoogleWorkspace(data, productID: googleProductID)
+        case .incidentIO:
+            return await fetchIncidentIO(openAIBase, get: get)
+        case .statuspage(let url):
+            return await get(url.absoluteString).flatMap(parseStatuspage)
+        case .unavailable:
+            return nil
         }
-        if openAIProviders.contains(id) || statusPage?.host == openAIBase.host {
-            return await fetchIncidentIO(openAIBase)
-        }
-        guard let base = statusPage ?? statusPages[id].flatMap(URL.init(string:)) else { return nil }
-        return await fetchStatuspage(base)
     }
 
     // MARK: Fetch
 
-    static func fetchStatuspage(_ base: URL) async -> ProviderIncident? {
-        guard let data = await get(base.appendingPathComponent("api/v2/status.json").absoluteString) else {
-            return nil
-        }
-        return parseStatuspage(data)
-    }
-
     /// incident.io proxy feed first (worst Codex/APIs leaf, description and time from
     /// status.json), then the classic summary.json.
-    static func fetchIncidentIO(_ base: URL) async -> ProviderIncident? {
+    private static func fetchIncidentIO(_ base: URL, get: (String) async -> Data?) async -> ProviderIncident? {
         if let host = base.host, let data = await get("https://\(host)/proxy/\(host)"),
            let parsed = parseIncidentIO(data) {
-            let overlay = await fetchStatuspage(base)
+            let overlay = await get(base.appendingPathComponent("api/v2/status.json").absoluteString)
+                .flatMap(parseStatuspage)
             return ProviderIncident(indicator: parsed.indicator, description: overlay?.description,
                                     updatedAt: overlay?.updatedAt)
         }
