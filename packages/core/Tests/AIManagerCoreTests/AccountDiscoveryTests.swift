@@ -305,6 +305,124 @@ final class OpenCodeDatabaseLoginTests: XCTestCase {
         XCTAssertTrue(status.accounts.isEmpty)
     }
 
+    private func oauthRow(access: String = "synthetic-access", org: String? = "wrk_one", account: String? = "acc_1",
+                          server: String? = "https://opencode.ai/console", type: String = "oauth",
+                          expires: Double? = 4_102_444_800_000, integration: String = "opencode-go") throws
+        -> (integration: String, value: String) {
+        var metadata = ["email": "synthetic@example.com", "orgName": "Synthetic Team"]
+        metadata["orgID"] = org
+        metadata["accountID"] = account
+        metadata["server"] = server
+        var login: [String: Any] = ["type": type, "methodID": "console", "access": access,
+                                    "refresh": "refresh-\(access)", "metadata": metadata]
+        login["expires"] = expires
+        return (integration, String(decoding: try JSONSerialization.data(withJSONObject: login), as: UTF8.self))
+    }
+
+    private func replaceDatabase(_ rows: [(integration: String, value: String)]) throws {
+        let database = authFile.deletingLastPathComponent().appending(path: "opencode.db")
+        if fm.fileExists(atPath: database.path) { try fm.removeItem(at: database) }
+        try OpenCodeDatabaseFixture.write(home: paths.userHome, rows: rows)
+    }
+
+    /// The headers a usage read of this saved account would send.
+    private func headers(_ record: AccountRecord) throws -> [String: String] {
+        let login = try JSON(data: Data(savedLogin(record).utf8))
+        return try ProviderPaths.$managerPaths.withValue(paths) { try OpenCodeGoUsage.headers(login) }
+    }
+
+    func testWorkspaceSignInKeepsOneIdentityAcrossTokenRotationsAndSavesNoTokens() async throws {
+        let manager = try manager()
+        try replaceDatabase([try oauthRow(access: "synthetic-first", expires: 4_102_444_800_000)])
+        let added = await manager.importLiveLogins()
+        let record = try XCTUnwrap(added.first)
+        XCTAssertEqual(record.identity.email, "synthetic@example.com")
+        XCTAssertEqual(try headers(record), ["Authorization": "Bearer synthetic-first", "x-opencode-org-id": "wrk_one"])
+        for (index, access) in ["synthetic-second", "synthetic-third"].enumerated() {
+            try replaceDatabase([try oauthRow(access: access, expires: 4_102_444_900_000 + Double(index))])
+            let again = await manager.importLiveLogins()
+            XCTAssertTrue(again.isEmpty)
+            // Each read takes the token from the active row.
+            XCTAssertEqual(try headers(record)["Authorization"], "Bearer \(access)")
+        }
+        // Selecting the live workspace captures it again; still no token on disk and no auth.json.
+        _ = try await manager.switchDefault(to: record.id)
+        let accounts = try await manager.status().accounts
+        XCTAssertEqual(accounts.map(\.id), [record.id])
+        XCTAssertFalse(fm.fileExists(atPath: authFile.path))
+        let files = try XCTUnwrap(fm.enumerator(at: paths.applicationSupport, includingPropertiesForKeys: [.isRegularFileKey]))
+        for case let file as URL in files where try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+            // Provider credentials store each file as base64, so check both forms.
+            let data = try Data(contentsOf: file)
+            let decoded = (try? JSONDecoder().decode(ProviderCredential.self, from: data))?.files.values.map { String(decoding: $0, as: UTF8.self) } ?? []
+            for text in decoded + [String(decoding: data, as: UTF8.self)] {
+                for secret in ["synthetic-first", "synthetic-second", "synthetic-third"] {
+                    XCTAssertFalse(text.contains(secret), file.lastPathComponent)
+                }
+            }
+        }
+    }
+
+    func testChangedWorkspaceIsAnotherAccountAndTheFirstSendsNothing() async throws {
+        let manager = try manager()
+        try replaceDatabase([try oauthRow(org: "wrk_one")])
+        let firstImport = await manager.importLiveLogins()
+        let first = try XCTUnwrap(firstImport.first)
+        try replaceDatabase([try oauthRow(access: "synthetic-other", org: "wrk_two")])
+        let secondImport = await manager.importLiveLogins()
+        let second = try XCTUnwrap(secondImport.first)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertNotEqual(first.identity.userID, second.identity.userID)
+        XCTAssertEqual(try headers(second)["x-opencode-org-id"], "wrk_two")
+        XCTAssertThrowsError(try headers(first)) {
+            guard case ProviderError.unavailable = $0 else { return XCTFail("\($0)") }
+        }
+        // After a logout nothing is live, so no request leaves either.
+        try replaceDatabase([])
+        XCTAssertThrowsError(try headers(second))
+    }
+
+    func testIncompleteExternalForeignOrExpiredWorkspaceSignInSendsNoRequest() async throws {
+        let rows: [(integration: String, value: String)] = [
+            try oauthRow(org: nil), try oauthRow(org: ""), try oauthRow(org: "wrk\r\nx-extra: 1"), try oauthRow(account: nil),
+            try oauthRow(server: nil), try oauthRow(server: "https://console.example.com"),
+            try oauthRow(server: "https://dev.opencode.ai/console"), try oauthRow(server: "http://opencode.ai/console"),
+            try oauthRow(server: "https://opencode.ai.example.com"), try oauthRow(server: "https://user@opencode.ai/console"),
+            try oauthRow(type: "external"), try oauthRow(expires: nil), try oauthRow(access: " "),
+            ("opencode-go", #"{"type":"key","key":"synthetic-key","metadata":{"server":"https://console.example.com"}}"#),
+        ]
+        let manager = try manager()
+        let directory = authFile.deletingLastPathComponent()
+        for row in rows {
+            // The general key must not stand in for an unusable Go sign-in.
+            try replaceDatabase([row, ("opencode", #"{"type":"api","key":"synthetic-general"}"#)])
+            XCTAssertNil(OpenCodeGoUsage.databaseLogin("opencode-go", directory: directory), row.value)
+            let added = await manager.importLiveLogins()
+            XCTAssertTrue(added.isEmpty, row.value)
+        }
+        try replaceDatabase([try oauthRow(server: "https://console.opencode.ai", expires: 1_000_000_000_000, integration: "opencode")])
+        let added = await manager.importLiveLogins()
+        XCTAssertThrowsError(try headers(try XCTUnwrap(added.first))) {
+            XCTAssertEqual(($0 as? LocalizedError)?.errorDescription, "The OpenCode sign-in has expired. Open OpenCode to renew it.")
+        }
+    }
+
+    func testOAuthEntryInAuthJsonIsNeverSaved() async throws {
+        let row = try oauthRow()
+        let login = try JSONSerialization.jsonObject(with: Data(row.value.utf8))
+        try CoreSupport.privateDirectory(authFile.deletingLastPathComponent(), fileManager: fm)
+        try CoreSupport.atomicWrite(JSONSerialization.data(withJSONObject: ["opencode-go": login]), to: authFile, fileManager: fm)
+        let manager = try manager()
+        let added = await manager.importLiveLogins()
+        XCTAssertTrue(added.isEmpty)
+        do {
+            _ = try await manager.importLiveProviderAccount(providerID: goID)
+            XCTFail("The import must fail")
+        } catch {}
+        let accounts = try await manager.status().accounts
+        XCTAssertTrue(accounts.isEmpty)
+    }
+
     func testGoCredentialPrecedesGeneralAndInactiveDatabaseDoesNotReviveLegacyLogin() async throws {
         try writeAuth("stale-legacy")
         try OpenCodeDatabaseFixture.write(home: paths.userHome, rows: [goRow("go-first"), ("opencode", #"{"type":"api","key":"general-second"}"#)])

@@ -196,6 +196,46 @@ final class ProvidersPluginsBTests: XCTestCase {
         XCTAssertEqual(NousUsage.token(ProviderCredential(files: [".hermes/auth.json": auth]))?.token, "tok")
     }
 
+    func testNousGaugesWithoutCredits() throws {
+        let now = Date(timeIntervalSince1970: 1_790_000_000)
+        let usage = try NousUsage.map(json("""
+        {"usage_window":{"gauges":[
+          {"id":"top_tier","scope":"top_tier","used_bp":10000},
+          {"id":"day","scope":"all","used_bp":"broken"},
+          {"id":"day","scope":"all","used_bp":2550,"resets_at_ms":1790003600000},
+          {"id":"day","scope":"all","used_bp":9000},
+          {"id":"week","scope":"all","used_bp":10001},
+          {"id":"month","scope":"all","used_bp":0,"resets_at_ms":9999999999999},
+          {"id":"year","scope":"all","used_bp":100}, null]}}
+        """), now: now)
+        XCTAssertEqual(usage.windows.map(\.id), ["daily", "weekly", "monthly", "top_tier"])
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [25.5, nil, 0, 100])
+        XCTAssertEqual(usage.windows[0].resetsAt, now.addingTimeInterval(3_600))
+        XCTAssertEqual(usage.windows[1].detail, "Unavailable")
+        XCTAssertNil(usage.windows[2].resetsAt)
+        XCTAssertNil(usage.cost)
+        for bad in ["-1", "1.5", "true", "null", #""2550""#] {
+            XCTAssertThrowsError(try NousUsage.map(json(#"{"usage_window":{"gauges":[{"id":"day","scope":"all","used_bp":\#(bad)}]}}"#)), bad)
+        }
+    }
+
+    func testNousZeroGrantIsNotExhaustionAndCreditsBackUpBrokenGauges() throws {
+        let zero = try NousUsage.map(json("""
+        {"subscription":{"plan":"Plus","monthly_credits":0,"credits_remaining":0},
+         "paid_service_access":{"purchased_credits_remaining":0,"total_usable_credits":0},
+         "usage_window":{"gauges":[{"id":"month","scope":"all","used_bp":1200}]}}
+        """))
+        XCTAssertEqual(zero.windows.map(\.usedPercent), [12])
+        XCTAssertNil(zero.cost)
+        XCTAssertFalse(zero.sections.flatMap(\.rows).contains { ["Subscription credits", "Monthly grant", "Total usable"].contains($0.label) })
+        let legacy = try NousUsage.map(json("""
+        {"subscription":{"monthly_credits":20,"credits_remaining":5},
+         "usage_window":{"gauges":[{"id":"month","scope":"all","used_bp":-5}]}}
+        """))
+        XCTAssertEqual(legacy.windows.map(\.id), ["monthly"])
+        XCTAssertEqual(legacy.windows.first?.usedPercent, 75)
+    }
+
     func testOpenAIAdminCostsAndCreditFallback() throws {
         let day = 1_789_948_800 // 2026-09-21T00:00:00Z
         let costs = try [json("""

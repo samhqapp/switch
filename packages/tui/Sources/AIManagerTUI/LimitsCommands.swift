@@ -353,6 +353,15 @@ enum LimitsCommands {
         } catch {
             return finish("unknown", "Usage could not be read: \(LimitFormat.message(error))")
         }
+        let answer = guardAnswer(usage, provider: provider, windowID: windowID, threshold: threshold)
+        return finish(answer.decision, answer.reason, window: answer.window, remaining: answer.remaining)
+    }
+
+    /// One reading's decision. Without a window ID it reads the provider's first window, and never skips to
+    /// another one when that window has no percent. When it is the plan's short window, a used-up weekly or
+    /// monthly one blocks too: the provider refuses requests until that resets.
+    static func guardAnswer(_ usage: ProviderUsage, provider: ProviderID, windowID: String?, threshold: Double)
+        -> (decision: String, reason: String, window: String?, remaining: Double?) {
         let window: UsageWindow?
         if let windowID {
             window = usage.windows.first { $0.id == windowID }
@@ -362,26 +371,27 @@ enum LimitsCommands {
             let tightest = gemini.max { ($0.usedPercent ?? 0) < ($1.usedPercent ?? 0) }
             let blocked = tightest.flatMap(LimitFormat.remaining).map { $0 <= threshold } ?? false
             if gemini.count < 2 && !blocked {
-                return finish("unknown", "A Gemini limit is missing. Select a reported limit with --window.")
+                return ("unknown", "A Gemini limit is missing. Select a reported limit with --window.", nil, nil)
             }
             window = tightest
+        } else if let first = usage.windows.first, ["session", "daily"].contains(first.id), LimitFormat.remaining(first) != 0 {
+            window = usage.windows.first {
+                ["weekly", "monthly"].contains($0.id) && LimitFormat.remaining($0) == 0
+            } ?? first
         } else {
             window = usage.windows.first
         }
         guard let window else {
-            return finish("unknown", windowID.map { "The provider returned no window '\($0)'." }
-                ?? "The provider returned no limit windows.")
+            return ("unknown", windowID.map { "The provider returned no window '\($0)'." }
+                ?? "The provider returned no limit windows.", nil, nil)
         }
         guard let remaining = LimitFormat.remaining(window) else {
-            return finish("unknown", "The provider gave no usage share for \(window.id).", window: window.id)
+            return ("unknown", "The provider gave no usage share for \(window.id).", window.id, nil)
         }
-        let shown = Fmt.number(remaining, digits: 1)
-        if remaining > threshold {
-            return finish("allow", "\(shown)% remains in \(window.id), above \(Fmt.number(threshold, digits: 1))%.",
-                          window: window.id, remaining: remaining)
-        }
-        return finish("block", "\(shown)% remains in \(window.id), at or below \(Fmt.number(threshold, digits: 1))%.",
-                      window: window.id, remaining: remaining)
+        let shown = Fmt.number(remaining, digits: 1), limit = Fmt.number(threshold, digits: 1)
+        return remaining > threshold
+            ? ("allow", "\(shown)% remains in \(window.id), above \(limit)%.", window.id, remaining)
+            : ("block", "\(shown)% remains in \(window.id), at or below \(limit)%.", window.id, remaining)
     }
 
     // MARK: add and import for generic providers
