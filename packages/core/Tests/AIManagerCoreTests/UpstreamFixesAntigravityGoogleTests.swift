@@ -13,10 +13,10 @@ final class UpstreamFixesAntigravityGoogleTests: XCTestCase {
 
     private let shared = """
     {"name":"Gemini Models","buckets":[
-      {"id":"gemini-5h","remaining_fraction":0.8,"reset_time":"2026-07-02T16:00:00Z"},
-      {"id":"gemini-weekly","remaining_fraction":0.9}]},
+      {"id":"gemini-5h","window":"5h","remaining_fraction":0.8,"reset_time":"2026-07-02T16:00:00Z"},
+      {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.9}]},
     {"name":"Claude and GPT models","buckets":[
-      {"id":"3p-5h","remaining_fraction":0.4},{"id":"3p-weekly","remaining_fraction":1}]}
+      {"id":"3p-5h","window":"5h","remaining_fraction":0.4},{"id":"3p-weekly","window":"weekly","remaining_fraction":1}]}
     """
     private let argon = """
     {"name":"Gemini 4 Argon","buckets":[

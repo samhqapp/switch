@@ -151,7 +151,9 @@ public enum UsageReminder {
     public static let mutedKey = "limitReminderMutedGroups"
 
     public static func group(provider: String, title: String) -> String {
-        "\(provider)|\(TrayPresentation.windowName(minutes: nil, title: title).pool ?? "")"
+        let pool = TrayPresentation.windowName(minutes: nil, title: title).pool ?? ""
+        if provider == "antigravity-cli", pool == "Claude & GPT" { return "\(provider)|Claude" }
+        return "\(provider)|\(pool)"
     }
 
     public static func mutedGroups(_ defaults: UserDefaults) -> Set<String> {

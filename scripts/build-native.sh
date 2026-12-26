@@ -80,6 +80,7 @@ install -m 0644 \
   "$repo_root/packaging/macos/Info.plist" \
   "$app_path/Contents/Info.plist"
 ditto "$repo_root/packages/mac-gui/Resources/Icons" "$app_path/Contents/Resources/Icons"
+install -m 0644 "$repo_root/LICENSE" "$app_path/Contents/Resources/LICENSE"
 # SamPermissions' panel text; Bundle.module looks in Contents/Resources.
 ditto "$bin_path/PermissionFlow_PermissionFlow.bundle" \
   "$app_path/Contents/Resources/PermissionFlow_PermissionFlow.bundle"

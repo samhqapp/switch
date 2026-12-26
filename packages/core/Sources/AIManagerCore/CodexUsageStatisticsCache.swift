@@ -848,6 +848,10 @@ public actor CodexUsageStatisticsCache {
                     throw Self.databaseError(db, "Could not save transcript metadata")
                 }
                 try Self.deleteSource(db, provider: "codex", source: id)
+                // Replace the SQLite estimate atomically, even if the later backfill pass is cancelled.
+                if let thread = activity.threadID {
+                    try Self.deleteSource(db, provider: "codex", source: CodexThreadBackfill.prefix + thread)
+                }
                 let observedAt = cursor?.modified ?? now()
                 let started = UsageHistory.firstEventDate(activity.firstEvent)
                 var remaining = activity.days

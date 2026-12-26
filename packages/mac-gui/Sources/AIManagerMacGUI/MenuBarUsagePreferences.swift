@@ -121,10 +121,19 @@ enum MenuBarBarPreferences {
 
   static func choices(for provider: ProviderID, defaults: UserDefaults = .standard) -> MenuBarBarChoices {
     let stored = defaults.dictionary(forKey: key(provider))
-    return MenuBarBarChoices(glance: stored?["glance"] as? [String: Bool] ?? [:],
+    var choices = MenuBarBarChoices(glance: stored?["glance"] as? [String: Bool] ?? [:],
       expanded: stored?["expanded"] as? [String: Bool] ?? [:],
       order: stored?["order"] as? [String] ?? [],
       pickList: stored?["pickList"] as? Bool ?? false)
+    if provider == .antigravityCLI {
+      for period in ["5-hour", "weekly"] {
+        let old = "Claude \(period)", new = "Claude & GPT \(period)"
+        if let pick = choices.glance.removeValue(forKey: old) { choices.glance[new] = choices.glance[new] ?? pick }
+        if let pick = choices.expanded.removeValue(forKey: old) { choices.expanded[new] = choices.expanded[new] ?? pick }
+        choices.order = choices.order.map { $0 == old ? new : $0 }
+      }
+    }
+    return choices
   }
 
   static func set(_ choices: MenuBarBarChoices, for provider: ProviderID, defaults: UserDefaults = .standard) {

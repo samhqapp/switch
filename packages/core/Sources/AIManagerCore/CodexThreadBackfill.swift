@@ -18,6 +18,22 @@ enum CodexThreadBackfill {
         var accountID: String?
         var model: String?
         var cwd: String?
+
+        enum Rollout { case plain, compressed, missing }
+
+        var onDisk: Rollout {
+            guard !rollout.isEmpty else { return .missing }
+            let file = URL(fileURLWithPath: rollout)
+            let zstd = file.pathExtension.lowercased() == "zst"
+            if FileManager.default.fileExists(atPath: rollout) { return zstd ? .compressed : .plain }
+            guard !zstd else { return .missing }
+            // SQLite can keep the original path after Codex compresses the file.
+            if FileManager.default.fileExists(atPath: rollout + ".zst")
+                || FileManager.default.fileExists(atPath: file.deletingPathExtension().appendingPathExtension("zst").path) {
+                return .compressed
+            }
+            return .missing
+        }
     }
 
     static func threads(in database: URL, since: Date, after: String) throws -> [Thread] {
@@ -98,11 +114,13 @@ enum CodexThreadBackfill {
             Store.bind("codex:" + thread.id, to: counted, at: 1)
             var logged = false
             try Store.readRows(db, counted) { logged = true }
-            let present = !thread.rollout.isEmpty && FileManager.default.fileExists(atPath: thread.rollout)
+            let rollout = thread.onDisk
+            // A corrupt frame must not evict a prior estimate before exact rows exist.
+            if !logged && rollout == .compressed { continue }
             let previous = try Store.readCursor(db, provider: "codex", source: source)
             // Rows the log scanner wrote before the rollout was deleted move to the thread's creator.
-            if logged, !present, let account = owner(thread, accounts: accounts) { moved["codex:" + thread.id] = account }
-            if logged || present {
+            if logged, rollout == .missing, let account = owner(thread, accounts: accounts) { moved["codex:" + thread.id] = account }
+            if logged || rollout == .plain {
                 // A rollout that came back, or rows the log scanner wrote, own the thread now.
                 let cursor = TokenUsageCursor(size: 0, modified: thread.updated, offset: 0, version: version, boundary: "covered")
                 if let previous, previous != cursor {

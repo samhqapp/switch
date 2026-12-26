@@ -81,6 +81,7 @@ swiftc \
   -lAIManagerCore \
   -lSwitchAppModel \
   -lsqlite3 \
+  -I "$repo_root/packages/core/Sources/c_zstd" /opt/homebrew/opt/zstd/lib/libzstd.a \
   -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
   "${mac_gui_sources[@]}" \
   "$source_snapshot/HiddenHarness.swift" \
