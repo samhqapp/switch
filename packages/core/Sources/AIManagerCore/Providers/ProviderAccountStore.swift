@@ -252,21 +252,24 @@ struct ProviderAccountStore {
             var backup = indexURL
             var publish: (() throws -> Void)?
             if spec.style == .files {
-                let targetCredential = try readVault(target)
-                try validateLiveWrite(spec, targetCredential, home: nil)
                 let outgoing = try readLive(spec, home: nil, requireReadableRows: true)
+                // A provider can rotate its tokens while this account is selected. Capturing that
+                // login below must not be followed by publishing the older saved copy over it.
+                let liveKey = isComplete(spec, outgoing) ? identity(spec, outgoing).key : nil
+                let alreadyLive = liveKey != nil && liveKey == target.identity.userID
+                let targetCredential = alreadyLive ? outgoing : try readVault(target)
+                try validateLiveWrite(spec, targetCredential, home: nil)
                 // ponytail: OpenCode 2 reads only its database, so auth.json would do nothing; write the credential row when the owner needs to switch between OpenCode Go accounts.
                 var databaseOwned = false
                 for file in spec.files where file.databaseRow != nil {
                     databaseOwned = try OpenCodeGoUsage.hasCredentialTable(directory: liveURL(file, home: nil).deletingLastPathComponent())
                 }
-                if databaseOwned, !isComplete(spec, outgoing) || identity(spec, outgoing).key != target.identity.userID {
+                if databaseOwned, !alreadyLive {
                     throw AIManagerError.operationFailed(
                         "OpenCode 2 keeps its login in its database. Run opencode auth login to change it.")
                 }
                 // (a) Capture the outgoing live login so rotated tokens are never lost.
-                if isComplete(spec, outgoing) {
-                    let key = identity(spec, outgoing).key
+                if let key = liveKey {
                     if let saved = index.accounts.first(where: {
                         $0.identity.providerID == spec.id && $0.identity.userID == key
                     }) {

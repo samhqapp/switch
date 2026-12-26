@@ -324,6 +324,23 @@ final class ProviderAccountStoreTests: XCTestCase {
         XCTAssertEqual(try mode(result.backup), 0o600)
     }
 
+    func testReselectingLiveAccountKeepsRotatedLoginInBothCopies() throws {
+        let store = try makeStore([filesSpec()])
+        let (a, b) = try seedAB(store)
+        try writeState("A", in: userHome, token: "rotated")
+        let live = try Data(contentsOf: userHome.appending(path: authPath))
+
+        let result = try store.makeDefault(a.id)
+
+        XCTAssertEqual(try Data(contentsOf: userHome.appending(path: authPath)), live)
+        XCTAssertEqual(try vaultCredential(a).files[authPath], live)
+        let backup = try JSONDecoder().decode(ProviderCredential.self, from: Data(contentsOf: result.backup))
+        XCTAssertEqual(backup.files[authPath], live)
+        _ = try store.makeDefault(b.id)
+        _ = try store.makeDefault(a.id)
+        XCTAssertEqual(try authObject()["token"] as? String, "rotated")
+    }
+
     func testMakeDefaultSavesAnUnsavedLiveLoginBeforeReplacingIt() throws {
         let store = try makeStore([filesSpec()])
         let (_, b) = try seedAB(store)
