@@ -7,11 +7,11 @@
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const CARDS = {
     cpu: [['0.1%', 'between checks', 3400], ['<1 s', 'per usage check', 2400], ['0.6%', 'averaged over a day', 3000]],
-    mem: [[68, 'Switch, when idle', 3200], [170, 'an Electron chat app', 2300], [520, 'an Electron mail app', 2800]],
+    mem: [[68, 'memory when idle', 0]],
     speed: [['Native', 'Swift and SwiftUI', 0]],
-    dl: [['26.4 MB', 'download, all of it', 0]],
+    dl: [['26.4 MB', 'to download', 0]],
   };
-  const APPS = ['Switch', 'chat app', 'mail app'];
+  const APPS = [['Switch', 68], ['Chat app', 170], ['Mail app', 520]];
   const chars = s => [...s].map((c, n) => `<i style="--n:${n}">${c === ' ' ? '&nbsp;' : c.replace('<', '&lt;')}</i>`).join('');
   const cards = [...root.querySelectorAll('.pf-c')];
   const beatsOf = c => CARDS[c.dataset.card];
@@ -37,7 +37,7 @@
       const k = c.querySelector('.pf-k > span');
       k.classList.add('on');
       count(c, k, beats[i][0]);
-      c.querySelectorAll('.pf-bars > div').forEach((r, j) => { r.classList.toggle('on', j <= i); r.classList.toggle('cur', j === i); });
+      c.querySelectorAll('.pf-bars > div').forEach((r, j) => { r.classList.add('on'); r.classList.toggle('cur', !j); });
     } else {
       const ks = c.querySelectorAll('.pf-k > span');
       // A beat with the same number keeps the shown one still and changes only the label.
@@ -114,8 +114,8 @@
   }
 
   function initMem(c) {
-    const max = Math.max(...CARDS.mem.map(b => b[0]));
-    c.querySelector('.pf-bars').innerHTML = CARDS.mem.map((b, j) => `<div><small>${APPS[j]}</small><i><b style="--v:${(b[0] / max * 100).toFixed(1)}%"></b></i></div>`).join('');
+    const max = 520;
+    c.querySelector('.pf-bars').innerHTML = APPS.map(([n, v]) => `<div><small>${n}</small><i><b style="--v:${(v / max * 100).toFixed(1)}%"></b></i><small>${v} MB</small></div>`).join('');
   }
 
   // Native: a small Switch window, laid out like the real one. The pointer clicks the next sidebar item and

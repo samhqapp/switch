@@ -1,0 +1,42 @@
+/* The header of the comparison table. A text never enters the lane of its icon.
+   Switch: a large icon runs off the right edge of its cell and fades to the left. --s size, --lane width of its lane, --x how far it starts left of the lane.
+   The other tools: a watermark without an app tile, pressed into the cell in one pale tone with a white lower edge (.cm, inline SVG written by compare.mjs).
+   --s size, --r space to the right edge, --y middle of the mark. Tones: --a main, --b light part, --c dark part, --e second shape, --t empty track.
+   A tone that is not set falls back to the tool's own color, which the pointer uses. */
+.cp { position: relative; }
+.ci { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.cp-n { position: relative; display: block; }
+.cx thead tr { height: var(--hh); }
+.cx thead :is(th, td) { vertical-align: middle; padding-block: 16px; }
+.cx thead .cp b { overflow-wrap: anywhere; }
+.cx { --hh: 88px; }
+/* The two longest names, "Browser dashboards" and "Status commands", need more room beside their marks */
+@media (min-width: 561px) { .cx { --col: 212px; --wide: 34px; } .cx table { width: calc(var(--lab) + var(--us) + 6 * var(--col) + 2 * var(--wide)); } .cx thead .cp:nth-child(n+7) { width: calc(var(--col) + var(--wide)); } }
+/* Columns that slide under the Switch card must not show in the round cut of its top left corner */
+.cx thead td { box-shadow: 0 -1px var(--back); } .cx thead td::after { content: ""; position: absolute; left: 100%; top: -1px; width: 22px; height: 23px; background: var(--back); }
+
+.us { --s: 118px; --lane: 70px; --x: -6px; }
+.ci img { position: absolute; left: calc(100% - var(--lane) + var(--x)); top: 50%; translate: 0 -50%; width: var(--s); height: var(--s); max-width: none; -webkit-mask: var(--fade); mask: var(--fade); --fade: linear-gradient(90deg, transparent calc(var(--x) * -1), #000 calc(var(--x) * -1 + var(--lane) * .62)); }
+
+.cp { --s: 60px; --r: 12px; --a: #CBCBD1; --b: #D8D8DD; --c: #BDBDC4; --e: #CBCBD1; --t: #DADADF; }
+.cp .ci { left: 8px; border-radius: 14px 14px 0 0; background: rgba(0, 0, 0, .035); }
+.cm { position: absolute; right: calc(var(--r) - 8px); top: var(--y, 50%); translate: 0 -50%; box-sizing: border-box; width: calc(var(--s) + 16px); height: calc(var(--s) + 16px); padding: 8px; /* room for the shadow inside the mask */ filter: drop-shadow(0 1px 0 #fff); -webkit-mask: var(--soft); mask: var(--soft); --soft: linear-gradient(90deg, rgba(0, 0, 0, .35) 8px, #000 calc(8px + var(--s) * .3)); }
+.cm * { transition: fill .3s, stroke .3s; }
+
+/* From 561 to 820 px the Switch column is 188 px wide, not 228 */
+@media (min-width: 561px) and (max-width: 820px) {
+  .cx { --hh: 98px; } .us { --lane: 60px; --x: -12px; } .us .cp-n { margin-right: 44px; }
+  .cx::after { width: 24px; } /* the soft edge of the table stops before the second mark */
+}
+
+/* On a phone the kind of tool wraps, so all text starts at the top: the icon stands beside the name, and the second line starts below the icon. */
+@media (max-width: 560px) {
+  .cx::after { z-index: 0; } .cx thead .cp { z-index: 1; } /* the soft edge of the table does not blur the icon that stands there */
+  .cx { --hh: auto; } .cx thead :is(th, td) { padding-block: 18px 12px; vertical-align: top; }
+  .us { --s: 116px; --lane: 28px; --x: -30px; } .us .cp-n { margin-right: 19px; }
+  .cp { --s: 31px; --r: 5px; --y: 40px; } .cp .cp-n { margin-right: 28px; } .cp .ci { left: 6px; border-radius: 12px 12px 0 0; }
+}
+
+/* The column under the pointer brings the colors of its mark back */
+.cx table:has(:is(th, td):nth-child(3):hover) .cp:nth-child(3) .cm, .cx table:has(:is(th, td):nth-child(4):hover) .cp:nth-child(4) .cm, .cx table:has(:is(th, td):nth-child(5):hover) .cp:nth-child(5) .cm,
+.cx table:has(:is(th, td):nth-child(6):hover) .cp:nth-child(6) .cm, .cx table:has(:is(th, td):nth-child(7):hover) .cp:nth-child(7) .cm, .cx table:has(:is(th, td):nth-child(8):hover) .cp:nth-child(8) .cm { --a: initial; --b: initial; --c: initial; --e: initial; --t: initial; }
