@@ -2,7 +2,7 @@
   const DATA = [
     { name: 'Claude Code', icon: 'claude-code', color: '#D97757', accounts: [
       { email: 'ada.lovelace@example', windows: [['Session', 76, '3h 19m'], ['Weekly', 41, '2d 3h']] },
-      { email: 'katherine.johnson@example', windows: [['Session', 65, '1h 59m'], ['Weekly', 9, '23h 59m']] },
+      { email: 'katherine.johnson@example', windows: [['Session', 65, '1h 59m'], ['Weekly', 58, '4d 6h']] },
     ] },
     { name: 'Codex CLI', icon: 'openai', color: '#10A37F', accounts: [
       { email: 'grace.hopper@example', windows: [['Session', 59, '1h 29m'], ['Weekly', 12, '5d 12h']] },
@@ -19,6 +19,8 @@
     '<span class="kp-ib"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2v5.5M4.6 4.4a5 5 0 1 0 6.8 0"/></svg></span>' +
     '<span class="kp-ib"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6"/></svg></span></div>';
   const pops = [];
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const onScreen = el => new Promise(r => { const io = new IntersectionObserver(es => { if (es[es.length - 1].isIntersecting) { io.disconnect(); r(); } }); io.observe(el); });
   const whenSeen = (el, fn) => { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); fn(); } }, { threshold: 0.3 }); io.observe(el); };
   // Offsets instead of client rects, so motion stays right inside zoomed or scaled parents.
   const pos = (n, root) => { let x = 0, y = 0; for (let e = n; e && e !== root; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return { x, y, w: n.offsetWidth, h: n.offsetHeight }; };
@@ -45,7 +47,7 @@
     };
     const words = [['linus', 3], ['katherine', 1], ['grace', 2], ['ada', 0]];
     let w = 0;
-    whenSeen(el, async () => { await sleep(+el.dataset.delay || 900); for (;;) { const [word, idx] = words[w++ % words.length]; await run(word, idx); await sleep(800); } });
+    if (!calm) whenSeen(el, async () => { await sleep(+el.dataset.delay || 900); for (;;) { await onScreen(el); const [word, idx] = words[w++ % words.length]; await run(word, idx); await sleep(800); } });
   }
   const hash = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
   // Every provider Switch supports, best known first. The file is assets/tools/<id>.webp.
@@ -71,12 +73,83 @@
     ['sailresearch', 'Sail Research'], ['wayfinder', 'Wayfinder'], ['llmman', 'llmman'],
     ['llmproxy', 'LLM Proxy'], ['sub2api', 'sub2api'],
   ];
-  const TOOL_IDS = TOOLS.slice(0, 30).map(t => t[0]);
+  // The "Works with" strip: id, what it is, its website. Heavy and light icons alternate, so keep that rhythm
+  // when you change the order.
+  const TICKER = [
+    ['claude-code', 'Coding agent by Anthropic', 'https://claude.com/product/claude-code'],
+    ['zai', 'GLM models for coding', 'https://z.ai/'],
+    ['openai', 'Coding agent by OpenAI', 'https://openai.com/codex/'],
+    ['cursor', 'AI code editor', 'https://cursor.com/'],
+    ['copilot', 'Coding assistant by GitHub', 'https://github.com/features/copilot'],
+    ['minimax', 'Text, speech and video models', 'https://www.minimax.io/'],
+    ['jetbrains', 'AI inside JetBrains editors', 'https://www.jetbrains.com/ai/'],
+    ['openrouter', 'One API for many models', 'https://openrouter.ai/'],
+    ['clinepass', 'Open source coding agent', 'https://cline.bot/'],
+    ['kiro', 'Code editor by AWS', 'https://kiro.dev/'],
+    ['huggingface', 'Library of open models', 'https://huggingface.co/'],
+    ['devin', 'Coding agent by Cognition', 'https://devin.ai/'],
+    ['bedrock', 'Models hosted on AWS', 'https://aws.amazon.com/bedrock/'],
+    ['factory', 'Coding agent by Factory', 'https://factory.ai/'],
+    ['vertexai', 'Models hosted on Google Cloud', 'https://cloud.google.com/vertex-ai'],
+    ['vercel', 'One API for many models', 'https://vercel.com/ai-gateway'],
+    ['xai', 'API for Grok models', 'https://x.ai/'],
+    ['amp', 'Coding agent for the terminal', 'https://ampcode.com/'],
+    ['deepseek', 'DeepSeek chat and API', 'https://www.deepseek.com/'],
+    ['kimi', 'Coding agent by Moonshot AI', 'https://www.kimi.com/code'],
+    ['gemini-cli', 'Terminal agent by Google', 'https://geminicli.com/'],
+    ['kilo', 'Open source coding agent', 'https://kilo.ai/'],
+    ['ollama', 'Runs open models on your Mac', 'https://ollama.com/'],
+    ['warp', 'Terminal with coding agents', 'https://www.warp.dev/'],
+    ['azureopenai', 'OpenAI models on Azure', 'https://azure.microsoft.com/en-us/products/ai-foundry/models/openai/'],
+    ['groq', 'Fast API for open models', 'https://groq.com/'],
+    ['antigravity', 'Coding agents by Google', 'https://antigravity.google/'],
+    ['grok-build', 'Terminal agent by xAI', 'https://x.ai/cli'],
+    ['windsurf', 'AI code editor', 'https://windsurf.com/'],
+    ['opencodego', 'Model plan for OpenCode', 'https://opencode.ai/go'],
+  ];
+  // One label for the whole strip. It sits in <body> with a fixed position, so the strip cannot cut it off.
+  function initTip(strip) {
+    const tip = document.createElement('a');
+    tip.className = 'mq-tip'; tip.target = '_blank'; tip.rel = 'noopener'; tip.tabIndex = -1; tip.setAttribute('aria-hidden', 'true');
+    tip.innerHTML = '<b></b><svg><use href="#i-right"/></svg><span></span>';
+    document.body.append(tip);
+    let cur = null, timer = 0;
+    const place = () => {
+      if (!cur) return;
+      const r = cur.querySelector('img').getBoundingClientRect(), mid = r.left + r.width / 2, half = tip.offsetWidth / 2, W = document.documentElement.clientWidth;
+      const x = Math.max(half + 12, Math.min(mid, W - 12 - half)), below = r.top < tip.offsetHeight + 72; // 72: the menu bar of the page
+      tip.classList.toggle('below', below);
+      tip.style.left = x + 'px'; tip.style.top = (below ? r.bottom : r.top) + 'px';
+      tip.style.setProperty('--ax', Math.max(18 - half, Math.min(mid - x, half - 18)) + 'px');
+    };
+    const show = a => {
+      clearTimeout(timer);
+      if (a === cur) return;
+      const t = TICKER[a.dataset.i];
+      strip.classList.add('hold'); cur = a;
+      tip.href = a.href; tip.querySelector('b').textContent = a.dataset.name; tip.querySelector('span').textContent = t[1];
+      if (!tip.classList.contains('on')) { tip.style.transition = 'none'; place(); void tip.offsetWidth; tip.style.transition = ''; } else place();
+      tip.classList.add('on');
+    };
+    const hide = () => { clearTimeout(timer); cur = null; tip.classList.remove('on'); strip.classList.remove('hold'); };
+    const leave = () => { clearTimeout(timer); timer = setTimeout(hide, 140); }; // time to move from the icon to the label
+    strip.addEventListener('pointerover', e => { const a = e.target.closest('a'); if (a && e.pointerType !== 'touch') show(a); });
+    strip.addEventListener('pointerleave', leave);
+    tip.addEventListener('pointerenter', () => clearTimeout(timer));
+    tip.addEventListener('pointerleave', leave);
+    strip.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) { strip.classList.add('hold'); e.target.scrollIntoView({ inline: 'center', block: 'nearest' }); show(e.target); } });
+    strip.addEventListener('focusout', () => { strip.scrollLeft = 0; hide(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+    addEventListener('scroll', place, { passive: true }); addEventListener('resize', place);
+  }
   function initExtras() {
     document.querySelectorAll('[data-marquee]').forEach(el => {
-      const row = TOOL_IDS.map(t => `<img src="assets/tools/${t}.webp" alt="">`).join('');
+      const name = Object.fromEntries(TOOLS);
+      // The second copy only fills the loop, so the keyboard and screen readers skip it.
+      const row = copy => TICKER.map(([id, role, url], i) => `<a href="${url}" target="_blank" rel="noopener" data-i="${i}" data-name="${name[id]}" ${copy ? 'tabindex="-1" aria-hidden="true"' : `aria-label="${name[id]}, ${role}"`}><img src="assets/tools/${id}.webp" alt="" draggable="false"></a>`).join('');
       el.classList.add('k-marq');
-      el.innerHTML = `<div class="k-marq-in">${row}${row}</div>`;
+      el.innerHTML = `<div class="k-marq-in">${row()}${row(true)}</div>`;
+      initTip(el);
     });
     // The Homebrew line copies on a click anywhere; its icon sits inside.
     document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => { const ic = b.querySelector('.k-copy') || b; navigator.clipboard?.writeText(b.dataset.copy).catch(() => {}); ic.classList.add('done'); setTimeout(() => ic.classList.remove('done'), 1500); }));
@@ -95,7 +168,7 @@
   const UUID = { grace: '3F2A9C14-7B1E-4D2A-9E55-0C8B6A1D7E42', linus: '9D41B7E0-25C3-4F8A-B6D2-71E0C4A93F15', ada: 'C7E2F930-4A1B-4E6D-8F27-5B9A03D1C68E', katherine: '1B8D6A52-E3F4-47C9-A0B1-D2E5F6A7B8C9' };
   function usageBlocks(which) {
     const codex = [`Codex CLI  grace.hopper@example  Plus  DEFAULT`, `  id      ${UUID.grace}`, `  Session           59% left  resets 1h 29m`, `  Weekly            12% left  resets 5d 12h`, ``, `Codex CLI  linus.torvalds@example  Pro`, `  id      ${UUID.linus}`, `  Weekly            33% left  resets 2d 23h`];
-    const claude = [`Claude Code  ada.lovelace@example  Max  DEFAULT`, `  id      ${UUID.ada}`, `  Session           76% left  resets 3h 19m`, `  Weekly            41% left  resets 2d 3h`, ``, `Claude Code  katherine.johnson@example  Pro`, `  id      ${UUID.katherine}`, `  Session           65% left  resets 1h 59m`, `  Weekly            9% left  resets 23h 59m`];
+    const claude = [`Claude Code  ada.lovelace@example  Max  DEFAULT`, `  id      ${UUID.ada}`, `  Session           76% left  resets 3h 19m`, `  Weekly            41% left  resets 2d 3h`, ``, `Claude Code  katherine.johnson@example  Pro`, `  id      ${UUID.katherine}`, `  Session           65% left  resets 1h 59m`, `  Weekly            58% left  resets 4d 6h`];
     if (which === 'codex') return codex;
     if (which === 'claude-code') return claude;
     if (!which) return [...codex, '', ...claude];
@@ -120,29 +193,29 @@
     }
     return [`zsh: command not found: ${c}`];
   }
-  const BRANCH = '<i class="br"></i>';
-  // Agnoster with DEFAULT_USER set, so the user@host segment is hidden: the directory, then the git branch.
-  const PROMPT = '<i class="ag a2"> ~/dev/switch </i><i class="ag a3"> ' + BRANCH + 'master </i><i class="ag a4"></i> ';
-  // macOS Terminal, 90 columns by 22 rows. The profile colors come from body[data-term].
+  // Spaceship prompt: an empty line, then directory, git branch and Node version, then the symbol on its own line.
+  // "took" shows only after a command of two seconds or more, as Spaceship does.
+  const PROMPT = took => `<span class="sp"><i class="s-dir">~/dev/api</i> on <i class="s-git">\ue0a0 main</i> via <i class="s-node"><i class="s-hex"></i> v22.14.0</i>${took ? ` took <i class="s-took">${took}</i>` : ''}</span><i class="s-char">❯</i> `;
+  // macOS Terminal, 90 columns by 22 rows.
   function initMacTerm(el) {
     el.classList.add('mt');
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', 'Terminal running switch usage codex, switch guard, and switch status');
-    el.innerHTML = '<div class="mt-bar"><span class="mt-dots"><i></i><i></i><i></i></span><span class="mt-title">switch — -zsh — 90×22</span></div><div class="mt-body"><div class="mt-out"></div></div>';
-    const body = el.querySelector('.mt-body'), out = el.querySelector('.mt-out');
+    el.innerHTML = '<div class="mt-bar"><span class="mt-dots"><i></i><i></i><i></i></span><span class="mt-title">api — -zsh — 90×22</span></div><div class="mt-body"><div class="mt-out"></div></div>';
+    const out = el.querySelector('.mt-out');
     const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
     const hlCmd = cmd => {
-      const m = cmd.match(/^(\S*)([\s\S]*)$/), ok = ['switch', 'clear'].includes(m[1]);
+      const m = cmd.match(/^(\S*)([\s\S]*)$/), ok = ['switch', 'clear', 'npm'].includes(m[1]);
       return (m[1] ? `<i class="${ok ? 'cg' : 'cr'}">${esc(m[1])}</i>` : '') + esc(m[2]);
     };
-    let entries = [{ o: 'Last login: Mon Nov  2 09:41:02 on ttys000' }], cur = '', full = '';
-    const line = (cmd, live) => {
+    let entries = [{ o: 'Last login: Mon Nov  2 09:41:02 on ttys000' }, { p: 'npm test' }, ...['', '> api@1.4.0 test', '> vitest run', '', ' Test Files  6 passed (6)', '      Tests  48 passed (48)'].map(o => ({ o })), { p: 'switch status', took: '3s' }, ...runCmd('switch status').map(o => ({ o }))], cur = '', full = '';
+    const line = (cmd, live, took) => {
       const ghost = live && full.startsWith(cur) && cur.length > 1 ? esc(full.slice(cur.length)) : '';
-      return `<div class="pl">${PROMPT}${hlCmd(cmd)}${live ? '<span class="mt-cur"> </span>' + (ghost ? `<i class="sug">${ghost}</i>` : '') : ''}</div>`;
+      return `<div class="pl">${PROMPT(took)}${hlCmd(cmd)}${live ? '<span class="mt-cur"> </span>' + (ghost ? `<i class="sug">${ghost}</i>` : '') : ''}</div>`;
     };
     const render = () => {
-      out.innerHTML = entries.map(e => e.p !== undefined ? line(e.p, false) : `<div>${esc(e.o) || ' '}</div>`).join('') + line(cur, true);
-      body.scrollTop = body.scrollHeight;
+      out.innerHTML = entries.map(e => e.p !== undefined ? line(e.p, false, e.took) : `<div>${esc(e.o) || ' '}</div>`).join('') + line(cur, true);
+      out.scrollTop = out.scrollHeight;
     };
     const type = async cmd => {
       full = cmd;
@@ -155,15 +228,16 @@
       entries = res === null ? [] : [...entries, ...res.map(o => ({ o }))].slice(-40);
       render();
     };
+    if (calm) entries.push({ p: 'switch usage codex' }, ...runCmd('switch usage codex').map(o => ({ o })));
     const script = ['switch usage codex', 'switch guard --provider codex --min-remaining 10', 'switch status', 'clear'];
     render();
-    whenSeen(el, async () => {
+    if (!calm) whenSeen(el, async () => {
       await sleep(800);
-      for (;;) for (const cmd of script) { await type(cmd); enter(cmd); await sleep(cmd === 'clear' ? 900 : 2400); }
+      for (;;) for (const cmd of script) { await onScreen(el); await type(cmd); enter(cmd); await sleep(cmd === 'clear' ? 900 : 2400); }
     });
   }
   const ALERTS = [
-    ['Almost Out', 'Claude Code · katherine.johnson · Weekly', 'Under 10% usage remaining for this window.'],
+    ['Almost Out', 'Claude Code · ada.lovelace · Weekly', 'Under 10% usage remaining for this window.'],
     ['Cutting It Close', 'Codex CLI · grace.hopper · Weekly', 'Projected to finish close to your limit.'],
     ['Will Run Out', 'Claude Code · ada.lovelace · Session', 'Projected to finish before the limit resets.'],
     ['Available again', 'Codex CLI · linus.torvalds · Weekly', 'This window has reset. You can use this account again.'],
@@ -192,9 +266,10 @@
       put(n, tf, 10 + i, op);
     });
     const column = (top, y0) => { let at = y0; for (let i = top; i >= 0; i--) { ns[i].style.height = h[i] + 'px'; ns[i].classList.remove('under'); put(ns[i], `translateY(${at}px)`, 10 + i); at += h[i] + G; } };
+    if (calm) { whenSeen(el, () => { reset(); gh.classList.add('on'); column(N - 1, 38); }); return; }
     whenSeen(el, async () => {
       for (;;) {
-        reset();
+        await onScreen(el); reset();
         for (let k = 0; k < N; k++) { await sleep(k ? 650 : 600); stack(k, false); }
         await sleep(1300);
         gh.classList.add('on'); column(N - 1, 38); await sleep(3400);
@@ -251,9 +326,10 @@
       await sleep(1050);
     };
     set(0);
-    whenSeen(el, async () => {
+    if (!calm) whenSeen(el, async () => {
       await sleep(600);
       for (;;) {
+        await onScreen(el);
         const next = 1 - cur, home = accs[cur].querySelector('.bk-pin');
         flash(accs[next], 'press', 520); await sleep(380);
         slot.classList.add('out');
@@ -267,19 +343,23 @@
   }
   // Login change on a 608 by 420 stage: ada.lovelace works from 76% to 58% left, Switch makes katherine.johnson
   // the default, and the local Claude Code conversation opens on it.
-  const AUTO = { svc: 'Claude Code', win: 'Session', from: 'ada.lovelace', to: 'katherine.johnson', a: 76, end: 58, b: 65, id: '7c1e9a2f' };
+  const AUTO = { svc: 'Claude Code', win: 'Session', from: 'ada.lovelace', to: 'katherine.johnson', a: 94, end: 76, b: 65, id: '7c1e9a2f' };
   const RESUME = 'Write a short summary of the changes to the sync job for the team.';
   const banner = () => `<div class="as-ban"><img src="assets/icon-256.webp" alt=""><div><div class="al-t"><b>Switch</b><time>now</time></div><p>${AUTO.svc} switched to ${AUTO.to}.</p></div></div>`;
   const emitAuto = d => document.dispatchEvent(new CustomEvent('k-auto', { detail: d }));
   const frames = (alive, ms, on) => new Promise(res => { const t0 = performance.now(); const f = now => { if (!alive()) return res(); const t = Math.min(1, (now - t0) / ms); on(t); if (t < 1) requestAnimationFrame(f); else res(); }; requestAnimationFrame(f); });
   const drain = (alive, ms, on) => { let last = -1; return frames(alive, ms, t => { const v = Math.round(AUTO.a - (AUTO.a - AUTO.end) * (1 - Math.pow(1 - t, 2.2))); if (v !== last) { last = v; on(v); emitAuto({ pct: v }); } }); };
   const count = (alive, from, to, ms, on) => frames(alive, ms, t => on(Math.round(from + (to - from) * (1 - Math.pow(1 - t, 3)))));
-  const typeIn = async (node, s, ms, alive) => { if (!node) return; for (let n = 1; n <= s.length; n++) { if (!alive()) return; node.textContent = s.slice(0, n); await sleep(ms + (s[n - 1] === ' ' ? ms : 0)); } };
+  const typeIn = async (node, s, ms, alive) => { if (!node) return; for (let n = 1; n <= s.length; n++) { if (!alive()) return; node.textContent = s.slice(0, n); await sleep(ms * (0.55 + Math.random() * 0.9) + (s[n - 1] === ' ' ? ms : 0)); } };
   const status = (who, n) => `<div class="as-sl"><span>${who} · ${AUTO.svc}</span><span>${AUTO.win} <b>${n}</b>% left</span></div>`;
-  const OLD = () => `<div class="pl">${PROMPT}<i class="cg">claude</i></div><div class="as-q">&gt; Add retries to the sync job</div><div><i class="as-dot">⏺</i> Update(src/sync.ts)</div><div class="as-dim">  ⎿  Added 12 lines</div><div><i class="as-dot">⏺</i> Bash(npm test)</div><div class="as-dim">  ⎿  PASS src/sync.test.ts (14 tests)</div><div><i class="as-dot">⏺</i> Update(src/retry.ts)</div><div class="as-dim">  ⎿  Added 8 lines</div><div class="as-box"><i>&gt;</i> <span class="as-ph">Try "add a test for retries"</span></div>${status(AUTO.from, `<span class="as-n0">${AUTO.a}</span>`)}`;
-  const NEW = () => `<div class="pl">${PROMPT}<span class="as-cmd"></span><span class="mt-cur as-c1"> </span></div><div class="as-box"><i>&gt;</i> <span class="as-mt"></span><span class="mt-cur as-c2"> </span></div>${status(AUTO.to, AUTO.b)}`;
-  const SCENE = () => `<div class="zc-cam"><div class="zc-wall"></div><div class="mb zc-mb"><i class="mb-apple"></i><b>Terminal</b><span>Shell</span><span>Edit</span><span>View</span><i class="mb-sp"></i><span class="mb-st zc-st"><i class="k-gl" style="--g:url(assets/glyphs/claude.svg)"></i><b><span class="as-n">${AUTO.a}</span>%</b></span>${MB.bat}${MB.wifi}<span class="mb-clock">9:41 AM</span></div>` +
-    `<div class="zc-tm"><div class="mt"><div class="mt-bar"><span class="mt-dots"><i></i><i></i><i></i></span><span class="mt-title">switch — claude — 64×15</span></div><div class="mt-body"><div class="mt-out"><div class="zc-old">${OLD()}</div><div class="zc-new">${NEW()}</div></div></div></div></div>${banner()}</div><i class="zc-flash"></i>`;
+  const step = (call, arg, res) => `<div class="as-tool"><i class="as-dot">●</i> <b>${call}</b>(${arg})\n<i class="as-dim">  <i class="as-el"></i>  ${res}</i></div>`;
+  const input = inner => `<div class="as-box"><i class="as-ch">❯</i> ${inner}</div>`, asked = '<div class="as-q"><i class="as-ch">❯</i> Add retries to the sync job</div>';
+  const EDITS = step('Bash', 'npm test', '14 tests passed') + step('Update', 'src/retry.ts', 'Added 8 lines');
+  const OLD = () => `<div class="pl">${PROMPT()}<i class="cg">claude</i></div>${asked}${step('Update', 'src/sync.ts', 'Added 12 lines')}${EDITS}${input('<span class="mt-cur as-c0"> </span>')}${status(AUTO.from, `<span class="as-n0">${AUTO.a}</span>`)}`;
+  // The shell comes first. Claude Code draws its history, input line and status line only after Return.
+  const NEW = () => `<div class="pl">${PROMPT('48m 12s')}<i class="cg as-cmd"></i><span class="as-arg"></span><span class="mt-cur as-c1"> </span></div><div class="as-app">${asked}${EDITS}${input('<span class="as-mt"></span><span class="mt-cur as-c2"> </span>')}${status(AUTO.to, AUTO.b)}</div>`;
+  const SCENE = () => `<div class="zc-cam"><div class="zc-wall"></div><div class="mb zc-mb"><i class="mb-apple"></i><b>Terminal</b><span>Shell</span><span>Edit</span><span>View</span><i class="mb-sp"></i><span class="mb-st zc-st"><i class="k-gl" style="--g:var(--g-claude)"></i><b><span class="as-n">${AUTO.a}</span>%</b></span>${MB.bat}${MB.wifi}<span class="mb-clock">9:41 AM</span></div>` +
+    `<div class="zc-tm"><div class="mt"><div class="mt-bar"><span class="mt-dots"><i></i><i></i><i></i></span><span class="mt-title">api — claude — 64×17</span></div><div class="mt-body"><div class="mt-out"><div class="zc-old">${OLD()}</div><div class="zc-new">${NEW()}</div></div></div></div></div>${banner()}</div><i class="zc-flash"></i>`;
   async function zoomCuts(el, alive) {
     const q = s => el.querySelector(s), st = el.querySelector('.as-st'), cam = q('.zc-cam'), item = q('.zc-st'), n = q('.zc-st .as-n'), n0 = q('.as-n0');
     const focus = (node, s, ms) => {
@@ -288,7 +368,7 @@
       if (node) { const p = pos(node, cam), tx = Math.min(0, Math.max(W - W * s, W / 2 - s * (p.x + p.w / 2))), ty = Math.min(0, Math.max(H - H * s, H / 2 - s * (p.y + p.h / 2))); tf = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${s})`; }
       cam.style.transitionDuration = ms + 'ms'; cam.style.transform = tf;
     };
-    el.dataset.ph = 'drain'; el.classList.remove('low', 't1', 't2'); q('.as-cmd').textContent = ''; q('.as-mt').textContent = ''; n.textContent = AUTO.a; n0.textContent = AUTO.a;
+    el.dataset.ph = 'drain'; el.classList.remove('low', 't1', 't2'); q('.as-cmd').textContent = ''; q('.as-arg').textContent = ''; q('.as-mt').textContent = ''; n.textContent = AUTO.a; n0.textContent = AUTO.a;
     focus(item, 3.2, 0); emitAuto({ phase: 'reset', pct: AUTO.a });
     await sleep(900); if (!alive()) return;
     await drain(alive, 3200, v => { n.textContent = v; n0.textContent = v; el.classList.toggle('low', v <= 10); }); if (!alive()) return;
@@ -297,8 +377,8 @@
     await sleep(450); el.classList.remove('low');
     await count(alive, AUTO.end, AUTO.b, 700, v => { n.textContent = v; }); await sleep(1500); if (!alive()) return;
     el.dataset.ph = 'resume'; focus(q('.zc-tm'), 1.3, 900); await sleep(1000); if (!alive()) return;
-    el.classList.add('t1'); await typeIn(q('.as-cmd'), `claude --resume ${AUTO.id}`, 40, alive);
-    await sleep(350); if (!alive()) return; el.classList.add('t2'); await typeIn(q('.as-mt'), RESUME, 12, alive);
+    el.classList.add('t1'); await sleep(420); await typeIn(q('.as-cmd'), 'claude', 60, alive); await typeIn(q('.as-arg'), ` --resume ${AUTO.id}`, 38, alive);
+    await sleep(420); if (!alive()) return; el.classList.add('t2'); await sleep(620); await typeIn(q('.as-mt'), RESUME, 20, alive);
     await sleep(1600); if (!alive()) return;
     q('.zc-flash').animate([{ opacity: 0 }, { opacity: 1, offset: 0.35 }, { opacity: 0 }], { duration: 560, easing: 'ease-out' }); await sleep(200);
   }
@@ -311,7 +391,7 @@
     };
     el.className = 'as as-zc'; el.dataset.ph = 'drain'; el.innerHTML = `<div class="as-st">${SCENE()}</div>`; fit();
     new ResizeObserver(fit).observe(tile);
-    whenSeen(el, async () => { const alive = () => true; await sleep(60); for (;;) await zoomCuts(el, alive); });
+    if (calm) el.querySelectorAll('.as-n, .as-n0').forEach(n => { n.textContent = AUTO.end; }); else whenSeen(el, async () => { const alive = () => true; await sleep(60); for (;;) { await onScreen(el); await zoomCuts(el, alive); } });
   }
   // The tools wall: four rows drift in opposite directions. The second copy of each row only closes the loop.
   function initWall(el) {
@@ -327,7 +407,7 @@
     const els = [...document.querySelectorAll('[data-fit]')];
     const run = () => els.forEach(el => {
       const pw = el.parentElement.clientWidth, w = parseFloat(getComputedStyle(el).getPropertyValue('--fit')) || +el.dataset.fit;
-      if (pw && w) el.style.zoom = Math.min(1, pw / w).toFixed(4);
+      if (pw && w) el.style.zoom = Math.min(parseFloat(getComputedStyle(el).getPropertyValue('--max')) || 1, pw / w).toFixed(4);
     });
     addEventListener('resize', run); run();
   }
@@ -376,7 +456,8 @@
       });
     };
     tg.forEach(t => t.addEventListener('click', e => { e.stopPropagation(); auto = false; set(!on); }));
-    whenSeen(tg[0], () => { const loop = () => { if (!auto) return; set(!on); setTimeout(loop, 2800); }; setTimeout(loop, 1200); });
+    if (calm) return;
+    whenSeen(tg[0], () => { const loop = async () => { await onScreen(tg[0]); if (!auto) return; set(!on); setTimeout(loop, 2800); }; setTimeout(loop, 1200); });
   }
   // Hero desktop: the pointer opens the popover from the status item, expands an account, and clicks Switch.
   // The popover only fades, like the real one, so its text never scales or moves.
@@ -390,29 +471,25 @@
     const moveTo = async (p, ms) => { cur.style.transitionDuration = ms + 'ms'; cur.style.transform = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`; await sleep(ms + 60); };
     const click = async () => { cur.classList.add('down'); await sleep(130); cur.classList.remove('down'); await sleep(70); };
     const rest = () => ({ x: el.clientWidth * 0.9, y: el.clientHeight * 0.86 });
-    let run = 0;
-    async function loop(id) {
-      const alive = () => id === run;
-      placePop(); open(false);
+    async function loop() {
       const r0 = rest(); cur.style.transitionDuration = '0ms'; cur.style.transform = `translate(${Math.round(r0.x)}px, ${Math.round(r0.y)}px)`;
-      await sleep(900);
-      for (let k = 0; alive(); k++) {
-        const si = k % 2, ai = 1 - state[si];
-        const s = rel(st); await moveTo({ x: s.x + s.w / 2 - 4, y: s.y + s.h / 2 - 2 }, 1000); if (!alive()) return;
-        await click(); placePop(); open(true); await sleep(650); if (!alive()) return;
-        const row = kp.querySelector(`.kp-row[data-si="${si}"][data-ai="${ai}"]`);
+      await sleep(2200);
+      for (let k = 0; ; k++) {
+        await onScreen(el);
+        const si = k % 2, ai = 1 - state[si], row = kp.querySelector(`.kp-row[data-si="${si}"][data-ai="${ai}"]`);
         let r = rel(row.querySelector('.kp-email'));
-        await moveTo({ x: r.x + Math.min(r.w, 160) * 0.55, y: r.y + r.h / 2 + 1 }, 820); hover(row); await sleep(320); if (!alive()) return;
-        await click(); kp.kp.expand(row, true); await sleep(560); if (!alive()) return;
+        await moveTo({ x: r.x + Math.min(r.w, 160) * 0.55, y: r.y + r.h / 2 + 1 }, 1000); hover(row); await sleep(320);
+        await click(); kp.kp.expand(row, true); await sleep(560);
         const btn = row.querySelector('.kp-sw'); r = rel(btn);
-        await moveTo({ x: r.x + r.w / 2 - 2, y: r.y + r.h / 2 - 1 }, 560); btn.classList.add('hov'); await sleep(280); if (!alive()) return;
+        await moveTo({ x: r.x + r.w / 2 - 2, y: r.y + r.h / 2 - 1 }, 560); btn.classList.add('hov'); await sleep(280);
         btn.classList.add('down'); await click(); btn.classList.remove('down', 'hov');
-        await kp.kp.doSwitch(row); await sleep(1400); if (!alive()) return;
-        await moveTo(rest(), 950); hover(null); await click(); open(false); await sleep(1600);
+        await kp.kp.doSwitch(row); await sleep(1500);
+        hover(null); kp.kp.expand(null, false); await moveTo(rest(), 950); await sleep(2400);
       }
     }
     addEventListener('resize', placePop);
-    whenSeen(el, () => { run++; loop(run); });
+    placePop(); open(true); document.fonts?.ready.then(placePop);
+    if (calm) cur.style.display = 'none'; else whenSeen(el, loop);
   }
   function place(el) {
     el.querySelectorAll('.kp-row').forEach(r => r.classList.toggle('on', state[+r.dataset.si] === +r.dataset.ai));
@@ -455,7 +532,7 @@
     el.classList.add('k-status');
     const gl = el.dataset.status === 'glyph';
     el.classList.toggle('glyph', gl);
-    el.innerHTML = DATA.map((s, si) => (gl ? `<i class="k-gl" style="--g:url(assets/glyphs/${s.icon === 'openai' ? 'openai' : 'claude'}.svg)"></i>` : `<img src="assets/tools/${s.icon}.webp" alt="">`) + `<b>${s.accounts[state[si]].windows[0][1]}%</b>`).join('');
+    el.innerHTML = DATA.map((s, si) => (gl ? `<i class="k-gl" style="--g:var(--g-${s.icon === 'openai' ? 'openai' : 'claude'})"></i>` : `<img src="assets/tools/${s.icon}.webp" alt="">`) + `<b>${s.accounts[state[si]].windows[0][1]}%</b>`).join('');
   }
   const K = window.K = {
     data: DATA, state, status: fillStatus, MB,
@@ -476,7 +553,6 @@
     initFit();
     document.querySelectorAll('[data-pop]').forEach(initPop);
     document.querySelectorAll('[data-mbar]').forEach(initMbar);
-    document.querySelectorAll('[data-mbz]').forEach(el => { el.classList.add('mbz'); el.setAttribute('aria-hidden', 'true'); el.innerHTML = `<i class="mbz-x">${MB.bt}</i><i class="mbz-x">${MB.spk}</i><span data-status="glyph"></span><i class="mbz-x">${MB.bat}</i><i class="mbz-x">${MB.wifi}</i>`; });
     document.querySelectorAll('[data-status]').forEach(fillStatus);
     document.querySelectorAll('[data-tiles]').forEach(el => {
       el.classList.add('k-tiles');
@@ -488,7 +564,7 @@
       const n = +el.dataset.count; el.textContent = '0';
       whenSeen(el, () => { const t0 = performance.now(); const f = now => { const t = Math.min(1, (now - t0) / 1400); el.textContent = Math.round(n * (1 - Math.pow(1 - t, 4))); if (t < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); });
     });
-    document.querySelectorAll('[data-reveal]').forEach(el => { const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { el.classList.add('in'); io.disconnect(); } }, { threshold: 0.12 }); io.observe(el); });
+    document.querySelectorAll('[data-reveal]').forEach(el => { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { el.classList.add('in'); io.disconnect(); } }, { threshold: 0.12 }); io.observe(el); }); // some: two reports can arrive together, the old one first
     document.querySelectorAll('[data-macterm]').forEach(initMacTerm);
     document.querySelectorAll('[data-alerts]').forEach(initAlerts);
     document.querySelectorAll('[data-ring]').forEach(initRing);

@@ -1,0 +1,8 @@
+/* The page scroll bar: the native one is hidden and takes no room. A thin knob with no track floats at the right edge (sbar.js),
+   shows while the page scrolls or the pointer is on it, and fades out 1.8 s later. */
+html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; }
+.sbar { position: fixed; z-index: 940; top: 0; right: 0; bottom: 0; width: 14px; touch-action: none; }
+.sbar i { position: absolute; top: 0; right: 3px; width: 5px; min-height: 48px; border-radius: 3px; background: rgb(17 17 17 / .4); opacity: 0; transition: opacity .3s ease, background-color .2s; }
+.sbar.on i { opacity: 1; transition-duration: .15s, .2s; } .sbar:hover i, .sbar.drag i { background: rgb(17 17 17 / .55); }
+.sbar[hidden] { display: none; }
+@media (hover: none) { .sbar { pointer-events: none; } } /* a finger scrolls the page itself, also at its right edge */

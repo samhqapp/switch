@@ -91,12 +91,22 @@ h1, h2, h3, p { margin: 0; }
 [data-reveal] .k-tiles li { opacity: 0; transform: scale(.6) translateY(10px); }
 [data-reveal].in .k-tiles li { opacity: 1; transform: none; transition: opacity .4s, transform .7s var(--spring); transition-delay: calc(var(--i) * 22ms + .25s); }
 @media (prefers-reduced-motion: reduce) { [data-reveal] { transform: none; } }
-.k-marq { overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
-.k-marq-in { display: flex; gap: 18px; width: max-content; animation: k-marq 44s linear infinite; }
-.k-marq:hover .k-marq-in { animation-play-state: paused; }
-.k-marq img { width: var(--m, 44px); height: var(--m, 44px); flex: none; }
-@keyframes k-marq { to { transform: translateX(calc(-50% - 9px)); } }
+.k-marq { overflow: hidden; margin-block: -12px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+.k-marq-in { display: flex; width: max-content; animation: k-marq 44s linear infinite; }
+.k-marq:is(:hover, .hold) .k-marq-in { animation-play-state: paused; }
+.k-marq a { flex: none; padding: 12px 9px; } .k-marq a:focus-visible { background: none; }
+.k-marq img { display: block; width: var(--m, 44px); height: var(--m, 44px); flex: none; }
+@keyframes k-marq { to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .k-marq-in { animation: none; } }
+/* The label of a strip icon. ::before fills the space down to the icon, so the pointer can move onto the label. */
+.mq-tip { --y: calc(-100% - 10px); --lift: 8px; position: fixed; z-index: 940; left: 0; top: 0; display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 6px; padding: 9px 14px 10px; border-radius: 12px; background: #1D1D1F; color: #fff; text-decoration: none; white-space: nowrap; box-shadow: 0 12px 28px -10px rgba(0, 0, 0, .4); opacity: 0; visibility: hidden; translate: -50% calc(var(--y) + var(--lift)); scale: .96; transform-origin: calc(50% + var(--ax, 0px)) 100%; transition: opacity .16s, translate .36s var(--spring), scale .36s var(--spring), left .3s var(--ease), visibility 0s .16s; }
+.mq-tip.on { --lift: 0px; opacity: 1; visibility: visible; scale: 1; transition-delay: 0s; }
+.mq-tip.below { --y: 10px; transform-origin: calc(50% + var(--ax, 0px)) 0; } .mq-tip.below:not(.on) { --lift: -8px; }
+.mq-tip b { font-size: 14px; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; } .mq-tip svg { width: 11px; height: 11px; rotate: -45deg; opacity: .6; transition: opacity .15s; } .mq-tip:hover svg { opacity: 1; }
+.mq-tip span { grid-column: 1 / -1; font-size: 13px; line-height: 1.35; color: #B4B4BA; }
+.mq-tip::before { content: ""; position: absolute; inset: auto 0 -12px; height: 12px; } .mq-tip.below::before { inset: -12px 0 auto; }
+.mq-tip::after { content: ""; position: absolute; left: calc(50% + var(--ax, 0px)); bottom: -4px; width: 10px; height: 10px; margin-left: -5px; border-radius: 2px; background: inherit; rotate: 45deg; } .mq-tip.below::after { bottom: auto; top: -4px; }
+@media (prefers-reduced-motion: reduce) { .mq-tip { transition: none; } }
 :root { interpolate-size: allow-keywords; }
 details.faq::details-content { block-size: 0; overflow: hidden; transition: block-size .45s var(--ease), content-visibility .45s allow-discrete; }
 details.faq[open]::details-content { block-size: auto; }
@@ -120,29 +130,34 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .brew .k-copy svg { width: 13px; height: 13px; }
 @media (max-width: 420px) { .brew code { font-size: 11px; } }
 
-/* macOS Terminal with the Ayu Dark profile. The title bar, cursor, suggestion and box
-   colors are mixed from the profile's background and text. The prompt is agnoster: --s1 is the directory
-   segment, --s2 the git segment. */
-.mt { --bg: #0B0E14; --fg: #BFBDB6; --cg: #AAD94C; --cr: #F07178; --s1: #59C2FF; --s1f: #0B0E14; --s2: #AAD94C; --s2f: #0B0E14; --dim: #565B66;
+@font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/JetBrainsMono.woff2") format("woff2"); font-weight: 100 800; font-display: block; }
+
+/* macOS Terminal with the Ayu Dark profile and a Spaceship prompt. The title bar, cursor, suggestion and box
+   colors are mixed from the profile's background and text; --cg to --cc are the profile's own ANSI colors. */
+.mt { --bg: #0B0E14; --fg: #BFBDB6; --cg: #AAD94C; --cr: #F07178; --cy: #FFB454; --cm: #D2A6FF; --cc: #95E6CB; --dim: #7A808C;
   --bar: color-mix(in srgb, var(--bg), #fff 12%); --bar-ink: color-mix(in srgb, var(--fg) 70%, var(--bg)); --bar-line: rgba(0, 0, 0, .5);
-  --cur: color-mix(in srgb, var(--fg) 72%, var(--bg)); --sug: color-mix(in srgb, var(--fg) 36%, var(--bg)); --box: color-mix(in srgb, var(--fg) 26%, var(--bg)); --mt-lh: 15px;
-  --we: 24.46px; width: calc(90ch + 14px); max-width: 100%; overflow: hidden; background: var(--bg); color: var(--fg); text-align: left; font: 12px/var(--mt-lh) "SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace; letter-spacing: 0; cursor: default; user-select: none; transition: background-color .4s, color .4s; }
+  --cur: color-mix(in srgb, var(--fg) 72%, var(--bg)); --sug: color-mix(in srgb, var(--fg) 36%, var(--bg)); --box: color-mix(in srgb, var(--fg) 26%, var(--bg)); --mt-lh: 17px;
+  --we: 24.46px; width: calc(90ch + 20px); max-width: 100%; overflow: hidden; background: var(--bg); color: var(--fg); text-align: left; font: 12px/var(--mt-lh) "JetBrains Mono", "SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace; letter-spacing: 0;
+  font-feature-settings: "liga" 0, "calt" 0, "zero" 1; font-variant-numeric: tabular-nums; font-optical-sizing: auto; -webkit-font-smoothing: subpixel-antialiased; -moz-osx-font-smoothing: auto; text-rendering: geometricPrecision; cursor: default; user-select: none; transition: background-color .4s, color .4s; }
 .mt-bar { position: relative; height: 28px; display: flex; align-items: center; justify-content: center; background: var(--bar); box-shadow: inset 0 -1px 0 var(--bar-line); font: 600 13px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: var(--bar-ink); letter-spacing: -.01em; transition: background-color .4s; }
 .mt-dots { position: absolute; left: 9px; top: 8px; display: flex; gap: 8px; }
 .mt-dots i { width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .18); }
 .mt-dots i:nth-child(2) { background: #FEBC2E; } .mt-dots i:nth-child(3) { background: #28C840; }
-.mt-body { height: calc(22 * var(--mt-lh) + 6px); overflow: hidden; padding: 2px 6px 4px; }
+.mt-body { height: calc(22 * var(--mt-lh) + 14px); overflow: hidden; padding: 6px 10px 8px; }
 .mt-out > div { white-space: pre-wrap; word-break: break-all; min-height: var(--mt-lh); }
+.mt-out { height: 100%; overflow: hidden; } /* whole rows only: the padding around them never shows half a line */
 .mt-out i { font-style: normal; }
 .mt-cur { display: inline-block; width: 1ch; background: var(--cur); }
 .mt .sug { color: var(--sug); }
 .mt .cg { color: var(--cg); } .mt .cr { color: var(--cr); }
-.mt .ag { display: inline-block; position: relative; padding-right: .2ch; }
-.mt .a2 { background: var(--s1); color: var(--s1f); } .mt .a3 { background: var(--s2); color: var(--s2f); padding-left: 1.2ch; }
-.mt .a2::after, .mt .a3::after { content: ""; position: absolute; right: -1ch; top: 0; z-index: 1; width: 1ch; height: 100%; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.mt .a2::after { background: var(--s1); } .mt .a3::after { background: var(--s2); }
-.mt .a4 { display: inline-block; width: 1ch; }
-.mt .br { display: inline-block; width: 1ch; height: 1em; margin-right: .35ch; vertical-align: -.15em; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm0 2.122a2.25 2.25 0 1 0-1.5 0v.878A2.25 2.25 0 0 0 5.75 8.5h1.5v2.128a2.251 2.251 0 1 0 1.5 0V8.5h1.5a2.25 2.25 0 0 0 2.25-2.25v-.878a2.25 2.25 0 1 0-1.5 0v.878a.75.75 0 0 1-.75.75h-4.5A.75.75 0 0 1 5 6.25v-.878Zm3.75 7.378a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm3-8.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm0 2.122a2.25 2.25 0 1 0-1.5 0v.878A2.25 2.25 0 0 0 5.75 8.5h1.5v2.128a2.251 2.251 0 1 0 1.5 0V8.5h1.5a2.25 2.25 0 0 0 2.25-2.25v-.878a2.25 2.25 0 1 0-1.5 0v.878a.75.75 0 0 1-.75.75h-4.5A.75.75 0 0 1 5 6.25v-.878Zm3.75 7.378a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm3-8.75a.75.75 0 1 1 0-1.5.75.75 0 0 1 0 1.5Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+/* Spaceship: an empty line, one line of context, then the symbol with the command */
+.mt .sp { display: block; padding-top: var(--mt-lh); }
+.mt .pl:first-child > .sp { padding-top: 0; }
+.mt :is(.s-dir, .s-git, .s-node, .s-took, .s-char) { font-weight: 700; }
+.mt .s-dir { color: var(--cc); } .mt .s-git, .mt .s-char { color: var(--cm); } .mt .s-node { color: var(--cg); } .mt .s-took { color: var(--cy); }
+/* JetBrains Mono draws this sign very small, so it comes from the system mono font, in a cell of the same width */
+.mt :is(.s-char, .as-ch) { display: inline-block; width: 1ch; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.mt .s-hex { display: inline-block; width: 1ch; height: 1.15ch; vertical-align: -.02em; background: currentColor; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
 
 /* Backup: avatars stand for logins. The ~/.codex login flies back to its account, then the next one flies in. */
 .bk { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 200px minmax(0, 1fr); align-items: center; width: 100%; font-size: 13px; color: #1D1D1F; }
@@ -261,16 +276,18 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .as-ban p { margin: 1px 0 0; color: #3C3C43; }
 .as-zc[data-ph="switch"] .as-ban { transform: none; }
 .as .mt-cur { display: none; }
-.as.t1:not(.t2) .as-c1, .as.t2 .as-c2 { display: inline-block; animation: k-blink 1s steps(1) infinite; }
-.as-dot { color: var(--cg); } .as-dim, .as-q { color: var(--dim); }
-.as-q { margin: 4px 0; padding-left: 8px; box-shadow: inset 2px 0 var(--box); }
-/* Claude Code's prompt box and the status line under it */
-.as-box { margin-top: auto; padding: 3px 8px; border: 1px solid var(--box); border-radius: 5px; }
+.as .as-c0, .as.t1:not(.t2) .as-c1, .as.t2 .as-c2 { display: inline-block; animation: k-blink 1.06s steps(1) infinite; }
+.as-dot { color: var(--cg); } .as-dim { color: var(--dim); } .as-tool b { color: #E6E1CF; font-weight: 700; }
+/* Your own message has a full-width band, as in Claude Code */
+.as-q { margin-top: var(--mt-lh); background: color-mix(in srgb, var(--bg), #fff 10%); color: #E6E1CF; }
+.as-tool { margin-top: calc(var(--mt-lh) / 2); }
+/* The corner that ties a result to its tool call. Few fonts carry that sign, so it is drawn. */
+.as-el { display: inline-block; width: 1ch; height: 1em; vertical-align: -.02em; background: linear-gradient(currentColor, currentColor) 50% 0 / 1px 62% no-repeat, linear-gradient(currentColor, currentColor) 100% 62% / 50% 1px no-repeat; }
+/* Claude Code's input line between two rules, and the status line under it */
+.as-box { margin-top: auto; padding: 2px 0 2px 2ch; text-indent: -2ch; word-break: normal; box-shadow: inset 0 1px var(--box), inset 0 -1px var(--box); } .as-box > * { text-indent: 0; }
 .as-box > i { color: var(--dim); }
-.as-ph { color: var(--sug); }
-.as.t2 .as-ph { display: none; }
-.as-sl { display: flex; justify-content: space-between; gap: 2ch; padding: 3px 1ch 0; color: var(--dim); }
-.as-sl > span:first-child::before { content: "● "; color: #D97757; }
+.as-app { display: none; flex: 1; flex-direction: column; min-height: 0; } .as.t2 .as-app { display: flex; }
+.as-sl { display: flex; justify-content: space-between; gap: 2ch; padding: 3px 0 0 2ch; color: var(--dim); }
 .as-zc.low .as-sl b { color: var(--cr); } .as-sl b { font-weight: inherit; }
 .as-zc { background: #E9CDBD; }
 .zc-cam { position: absolute; inset: 0; transform-origin: 0 0; transition: transform .9s cubic-bezier(.76, 0, .24, 1); }
@@ -280,11 +297,12 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .as-zc.low .zc-st b { color: #E5484D; }
 .zc-st.shake { animation: zcshake .5s; }
 @keyframes zcshake { 20%, 60% { translate: -1.5px 0; } 40%, 80% { translate: 1.5px 0; } }
-.zc-tm { position: absolute; left: 50%; top: 50%; width: 440px; margin: -112px 0 0 -220px; }
+.zc-tm { position: absolute; left: 50%; top: 50%; width: 442px; margin: -112px 0 0 -221px; }
 /* A plain radius and box shadow: the corner mask and its drop shadow left seams while the camera scales. */
-.zc-tm .mt { width: 100%; --mt-lh: 14px; font-size: 10.5px; border-radius: 9px; corner-shape: round; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .55), 0 22px 44px -18px rgba(70, 25, 0, .5); }
-.zc-tm .mt-body { height: calc(15 * var(--mt-lh) + 6px); padding-bottom: 6px; }
+.zc-tm .mt { width: 100%; --mt-lh: 15px; font-size: 11px; border-radius: 9px; corner-shape: round; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .55), 0 22px 44px -18px rgba(70, 25, 0, .5); }
+.zc-tm .mt-body { height: calc(17 * var(--mt-lh) + 14px); padding: 6px 9px 8px; }
 .zc-tm .mt-out, .zc-old, .zc-new { height: 100%; display: flex; flex-direction: column; }
+.zc-tm .mt-out { overflow: visible; }
 .zc-new, .as-zc[data-ph="resume"] .zc-old { display: none; }
 .as-zc[data-ph="resume"] .zc-new { display: flex; }
 .zc-flash { position: absolute; inset: 0; z-index: 9; background: #fff; opacity: 0; pointer-events: none; }
