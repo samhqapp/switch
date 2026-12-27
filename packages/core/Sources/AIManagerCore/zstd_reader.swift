@@ -1,4 +1,4 @@
-import CZstd
+import libzstd
 import Foundation
 
 /// Decode a complete sequence of frames. Never allocate the size advertised by the file.

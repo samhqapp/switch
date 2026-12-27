@@ -1,5 +1,5 @@
 import CSQLite
-import CZstd
+import libzstd
 import Foundation
 import XCTest
 @testable import AIManagerCore

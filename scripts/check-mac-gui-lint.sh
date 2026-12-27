@@ -76,23 +76,8 @@ fi
 node "$repo_root/packages/mac-gui/ui-lint/mirror.mjs" "$AI_MANAGER_BUILD_PATH/ui-lint-self-check/GOOD.json"
 printf '%s\n' 'SELF_CHECK_PASS: BAD catches inset mismatch; UNEVEN catches card padding; GUTTER catches a fill under the scroll bar; GOOD passes.'
 
-products="$AI_MANAGER_BUILD_PATH/ui-lint-core"
-mkdir -p "$products"
-core_sources=()
-while IFS= read -r source; do core_sources+=("$source"); done < <(rg --files "$repo_root/packages/core/Sources/AIManagerCore" -g '*.swift' | sort)
-# Compile Core directly, like the existing swiftc harnesses.
-swiftc -disable-sandbox -parse-as-library -emit-library -static -emit-module -module-name AIManagerCore \
-  -target "$(uname -m)-apple-macos14.0" -lsqlite3 \
-  -I "$repo_root/packages/core/Sources/c_zstd" \
-  -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
-  "${core_sources[@]}" -emit-module-path "$products/AIManagerCore.swiftmodule" -o "$products/libAIManagerCore.a"
-model_sources=()
-while IFS= read -r source; do model_sources+=("$source"); done < <(rg --files "$repo_root/packages/app-model/Sources/SwitchAppModel" -g '*.swift' | sort)
-swiftc -disable-sandbox -parse-as-library -emit-library -static -emit-module -module-name SwitchAppModel \
-  -I "$repo_root/packages/core/Sources/c_zstd" \
-  -target "$(uname -m)-apple-macos14.0" -I "$products" \
-  -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
-  "${model_sources[@]}" -emit-module-path "$products/SwitchAppModel.swiftmodule" -o "$products/libSwitchAppModel.a"
+build_path="$AI_MANAGER_BUILD_PATH"
+source "$repo_root/scripts/mac_gui_model.sh"
 sources=()
 for source in "$repo_root"/packages/mac-gui/Sources/AIManagerMacGUI/*.swift; do
   # CrashReports.swift (IndieCrumb), Permissions.swift (SamPermissions) and Updates.swift (Sparkle) are called only from AIManagerApp.swift.
@@ -101,9 +86,7 @@ for source in "$repo_root"/packages/mac-gui/Sources/AIManagerMacGUI/*.swift; do
     *) sources+=("$source") ;;
   esac
 done
-flags+=(-I "$products" -L "$products" -lAIManagerCore -lSwitchAppModel -lsqlite3
-  -I "$repo_root/packages/core/Sources/c_zstd" /opt/homebrew/opt/zstd/lib/libzstd.a
-  -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap")
+flags+=("${model_flags[@]}")
 
 run_root="$AI_MANAGER_BUILD_PATH/ui-lint-run"
 mkdir -p "$run_root/home" "$run_root/codex" "$run_root/claude" "$run_root/grok" "$run_root/manager" "$run_root/tmp" "$run_root/artifacts"

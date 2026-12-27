@@ -10,6 +10,7 @@ on:
       - packages/**
       - packaging/**
       - scripts/build-native.sh
+      - scripts/check_macos_target.sh
       - scripts/check-native.sh
       - scripts/check-source-rules.sh
       - scripts/check-mac-gui-demo.sh
@@ -17,6 +18,7 @@ on:
       - scripts/check-mac-gui-production.sh
       - scripts/check-mac-gui-single-instance.sh
       - scripts/build-mac-gui-acceptance.sh
+      - scripts/mac_gui_model.sh
       - .github/workflows/native-ci.yml
       - .gitignore
       - README.md
@@ -44,9 +46,6 @@ jobs:
           xcode-select --print-path
           xcodebuild -version
           swift --version
-
-      - name: Ensure the static Zstandard library is available
-        run: test -f /opt/homebrew/opt/zstd/lib/libzstd.a || brew install zstd
 
       - name: Validate package and run core tests
         run: scripts/check-native.sh

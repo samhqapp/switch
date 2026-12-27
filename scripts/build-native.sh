@@ -65,6 +65,13 @@ swift_build --product ai-manager
 
 bin_path="$(swift_build --show-bin-path)"
 
+# Swift Build combines the C objects. Older SwiftPM keeps one per source file.
+zstd_objects=("$bin_path/libzstd.o")
+if [[ -d "$bin_path/libzstd.build" ]]; then
+  zstd_objects=("$bin_path"/libzstd.build/*/*.o)
+fi
+bash "$repo_root/scripts/check_macos_target.sh" "$bin_path/AIManager" "$bin_path/ai-manager" "${zstd_objects[@]}"
+
 artifact_path="$build_path/artifacts"
 package_path="$build_path/package"
 app_path="$package_path/Switch.app"
