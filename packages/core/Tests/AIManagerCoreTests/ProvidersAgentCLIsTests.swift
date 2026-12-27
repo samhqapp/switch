@@ -316,6 +316,15 @@ final class ProvidersAgentCLIsTests: XCTestCase {
         XCTAssertThrowsError(try OpenCodeGoUsage.map(json(#"{"usage":{}}"#)))
     }
 
+    func testOpenCodeGoInvalidPercentagesAreUnavailableUnlessRateLimited() throws {
+        let usage = try OpenCodeGoUsage.map(json("""
+        {"usage":{"rolling":{"percent":-1},"weekly":{"percent":"Infinity"},
+                  "monthly":{"status":"rate-limited","percent":"Infinity"}}}
+        """))
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [nil, nil, 100])
+        XCTAssertEqual(usage.windows[0].detail, "Unavailable")
+    }
+
     func testOpenCodeGoErrorResponses() throws {
         func reply(_ status: Int, _ body: String, _ headers: [String: String] = [:]) -> HTTPResponse {
             HTTPResponse(status: status, data: Data(body.utf8), headers: headers)
