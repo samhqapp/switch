@@ -40,6 +40,30 @@ final class AutoSwitchDecisionTests: XCTestCase {
         XCTAssertEqual(AutoSwitch.decide(order: order(25, 1, 1), defaultID: b, threshold: 1), .switchTo(a))
     }
 
+    func testMonthlyLimitTriggersSwitchAndDisqualifiesDestination() {
+        let windows = [
+            UsageWindow(id: "session", title: "Session", usedPercent: 10),
+            UsageWindow(id: "weekly", title: "Weekly", usedPercent: 20),
+            UsageWindow(id: "monthly", title: "Monthly", usedPercent: 100),
+        ]
+        let left = AutoSwitch.leftPercent(of: windows)
+        XCTAssertEqual(left, 0)
+        XCTAssertEqual(AutoSwitch.decide(order: order(left, 50, nil), defaultID: a, threshold: 1), .switchTo(b))
+        XCTAssertEqual(AutoSwitch.decide(order: order(0, left, 50), defaultID: a, threshold: 1), .switchTo(c))
+    }
+
+    func testMonthlyLimitRespectsResetAndMissingFigures() {
+        let now = Date(timeIntervalSince1970: 1000)
+        let session = UsageWindow(id: "session", title: "Session", usedPercent: 10)
+        var monthly = UsageWindow(id: "monthly", title: "Monthly", usedPercent: 99, resetsAt: now)
+        XCTAssertEqual(AutoSwitch.leftPercent(of: [monthly, session], now: now.addingTimeInterval(-1)), 1)
+        XCTAssertEqual(AutoSwitch.leftPercent(of: [monthly, session], now: now), 90)
+        let unreadable = UsageWindow(id: "weekly", title: "Weekly", usedPercent: nil)
+        XCTAssertNil(AutoSwitch.leftPercent(of: [unreadable, monthly], now: now))
+        monthly.usedPercent = nil
+        XCTAssertEqual(AutoSwitch.leftPercent(of: [monthly, session], now: now), 90)
+    }
+
     func testPercentLeftIsTheLowerOfSessionAndWeekly() {
         let windows = [
             UsageWindow(id: "session", title: "Session", usedPercent: 40),
