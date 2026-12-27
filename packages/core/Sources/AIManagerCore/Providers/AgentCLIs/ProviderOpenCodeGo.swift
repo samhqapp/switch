@@ -277,7 +277,8 @@ enum OpenCodeGoUsage {
             // A used-up limit says so in `status`; the rounded percent can still read lower.
             let limited = entry["status"].string == "rate-limited"
             let reset = entry["resetsAt"].date
-            guard let percent = limited ? max(100, entry["percent"].double ?? 100) : entry["percent"].double else {
+            let reported = entry["percent"].double.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            guard let percent = limited ? max(100, reported ?? 100) : reported else {
                 // Keep the unreadable meter in place, so no reader takes the next one for it.
                 windows.append(UsageWindow(id: id, title: title, usedPercent: nil, resetsAt: reset, windowMinutes: minutes,
                                            detail: "Unavailable"))

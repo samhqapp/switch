@@ -159,7 +159,7 @@ Hide email addresses or use Privacy mode for stable account aliases. Switch does
 
 <br>
 
-On Apple silicon, install the Zstandard library with `brew install zstd` before building. The packaged app and CLI include the decoder.
+Swift Package Manager builds Zstandard from source. The packaged app and CLI include the decoder.
 
 From the repository root, run `make tui` to open the terminal interface, `scripts/check-native.sh` to run native checks, or `scripts/build-native.sh` to package the Mac app and CLI.
 

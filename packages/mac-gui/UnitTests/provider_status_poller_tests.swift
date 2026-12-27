@@ -38,6 +38,27 @@ final class ProviderStatusPollerTests: XCTestCase {
         XCTAssertEqual(after, before + before)
     }
 
+    func testDisablingStatusChecksStopsQueuedRequests() async {
+        let requests = Requests()
+        let started = expectation(description: "First batch started")
+        let gate = AsyncStream<Void>.makeStream()
+        let release = Task { for await _ in gate.stream {} }
+        let poller = ProviderStatusPoller { id, _ in
+            if await requests.get(id.rawValue) != nil { started.fulfill() }
+            await release.value
+            return ProviderIncident(indicator: .minor)
+        }
+        let ids: [ProviderID] = [.codex, .geminiCLI, .claudeCode, .init(rawValue: "cursor"), .init(rawValue: "copilot")]
+        let batch = Task { await poller.poll(ids, enabled: true) }
+        await fulfillment(of: [started], timeout: 5)
+        _ = await poller.poll(ids, enabled: false)
+        gate.continuation.finish()
+        let results = await batch.value
+        let count = await requests.urls.count
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertEqual(count, ProviderStatusPoller.maxConcurrent)
+    }
+
     func testOpenAIAndCodexShareOneSource() {
         let codex = ProviderStatusFetcher.feed(.codex, statusPage: nil)
         XCTAssertEqual(codex, .incidentIO)

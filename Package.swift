@@ -7,7 +7,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "AIManagerCore", targets: ["AIManagerCore"]),
-        .library(name: "SwitchAppModel", targets: ["SwitchAppModel"]),
+        .library(name: "SwitchAppModel", type: .static, targets: ["SwitchAppModel"]),
         .executable(name: "ai-manager", targets: ["AIManagerTUI"]),
         .executable(name: "AIManager", targets: ["AIManagerMacGUI"]),
     ],
@@ -18,16 +18,14 @@ let package = Package(
         ),
         .package(url: "https://github.com/samhqapp/sam-permissions.git", exact: "0.3.6"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
+        .package(url: "https://github.com/facebook/zstd.git", exact: "1.5.7"),
     ],
     targets: [
         .systemLibrary(name: "CSQLite", path: "packages/core/Sources/CSQLite"),
-        .systemLibrary(name: "CZstd", path: "packages/core/Sources/c_zstd", providers: [.brew(["zstd"])]),
         .target(
             name: "AIManagerCore",
-            dependencies: ["CSQLite", "CZstd"],
-            path: "packages/core/Sources/AIManagerCore",
-            // Ship a self-contained app and CLI without a runtime dependency on Homebrew.
-            linkerSettings: [.unsafeFlags(["/opt/homebrew/opt/zstd/lib/libzstd.a"])]
+            dependencies: ["CSQLite", .product(name: "libzstd", package: "zstd")],
+            path: "packages/core/Sources/AIManagerCore"
         ),
         .target(
             name: "SwitchAppModel",
@@ -55,7 +53,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AIManagerCoreTests",
-            dependencies: ["AIManagerCore", "CSQLite", "CZstd"],
+            dependencies: ["AIManagerCore", "CSQLite", .product(name: "libzstd", package: "zstd")],
             path: "packages/core/Tests/AIManagerCoreTests"
         ),
         .testTarget(

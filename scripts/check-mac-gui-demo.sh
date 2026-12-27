@@ -10,21 +10,13 @@ export CLANG_MODULE_CACHE_PATH="$build_path/module-cache/clang"
 export SWIFTPM_MODULECACHE_OVERRIDE="$build_path/module-cache/swiftpm"
 mkdir -p "$CLANG_MODULE_CACHE_PATH" "$SWIFTPM_MODULECACHE_OVERRIDE"
 
-swift build --disable-sandbox --build-path "$build_path" --configuration debug --product AIManagerCore
-swift build --disable-sandbox --build-path "$build_path" --configuration debug --product SwitchAppModel
-products_path="$(swift build --disable-sandbox --build-path "$build_path" --configuration debug --show-bin-path)"
+source "$repo_root/scripts/mac_gui_model.sh"
 
 swiftc \
   -parse-as-library \
   -D AI_MANAGER_PREVIEW \
   -target "$(uname -m)-apple-macos14.0" \
-  -I "$products_path" \
-  -L "$products_path" \
-  -lAIManagerCore \
-  -lSwitchAppModel \
-  -lsqlite3 \
-  -I "$repo_root/packages/core/Sources/c_zstd" /opt/homebrew/opt/zstd/lib/libzstd.a \
-  -Xcc "-fmodule-map-file=$repo_root/packages/core/Sources/CSQLite/module.modulemap" \
+  "${model_flags[@]}" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/DefaultsChanges.swift" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/BackgroundUsagePreferences.swift" \
   "$repo_root/packages/mac-gui/Sources/AIManagerMacGUI/ProviderUsageStore.swift" \
