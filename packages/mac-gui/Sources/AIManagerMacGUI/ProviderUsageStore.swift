@@ -162,7 +162,8 @@ actor ProviderStatusPoller {
         if let incident, attempts[feed] == now {
           entries[feed] = ProviderStatusEntry(incident: incident, checkedAt: now)
         }
-        if let next = pending.popFirst() { launch(next) }
+        // Disabling checks clears attempts while the first batch is in flight.
+        if let next = pending.popFirst(), attempts[next] == now { launch(next) }
       }
     }
     var result = [ProviderID: ProviderStatusEntry]()
