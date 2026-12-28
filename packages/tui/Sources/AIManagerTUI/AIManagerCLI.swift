@@ -150,13 +150,20 @@ struct AIManagerCLI {
 
     /// `logs [N] [--path]`: the log file's path, or its last N lines (default 50).
     static func logs(_ input: CommandLineInput, log: EventLog) throws -> String {
-        if input.values.contains("--path") { return log.fileURL.path }
-        let count = input.values.first(where: { !$0.hasPrefix("-") }).map { Int($0) ?? 0 } ?? 50
-        guard count > 0 else {
-            throw CLIError.message("Usage: ai-manager logs [lines] [--path]")
+        var count: Int?
+        var showPath = false
+        for value in input.values {
+            if value == "--path", !showPath {
+                showPath = true
+            } else if count == nil, let lines = Int(value), lines > 0 {
+                count = lines
+            } else {
+                throw CLIError.message("Usage: ai-manager logs [lines] [--path]")
+            }
         }
+        if showPath { return log.fileURL.path }
         let text = (try? String(contentsOf: log.fileURL, encoding: .utf8)) ?? ""
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(count)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(count ?? 50)
         return lines.isEmpty ? "No events yet: \(log.fileURL.path)" : lines.joined(separator: "\n")
     }
 
@@ -2183,9 +2190,10 @@ struct CommandLineInput {
     let paths: ManagerPaths
 
     init(_ arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) throws {
-        let ownArguments = Array(arguments.prefix(while: { $0 != "--" }))
+        // Logs validates every argument itself, including global flags and the separator.
+        let ownArguments = arguments.first == "logs" ? ["logs"] : Array(arguments.prefix(while: { $0 != "--" }))
         command = ownArguments.first ?? "interactive"
-        values = Array(ownArguments.dropFirst())
+        values = Array((command == "logs" ? arguments : ownArguments).dropFirst())
         json = ownArguments.contains("--json")
         confirmed = ownArguments.contains("--yes")
         let modeValue = Self.option("--mode", in: ownArguments)

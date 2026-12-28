@@ -127,6 +127,7 @@ if rg -F 'Provider number:' "$test_root/tui-choice.log" >/dev/null; then
   exit 1
 fi
 
+bash "$(dirname "$0")/logs.sh" "$binary"
 bash "$(dirname "$0")/generic-providers.sh" "$binary"
 bash "$(dirname "$0")/maintenance.sh" "$binary"
 bash "$(dirname "$0")/workflows.sh" "$binary"
