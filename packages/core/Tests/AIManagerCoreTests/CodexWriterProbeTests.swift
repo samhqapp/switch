@@ -6,12 +6,24 @@ import Darwin
 
 final class CodexWriterProbeTests: XCTestCase {
     func testHeldRuntimeLockScopesWritersAndTheirSharedTargets() throws {
+        for name in ["arg0", "arg0-macos"] {
+            try checkRuntimeLock(in: "tmp/\(name)", recognized: true)
+        }
+    }
+
+    func testUnrecognizedRuntimeLocksRemainUnknown() throws {
+        for path in ["tmp/arg0-macos-old", "tmp/arg0-other", "other/arg0-macos"] {
+            try checkRuntimeLock(in: path, recognized: false)
+        }
+    }
+
+    private func checkRuntimeLock(in runtime: String, recognized: Bool) throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "WriterProbe-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let home = root.appending(path: "codex")
         let other = root.appending(path: "codex-other")
         let shared = root.appending(path: "shared")
-        let helpers = home.appending(path: "tmp/arg0/codex-arg0-test")
+        let helpers = home.appending(path: runtime).appending(path: "codex-arg0-test")
         for directory in [helpers, other, shared] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
@@ -19,16 +31,28 @@ final class CodexWriterProbeTests: XCTestCase {
         let fd = open(path.path, O_CREAT | O_RDWR, mode_t(0o600))
         XCTAssertGreaterThanOrEqual(fd, 0)
         guard fd >= 0 else { return }
-        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         let process = Process()
         process.executableURL = TestCLI.sleepExecutable
         process.arguments = ["30"]
         process.standardInput = handle
         try process.run()
-        try handle.close()
         defer { if process.isRunning { process.terminate() }; process.waitUntilExit() }
         let pids = [process.processIdentifier]
+
+        XCTAssertEqual(CodexWriterProbe.check(home: other, pids: pids), .unknown, runtime)
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        try handle.close()
+
+        let linked = root.appending(path: "linked")
+        let link = linked.appending(path: runtime)
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: home.appending(path: runtime))
+        XCTAssertEqual(CodexWriterProbe.check(home: linked, pids: pids), recognized ? .active : .unknown, runtime)
+        guard recognized else {
+            XCTAssertEqual(CodexWriterProbe.check(home: other, pids: pids), .unknown, runtime)
+            return
+        }
 
         XCTAssertEqual(CodexWriterProbe.check(home: home, pids: pids), .active)
         XCTAssertEqual(CodexWriterProbe.check(home: other, pids: pids), .inactive)

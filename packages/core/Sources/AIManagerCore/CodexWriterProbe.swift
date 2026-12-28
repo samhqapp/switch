@@ -4,6 +4,8 @@ import Darwin
 
 /// Uses Codex's lifetime arg0 lock, never process environments or credential contents.
 enum CodexWriterProbe {
+    private static let runtimeNames = ["arg0", "arg0-macos"]
+
     static func check(home: URL) -> WriterState {
         do {
             let (status, data) = try output("/usr/bin/pgrep", ["-x", "codex"])
@@ -17,13 +19,14 @@ enum CodexWriterProbe {
     }
 
     static func check(home: URL, pids: [Int32]) -> WriterState {
+        let runtimes = runtimeNames.map { home.appending(path: "tmp/\($0)") }
         var unknown = false
         for pid in pids {
             do {
                 let paths = try openPaths(pid: pid)
-                if paths.contains(where: {
-                    CoreSupport.isContained($0, by: home)
-                        || CoreSupport.isContained($0, by: home.appending(path: "tmp/arg0"))
+                if paths.contains(where: { path in
+                    CoreSupport.isContained(path, by: home)
+                        || runtimes.contains { CoreSupport.isContained(path, by: $0) }
                 }) { return .active }
                 let homes = try paths.compactMap { try lockedHome($0) }
                 if homes.isEmpty {
@@ -53,7 +56,7 @@ enum CodexWriterProbe {
         let arg0 = directory.deletingLastPathComponent()
         let tmp = arg0.deletingLastPathComponent()
         guard path.lastPathComponent == ".lock", directory.lastPathComponent.hasPrefix("codex-arg0"),
-              arg0.lastPathComponent == "arg0", tmp.lastPathComponent == "tmp" else { return nil }
+              runtimeNames.contains(arg0.lastPathComponent), tmp.lastPathComponent == "tmp" else { return nil }
         let descriptor = open(path.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else { throw probeError() }
         defer { close(descriptor) }
