@@ -441,9 +441,14 @@ extension AccountViewModel {
 
     func deleteAccount(_ accountID: UUID) async {
         guard let account = status?.accounts.first(where: { $0.id == accountID }) else { return }
+        guard !isBusy else {
+            errorMessage = "Couldn’t delete the account. Wait for the current action to finish, then try again."
+            return
+        }
         let replacement = status?.defaultAccountID(for: account.identity.providerID) == accountID
             ? deletionReplacement(for: accountID)?.id : nil
         if let manager {
+            var deleted = false
             await perform(
                 failure: "Couldn’t delete the account.",
                 recovery: "Refresh accounts, then try again."
@@ -457,10 +462,11 @@ extension AccountViewModel {
                         replacementDefaultAccountID: replacement)
                     UserDefaults.standard.removeObject(forKey: UsageRefreshPause.key(accountID))
                 } catch {
-                    try? await reloadStatus(using: manager)
+                    try? await reloadStatus(using: manager, refreshHistory: false)
                     throw error
                 }
-                try await reloadStatus(using: manager)
+                try await reloadStatus(using: manager, refreshHistory: false)
+                accountHistory[accountID] = nil
                 providerUsage[accountID] = nil
                 persistProviderUsage()
                 if usageErrorAccountID == accountID {
@@ -472,8 +478,9 @@ extension AccountViewModel {
                 }
                 let accountName = account.identity.accountLabel
                 notice = "\(accountName) deleted."
-                await loadUsageHistory(maxAge: 0)
+                deleted = true
             }
+            if deleted { await loadUsageHistory(maxAge: 0) }
             return
         }
         #if AI_MANAGER_PREVIEW
