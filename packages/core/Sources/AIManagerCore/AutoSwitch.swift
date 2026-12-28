@@ -26,12 +26,14 @@ public enum AutoSwitch {
         case noneLeft
     }
 
-    /// Percent left of the lower of the session and weekly windows. A provider with neither
-    /// reports its lowest window instead. A window whose reset time has passed counts as full, so
+    /// Monthly limits cap the remaining session and weekly allowance. A provider with neither
+    /// session nor weekly limits reports its lowest window. A reset window counts as full, so
     /// cached numbers from before the reset never trigger a switch. Nil without any usage figure.
     public static func leftPercent(of windows: [UsageWindow], now: Date = Date()) -> Double? {
         let main = windows.filter { $0.id == "session" || $0.id == "weekly" }
-        let pool = main.isEmpty ? windows : main
+        // A monthly balance alone cannot establish that an unreadable short window is usable.
+        guard main.isEmpty || main.contains(where: { $0.usedPercent != nil }) else { return nil }
+        let pool = main.isEmpty ? windows : main + windows.filter { $0.id == "monthly" }
         return pool.compactMap { window in
             window.usedPercent.map { used in
                 window.resetsAt.map { $0 <= now } == true ? 100 : max(0, 100 - used)
