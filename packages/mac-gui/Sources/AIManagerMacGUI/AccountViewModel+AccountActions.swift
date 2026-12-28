@@ -439,6 +439,16 @@ extension AccountViewModel {
         } ?? candidates.first
     }
 
+    private func removeFromStatus(_ account: AccountRecord, replacement: UUID?) {
+        guard var current = status else { return }
+        current.accounts.removeAll { $0.id == account.id }
+        if current.isDefault(account) {
+            current.setDefaultAccountID(replacement, for: account.identity.providerID)
+        }
+        current.linkedSettingsDivergences.removeAll { $0.accountID == account.id }
+        status = current
+    }
+
     func deleteAccount(_ accountID: UUID) async {
         guard let account = status?.accounts.first(where: { $0.id == accountID }) else { return }
         guard !isBusy else {
@@ -453,11 +463,12 @@ extension AccountViewModel {
                 failure: "Couldn’t delete the account.",
                 recovery: "Refresh accounts, then try again."
             ) {
+                let result: AccountDeletionResult
                 do {
                     if let usage = providerUsage[accountID]?.usage {
                         try await manager.retainProviderUsage(accountID: accountID, usage: usage)
                     }
-                    _ = try await manager.deleteAccount(
+                    result = try await manager.deleteAccount(
                         accountID: accountID,
                         replacementDefaultAccountID: replacement)
                     UserDefaults.standard.removeObject(forKey: UsageRefreshPause.key(accountID))
@@ -465,7 +476,12 @@ extension AccountViewModel {
                     try? await reloadStatus(using: manager, refreshHistory: false)
                     throw error
                 }
-                try await reloadStatus(using: manager, refreshHistory: false)
+                do {
+                    try await reloadStatus(using: manager, refreshHistory: false)
+                } catch {
+                    removeFromStatus(account, replacement: result.replacementDefaultAccountID)
+                    errorMessage = "Account deleted. Couldn’t reload the account list. Refresh accounts."
+                }
                 accountHistory[accountID] = nil
                 providerUsage[accountID] = nil
                 persistProviderUsage()
@@ -486,17 +502,11 @@ extension AccountViewModel {
         #if AI_MANAGER_PREVIEW
         guard isDemo else { reportUnavailable(); return }
         await perform {
-            guard var current = status else { return }
-            current.accounts.removeAll { $0.id == accountID }
-            if current.defaultAccountID(for: account.identity.providerID) == accountID {
-                current.setDefaultAccountID(replacement, for: account.identity.providerID)
-            }
-            current.linkedSettingsDivergences.removeAll { $0.accountID == accountID }
-            status = current
+            removeFromStatus(account, replacement: replacement)
             accountHistory[accountID] = nil
             providerUsage[accountID] = nil
             if selectedAccountID == accountID {
-                selectedAccountID = current.firstDefaultAccountID ?? current.accounts.first?.id
+                selectedAccountID = status?.firstDefaultAccountID ?? status?.accounts.first?.id
             }
             let accountName = account.identity.accountLabel
             notice = "\(accountName) was deleted from the demo."
