@@ -2190,7 +2190,8 @@ struct CommandLineInput {
     let paths: ManagerPaths
 
     init(_ arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) throws {
-        let ownArguments = Array(arguments.prefix(while: { $0 != "--" }))
+        // Logs validates every argument itself, including global flags and the separator.
+        let ownArguments = arguments.first == "logs" ? ["logs"] : Array(arguments.prefix(while: { $0 != "--" }))
         command = ownArguments.first ?? "interactive"
         values = Array((command == "logs" ? arguments : ownArguments).dropFirst())
         json = ownArguments.contains("--json")

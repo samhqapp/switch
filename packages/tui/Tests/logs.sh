@@ -33,4 +33,12 @@ reject_logs 2 --path 5
 reject_logs --path --path
 reject_logs 2 --bogus
 reject_logs -- 2
+reject_logs --mode bogus
+reject_logs --path --mode bogus
+reject_logs --mode full
+reject_logs --keep-saved --use-login
+reject_logs 2 --use-login --use-login --path
+reject_logs --path --keep-saved --keep-saved
+reject_logs --json
+reject_logs --yes
 printf '%s\n' 'CLI logs checks passed.'
