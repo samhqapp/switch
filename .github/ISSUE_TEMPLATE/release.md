@@ -33,5 +33,5 @@ Version: X.Y.Z  ·  Milestone: X.Y.Z
       `scripts/check-installer.sh`, and `packages/website/public/` (`site.js`, `index.html`, download toasts,
       security page). Run `bash scripts/check-installer.sh`.
 - [ ] README updated if features or screenshots changed
-- [ ] apps.samhq `releases.json` entry for `switch` (repo `samhq_backend`, `docs/clients.md` "Adding an app")
+- [ ] `releases.json` entry for `switch` updated on the release backend
 - [ ] Fresh install check: `install.sh` (and on a minor release `npm install -g @samhq/switch`) report X.Y.Z; the installed app runs

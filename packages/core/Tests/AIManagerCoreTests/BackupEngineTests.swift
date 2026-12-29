@@ -196,11 +196,13 @@ final class BackupEngineTests: XCTestCase {
     }
 
     func testRestoreCreatesMissingNestedFolderOnMountedExternalVolume() async throws {
-        let dataRoot = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AGENT_DATA_DIR"]
-            ?? "/Volumes/External1TB/data/_custom/codex", isDirectory: true)
-        guard fm.fileExists(atPath: "/Volumes/External1TB") else {
-            throw XCTSkip("The external data volume is not mounted on this host.")
+        guard let rootPath = ProcessInfo.processInfo.environment["SWITCH_EXTERNAL_TEST_DIR"]
+            ?? ProcessInfo.processInfo.environment["AGENT_DATA_DIR"],
+            !rootPath.isEmpty,
+            fm.fileExists(atPath: rootPath) else {
+            throw XCTSkip("No external test data directory is configured or mounted on this host.")
         }
+        let dataRoot = URL(fileURLWithPath: rootPath, isDirectory: true)
         let external = dataRoot.appending(path: "switch/backup-restore-\(UUID().uuidString)")
         try fm.createDirectory(at: external, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: external) }

@@ -254,7 +254,7 @@ done
 printf 'Published %s\nArchive: %s\nDisk image: %s\nChecksum: %s\n' \
   "$(gh release view "$tag" --repo "$repo" --json url --jq .url)" "$archive" "$dmg" "$checksum"
 
-# The website and Sparkle read this version from api.samhq.app (samhq_backend/releases.json and appcasts/switch.xml).
+# The website and Sparkle read this version from api.samhq.app (releases.json and appcasts/switch.xml).
 # The helper uploads the DMG to github.com/samhqapp/releases, writes the EdDSA-signed appcast item, releases.json and
 # the Homebrew cask, pushes them, and waits until api.samhq.app serves the version.
 backend="$repo_root/../samhq_backend"
