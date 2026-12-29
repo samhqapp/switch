@@ -266,13 +266,10 @@ final class AccountDeletionTests: XCTestCase {
         let second = try await importAccount("second", manager: setup)
         // Switching away keeps a backup of the first account's sign-in.
         for id in [first.id, second.id, first.id] { _ = try await setup.switchDefault(to: id) }
+        XCTAssertTrue(savedLogins(of: "first").contains { $0.contains("/backups/") }, "setup: a backup holds the sign-in")
         let crashing = try interrupting()
         await XCTAssertThrowsDeletionError(try await crashing.deleteAccount(accountID: first.id))
-        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
-        // The app refreshes at start, which plans the next daily purge.
-        _ = try await manager.refreshAccounts(includeDiscoveries: false)
-        XCTAssertGreaterThan(savedLogins(of: "first").count, 1, "setup: an older backup holds the sign-in")
-        return (manager, first)
+        return (try AccountManager(paths: paths, writerCheck: { _ in .inactive }), first)
     }
 
     func testInterruptedDefaultDeletionFinishesWithNoDefault() async throws {
