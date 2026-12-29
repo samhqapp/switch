@@ -12,7 +12,7 @@ extension ProviderCatalog {
             CredentialField("deployment", "Deployment name", secure: false, optional: true, placeholder: "chat-prod",
                             env: ["AZURE_OPENAI_DEPLOYMENT_NAME"]),
             CredentialField("apiVersion", "API version", secure: false, optional: true, placeholder: "2024-10-21 or v1",
-                            env: ["AZURE_OPENAI_API_VERSION"]),
+                            env: ["AZURE_OPENAI_API_VERSION"], isSetting: true),
         ],
         dashboard: "https://ai.azure.com", statusPage: nil,
         usage: { credential in

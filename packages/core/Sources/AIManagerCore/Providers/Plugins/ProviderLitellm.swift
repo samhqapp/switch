@@ -7,7 +7,7 @@ extension ProviderCatalog {
             .apiKey("LITELLM_API_KEY"),
             CredentialField("baseURL", "Base URL", secure: false, placeholder: "https://litellm.example.com"),
             CredentialField("modelActivity", "Show model activity (true or blank)", secure: false, optional: true,
-                            env: ["LITELLM_MODEL_USAGE_ENABLED"]),
+                            env: ["LITELLM_MODEL_USAGE_ENABLED"], isSetting: true),
         ],
         dashboard: "https://docs.litellm.ai/docs/proxy/users",
         usage: { credential in

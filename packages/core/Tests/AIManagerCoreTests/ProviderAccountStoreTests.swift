@@ -187,6 +187,72 @@ final class ProviderAccountStoreTests: XCTestCase {
         XCTAssertEqual(try store.defaults()[provider.rawValue], first.id)
     }
 
+    func testAccountsOnDifferentEndpointsNeverOverwriteEachOther() throws {
+        let cases: [(id: String, first: [String: String], second: [String: String])] = [
+            ("wayfinder", ["baseURL": "http://127.0.0.1:8088"], ["baseURL": "http://10.0.0.5:8088"]),
+            ("wayfinder", [:], ["baseURL": "http://10.0.0.5:8088"]),
+            ("llmman", ["baseURL": "http://127.0.0.1:11434"], ["baseURL": "http://gpu-box:11434"]),
+            ("azureopenai", ["apiKey": "k", "baseURL": "https://a.example.test", "deployment": "one"],
+             ["apiKey": "k", "baseURL": "https://a.example.test", "deployment": "two"]),
+            ("bedrock", ["accessKeyID": "id", "secretAccessKey": "k", "region": "us-east-1"],
+             ["accessKeyID": "id", "secretAccessKey": "k", "region": "eu-west-1"]),
+            ("litellm", ["apiKey": "k", "baseURL": "https://a.example.test"],
+             ["apiKey": "k", "baseURL": "https://b.example.test"]),
+        ]
+        for (number, item) in cases.enumerated() {
+            let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == item.id }, item.id)
+            paths.applicationSupport = root.appending(path: "support-\(number)")
+            paths.credentialStore = root.appending(path: "vault-\(number)/codex")
+            let store = try makeStore([spec])
+            let first = try store.addSecret(spec.id, fields: item.first)
+            let second = try store.addSecret(spec.id, fields: item.second)
+            XCTAssertNotEqual(first.id, second.id, item.id)
+            XCTAssertEqual(try store.accounts().count, 2, item.id)
+            XCTAssertNotEqual(first.identity.userID, second.identity.userID, "\(item.id): both would show the same name")
+            XCTAssertEqual(try vaultCredential(first).fields, item.first, item.id)
+            // The same values again update the account that has them.
+            XCTAssertEqual(try store.addSecret(spec.id, fields: item.first).id, first.id, item.id)
+            XCTAssertEqual(try store.addSecret(spec.id, fields: item.second).id, second.id, item.id)
+            XCTAssertEqual(try store.accounts().count, 2, item.id)
+        }
+    }
+
+    func testAnUnreadableAccountIsNotReplacedByAnotherEndpoint() throws {
+        let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == "litellm" })
+        let store = try makeStore([spec])
+        let first = try store.addSecret(spec.id, fields: ["apiKey": "k", "baseURL": "https://a.example.test"])
+        let damaged = Data("damaged".utf8)
+        try damaged.write(to: first.credentialFile)
+        let second = try store.addSecret(spec.id, fields: ["apiKey": "k", "baseURL": "https://b.example.test"])
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(try store.accounts().count, 2)
+        XCTAssertEqual(try Data(contentsOf: first.credentialFile), damaged)
+    }
+
+    func testDisplaySettingsUpdateTheSavedAccount() throws {
+        let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == "litellm" })
+        let store = try makeStore([spec])
+        let fields = ["apiKey": "k", "baseURL": "https://a.example.test"]
+        let first = try store.addSecret(spec.id, fields: fields)
+        for value in ["true", "false"] {
+            let again = try store.addSecret(spec.id, fields: fields.merging(["modelActivity": value]) { $1 })
+            XCTAssertEqual(again.id, first.id)
+            XCTAssertEqual(try vaultCredential(again).fields["modelActivity"], value)
+        }
+        XCTAssertEqual(try store.accounts().count, 1)
+    }
+
+    /// Discovery knows only the key, so an account the owner scoped to a region still counts as saved or deleted.
+    func testDiscoveredKeySkipsAnAccountSavedWithMoreFields() throws {
+        let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == "zai" })
+        let store = try makeStore([spec])
+        let saved = try store.addSecret(spec.id, fields: ["apiKey": "k", "region": "cn"])
+        XCTAssertNil(try store.autoImportSecret(spec.id, fields: ["apiKey": "k"], name: "Z Code", removed: []))
+        _ = try store.delete(saved.id)
+        let removed = ProviderAccountStore.removedKey(spec.id, try XCTUnwrap(saved.identity.userID))
+        XCTAssertNil(try store.autoImportSecret(spec.id, fields: ["apiKey": "k"], name: "Z Code", removed: [removed]))
+    }
+
     func testRenameStoresTheOwnersNameOutsideProviderFilesAndEmptyResets() async throws {
         let store = try makeStore([secretSpec])
         let account = try store.addSecret(ProviderID(rawValue: "test-secret"), fields: ["apiKey": "sk-1"])
