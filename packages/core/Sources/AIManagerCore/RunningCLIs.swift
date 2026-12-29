@@ -277,10 +277,8 @@ public enum RunningCLIs {
 
     /// Interactive Codex and Claude Code processes of this user with a known session.
     /// `requireTTY` is false only in tests: a real interactive CLI always has a terminal.
-    /// `claudeConfigFilter` receives each Claude Code profile folder and keeps the ones on the old account.
     public static func find(
-        claudeDefaultConfig: URL, requireTTY: Bool = true, tool requestedTool: CLITool? = nil,
-        claudeConfigFilter: (String) -> Bool = { _ in true }
+        claudeDefaultConfig: URL, requireTTY: Bool = true, tool requestedTool: CLITool? = nil
     ) -> [RunningCLI] {
         let candidates = processes(requireTTY: requireTTY).compactMap { row -> (pid: Int32, command: String, tool: CLITool)? in
             guard row.pid != getpid(), let tool = interactiveTool(argv: row.argv),
@@ -298,8 +296,7 @@ public enum RunningCLIs {
                 found.append(cli)
             case .claude:
                 let dir = args.flatMap { claudeConfigDir(env: $0.env) } ?? claudeDefaultConfig.path
-                guard claudeConfigFilter(dir), var cli = claudeSession(pid: pid, command: command, configDir: dir)
-                else { continue }
+                guard var cli = claudeSession(pid: pid, command: command, configDir: dir) else { continue }
                 cli.flags = args.flatMap { flags(tool: .claude, argv: $0.argv, sessionID: cli.sessionID) }
                 found.append(cli)
             }

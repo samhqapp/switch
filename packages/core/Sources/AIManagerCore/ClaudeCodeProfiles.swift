@@ -78,10 +78,25 @@ struct ClaudeCodeProfiles {
     }
 
     /// The email plain `claude` is signed in as, from `~/.claude.json` (no token is read).
-    func liveEmail() -> String? {
-        guard CoreSupport.entryExists(sharedHome), let data = Self.boundedRead(configFile(sharedHome)),
+    func liveEmail() -> String? { signedInEmail(sharedHome) }
+
+    private func signedInEmail(_ home: URL) -> String? {
+        guard CoreSupport.entryExists(home), let data = Self.boundedRead(configFile(home)),
               let email = try? JSON(data: data)["oauthAccount"]["emailAddress"].string, !email.isEmpty else { return nil }
         return email
+    }
+
+    /// The running sessions that use this account's login. A session belongs to the email its folder is signed in as:
+    /// the account's own profile, the folder from before a new sign-in, or `~/.claude`.
+    func sessions(_ found: [RunningCLI], on id: UUID) throws -> [RunningCLI] {
+        guard let account = try accounts().first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
+        return found.filter { cli in
+            guard let dir = cli.configDir.map({ URL(fileURLWithPath: $0) }) else { return false }
+            if let email = signedInEmail(dir), let own = account.identity.email {
+                return email.caseInsensitiveCompare(own) == .orderedSame
+            }
+            return dir.standardizedFileURL.path == account.home.standardizedFileURL.path
+        }
     }
 
     /// Shows the plain `claude` login (from `~/.claude.json`) when no saved or deleted profile has it.

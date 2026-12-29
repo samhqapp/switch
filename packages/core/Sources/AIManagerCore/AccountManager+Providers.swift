@@ -217,6 +217,10 @@ extension AccountManager {
         return providerStore.liveIdentity(providerID)
     }
 
+    /// The Claude Code sessions in `found` that use this account's login.
+    public func claudeSessions(_ found: [RunningCLI], on accountID: UUID) throws -> [RunningCLI] {
+        try claudeProfiles.sessions(found, on: accountID)
+    }
 
     /// Whether the opt-in shell function that makes a plain `claude` use the default Claude account is installed.
     public func claudeShellIntegrationInstalled() -> Bool {
