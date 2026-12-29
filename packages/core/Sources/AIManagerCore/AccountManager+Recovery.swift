@@ -10,6 +10,7 @@ extension AccountManager {
     }
 
     public func recover(allowRunningDroid: Bool = false) async throws -> [RecoveryResult] {
+        defer { purgeDeletedSignInsIfDue() }
         try await eventLog.transaction("rollback") {
         try await lock.withAsyncLock {
             let reviewed = try pendingOperations()
@@ -43,7 +44,8 @@ extension AccountManager {
         choice: RecoveryConflictChoice,
         allowRunningDroid: Bool = false
     ) async throws -> RecoveryResult {
-        try await lock.withAsyncLock {
+        defer { purgeDeletedSignInsIfDue() }
+        return try await lock.withAsyncLock {
             guard let operation = try pendingOperations().first(where: { $0.id == operationID }) else {
                 throw AIManagerError.operationFailed("Recovery operation not found.")
             }
@@ -206,7 +208,8 @@ extension AccountManager {
 
     /// Once a day (delete runs it at once): drops every saved copy of a deleted account's sign-in. Usage stats stay.
     func purgeDeletedSignInsIfDue() {
-        guard nextSignInPurge <= Date() else { return }
+        // The purge does nothing while a recovery is pending, so it stays due until then.
+        guard nextSignInPurge <= Date(), (try? pendingOperations().isEmpty) == true else { return }
         nextSignInPurge = Date().addingTimeInterval(24 * 60 * 60)
         do { _ = try purgeDeletedSignIns() } catch {
             nextSignInPurge = .distantPast
@@ -1179,6 +1182,7 @@ extension AccountManager {
         try? fileManager.removeItem(at: operation.backup)
         try finishOperation(&operation)
         forgetLabel(accountID)
+        nextSignInPurge = .distantPast
         return .init(
             operationID: operation.id,
             outcome: .completed,

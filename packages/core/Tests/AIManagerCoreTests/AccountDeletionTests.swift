@@ -263,11 +263,16 @@ final class AccountDeletionTests: XCTestCase {
     private func interruptedDefaultDeletion() async throws -> (AccountManager, AccountRecord) {
         let setup = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let first = try await importAccount("first", manager: setup)
-        _ = try await importAccount("second", manager: setup)
-        _ = try await setup.switchDefault(to: first.id)
+        let second = try await importAccount("second", manager: setup)
+        // Switching away keeps a backup of the first account's sign-in.
+        for id in [first.id, second.id, first.id] { _ = try await setup.switchDefault(to: id) }
         let crashing = try interrupting()
         await XCTAssertThrowsDeletionError(try await crashing.deleteAccount(accountID: first.id))
-        return (try AccountManager(paths: paths, writerCheck: { _ in .inactive }), first)
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        // The app refreshes at start, which plans the next daily purge.
+        _ = try await manager.refreshAccounts(includeDiscoveries: false)
+        XCTAssertGreaterThan(savedLogins(of: "first").count, 1, "setup: an older backup holds the sign-in")
+        return (manager, first)
     }
 
     func testInterruptedDefaultDeletionFinishesWithNoDefault() async throws {
@@ -276,6 +281,7 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertEqual(recovered.map(\.outcome), [.completed])
         XCTAssertFalse(CoreSupport.entryExists(first.home))
         XCTAssertFalse(CoreSupport.entryExists(first.credentialFile))
+        XCTAssertEqual(savedLogins(of: "first"), [], "a deleted account's sign-in must not stay in a backup")
         let status = try await manager.status()
         XCTAssertNil(status.defaultAccountID)
         XCTAssertTrue(status.pendingRecovery.isEmpty)
