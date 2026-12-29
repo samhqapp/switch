@@ -625,14 +625,16 @@ extension AccountViewModel {
                 failure: "Couldn’t resolve the backup conflict.",
                 recovery: "Confirm that Codex is closed, then review the protected backup and retry."
             ) {
+                let result: RecoveryResult
                 do {
-                    _ = try await manager.resolveRecoveryConflict(operationID: operation.id, choice: choice)
+                    result = try await manager.resolveRecoveryConflict(operationID: operation.id, choice: choice)
                 } catch let error as DroidAccountError {
                     guard case .running = error else { throw error }
                     guard await confirmDroidAction(error.localizedDescription, action: "Recover") else { return }
-                    _ = try await manager.resolveRecoveryConflict(operationID: operation.id, choice: choice, allowRunningDroid: true)
+                    result = try await manager.resolveRecoveryConflict(operationID: operation.id, choice: choice, allowRunningDroid: true)
                 }
-                notice = choice == .preserveCurrent ? "Current files kept." : "Protected backup restored."
+                notice = operation.kind == "delete-account" ? result.message
+                    : choice == .preserveCurrent ? "Current files kept." : "Protected backup restored."
                 try await reloadStatus(using: manager)
             }
             return

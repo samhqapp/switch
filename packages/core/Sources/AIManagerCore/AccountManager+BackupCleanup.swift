@@ -119,7 +119,8 @@ extension AccountManager {
         do {
             result = try await removeAccount(accountID: accountID, replacementDefaultAccountID: replacementDefaultAccountID)
         } catch {
-            unforgetLogins(added)
+            // Once the record is gone, recovery finishes the delete, so discovery must still skip this login.
+            if (try? removalKeys(of: accountID))?.isEmpty != true { unforgetLogins(added) }
             throw error
         }
         // The account is gone now; a name left behind is harmless, so it never fails the delete.

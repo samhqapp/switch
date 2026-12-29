@@ -253,6 +253,117 @@ final class AccountDeletionTests: XCTestCase {
         XCTAssertTrue(status.accounts.isEmpty)
     }
 
+    private func interrupting() throws -> AccountManager {
+        try AccountManager(paths: paths, writerCheck: { _ in .inactive }, faultInjector: {
+            if $0 == .afterRegistryCommit { throw AIManagerError.operationFailed("injected interruption") }
+        }, droidProcessLister: { [] })
+    }
+
+    /// Two accounts. The first one is the default, and its deletion stopped right after the registry was saved.
+    private func interruptedDefaultDeletion() async throws -> (AccountManager, AccountRecord) {
+        let setup = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let first = try await importAccount("first", manager: setup)
+        let second = try await importAccount("second", manager: setup)
+        // Switching away keeps a backup of the first account's sign-in.
+        for id in [first.id, second.id, first.id] { _ = try await setup.switchDefault(to: id) }
+        XCTAssertTrue(savedLogins(of: "first").contains { $0.contains("/backups/") }, "setup: a backup holds the sign-in")
+        let crashing = try interrupting()
+        await XCTAssertThrowsDeletionError(try await crashing.deleteAccount(accountID: first.id))
+        return (try AccountManager(paths: paths, writerCheck: { _ in .inactive }), first)
+    }
+
+    func testInterruptedDefaultDeletionFinishesWithNoDefault() async throws {
+        let (manager, first) = try await interruptedDefaultDeletion()
+        let recovered = try await manager.recover()
+        XCTAssertEqual(recovered.map(\.outcome), [.completed])
+        XCTAssertFalse(CoreSupport.entryExists(first.home))
+        XCTAssertFalse(CoreSupport.entryExists(first.credentialFile))
+        XCTAssertEqual(savedLogins(of: "first"), [], "a deleted account's sign-in must not stay in a backup")
+        let status = try await manager.status()
+        XCTAssertNil(status.defaultAccountID)
+        XCTAssertTrue(status.pendingRecovery.isEmpty)
+    }
+
+    func testInterruptedDroidDeletionWithAUsageKeyFinishes() async throws {
+        try privateDirectory(paths.droidHome)
+        try privateWrite(Data("synthetic Droid login".utf8), to: paths.droidHome.appending(path: "auth.v2.loginkeychain"))
+        let setup = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
+        let account = try await setup.importDroidAccount(name: "Work")
+        try await setup.setDroidUsageAPIKey(accountID: account.id, apiKey: "synthetic-usage-key")
+        let crashing = try interrupting()
+        await XCTAssertThrowsDeletionError(try await crashing.deleteAccount(accountID: account.id))
+
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, droidProcessLister: { [] })
+        let recovered = try await manager.recover()
+        XCTAssertEqual(recovered.map(\.outcome), [.completed])
+        XCTAssertFalse(CoreSupport.entryExists(account.credentialFile))
+        XCTAssertFalse(manager.hasDroidUsageAPIKey(accountID: account.id))
+        _ = try await manager.importDroidAccount(name: "Again")
+    }
+
+    /// The saved sign-in changed after the interruption, so recovery asks. Both answers must hold.
+    private func resolveChangedDeletion(_ choice: RecoveryConflictChoice) async throws
+        -> (manager: AccountManager, account: AccountRecord, saved: Data) {
+        let (manager, first) = try await interruptedDefaultDeletion()
+        let saved = try Data(contentsOf: first.credentialFile)
+        try privateWrite(authData(account: "first", access: "changed"), to: first.credentialFile)
+        let recovered = try await manager.recover()
+        XCTAssertEqual(recovered.map(\.outcome), [.conflict])
+        _ = try await manager.resolveRecoveryConflict(
+            operationID: try XCTUnwrap(recovered.first).operationID, choice: choice)
+        let status = try await manager.status()
+        XCTAssertTrue(status.pendingRecovery.isEmpty)
+        return (manager, first, saved)
+    }
+
+    func testKeepingCurrentStateFinishesTheInterruptedDeletion() async throws {
+        let (manager, first, _) = try await resolveChangedDeletion(.preserveCurrent)
+        let status = try await manager.status()
+        XCTAssertFalse(status.accounts.contains { $0.id == first.id })
+        XCTAssertNil(status.defaultAccountID)
+        XCTAssertFalse(CoreSupport.entryExists(first.home))
+        XCTAssertFalse(CoreSupport.entryExists(first.credentialFile))
+        XCTAssertEqual(savedLogins(of: "first"), [], "a deleted account's sign-in must not stay in a backup")
+        _ = try await manager.refreshAccounts(includeDiscoveries: false)
+        let refreshed = try await manager.status()
+        XCTAssertFalse(refreshed.accounts.contains { $0.identity.email == "first@example.test" },
+                       "discovery must not bring the deleted login back")
+    }
+
+    /// Stopped before the registry was saved: the account still exists, so "keep current" keeps it and its new login.
+    func testKeepingCurrentStateBeforeTheRecordIsGoneKeepsTheAccount() async throws {
+        let setup = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let account = try await importAccount("first", manager: setup)
+        let registry = paths.applicationSupport.appending(path: "accounts.json")
+        let before = try Data(contentsOf: registry)
+        let crashing = try interrupting()
+        await XCTAssertThrowsDeletionError(try await crashing.deleteAccount(accountID: account.id))
+        try privateWrite(before, to: registry)
+        let changed = try authData(account: "first", access: "changed")
+        try privateWrite(changed, to: account.credentialFile)
+
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let recovered = try await manager.recover()
+        XCTAssertEqual(recovered.map(\.outcome), [.conflict])
+        _ = try await manager.resolveRecoveryConflict(
+            operationID: try XCTUnwrap(recovered.first).operationID, choice: .preserveCurrent)
+
+        let status = try await manager.status()
+        XCTAssertTrue(status.pendingRecovery.isEmpty)
+        XCTAssertEqual(status.accounts.map(\.id), [account.id])
+        XCTAssertTrue(CoreSupport.entryExists(account.home))
+        XCTAssertEqual(try Data(contentsOf: account.credentialFile), changed)
+        _ = try await manager.switchDefault(to: account.id)
+    }
+
+    func testRestoringTheInterruptedDeletionBringsBackTheDefaultAccount() async throws {
+        let (manager, first, saved) = try await resolveChangedDeletion(.restoreBackup)
+        let status = try await manager.status()
+        XCTAssertEqual(status.defaultAccountID, first.id)
+        XCTAssertTrue(CoreSupport.entryExists(first.home))
+        XCTAssertEqual(try Data(contentsOf: first.credentialFile), saved)
+    }
+
     func testAccountOrderSurvivesReopenActivationAppendAndDeletion() async throws {
         let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
         let first = try await importAccount("first", manager: manager)
