@@ -125,12 +125,6 @@ struct ProviderAccountStore {
         return (spec, values)
     }
 
-    /// The saved account of this provider that holds the same key, if any.
-    func savedSecret(_ spec: ProviderSpec, _ values: [String: String]) throws -> AccountRecord? {
-        let key = identity(spec, ProviderCredential(fields: values)).key
-        return try accounts().first { $0.identity.providerID == spec.id && $0.identity.userID == key }
-    }
-
     /// `name` labels an account that has no email; `auto` marks it as added by discovery.
     func addSecret(_ providerID: ProviderID, fields: [String: String], name: String? = nil,
                    auto: Bool = false) throws -> AccountRecord {
@@ -678,10 +672,12 @@ struct ProviderAccountStore {
         try lock.withLock {
             var index = try readIndex()
             let found = identity(spec, credential)
-            let existing = index.accounts.firstIndex {
-                $0.identity.providerID == spec.id && $0.identity.userID == found.key
-            }
+            let existing = savedPosition(spec, credential, key: found.key, in: index)
             let old = existing.map { index.accounts[$0] }
+            // Discovery looks a login up by its secret alone, so only a second account on one secret gets a longer key.
+            let taken = index.accounts.contains {
+                $0.identity.providerID == spec.id && $0.identity.userID == found.key && $0.id != old?.id
+            }
             let id = old?.id ?? UUID()
             let url = vaultURL(spec.id, id)
             let bytes = try encoder.encode(credential)
@@ -689,7 +685,8 @@ struct ProviderAccountStore {
             let record = AccountRecord(
                 id: id,
                 identity: .init(providerID: spec.id, email: found.email ?? old?.identity.email,
-                                userID: found.key, accountID: name ?? old?.identity.accountID,
+                                userID: taken ? scopedKey(spec, credential, key: found.key) : found.key,
+                                accountID: name ?? old?.identity.accountID,
                                 authMode: spec.style == .files ? .oauth : .apiKey),
                 credentialFile: url,
                 home: spec.style == .files ? paths.userHome : url.deletingLastPathComponent(),
@@ -724,6 +721,38 @@ struct ProviderAccountStore {
                 .sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n").utf8))
             : digest(credential)
         return CredentialIdentity(key: basis)
+    }
+
+    /// Fields such as an endpoint, a region or a project: one secret can have an account for each.
+    private func scopeFields(_ spec: ProviderSpec) -> [String] {
+        spec.fields.filter { !$0.secure && !$0.isSetting }.map(\.key)
+    }
+
+    private func scopedKey(_ spec: ProviderSpec, _ credential: ProviderCredential, key: String) -> String {
+        CoreSupport.digest(Data(([key] + scopeFields(spec).map { "\($0)=\(credential.fields[$0] ?? "")" })
+            .joined(separator: "\n").utf8))
+    }
+
+    /// The saved account that `credential` updates, if any. A typed credential may fill in a scope field that was
+    /// left blank, but it never replaces a saved one: that is another account.
+    private func savedPosition(_ spec: ProviderSpec, _ credential: ProviderCredential, key: String, in index: Index) -> Int? {
+        let saved = index.accounts.indices.filter { index.accounts[$0].identity.providerID == spec.id }
+        guard spec.style == .secret else { return saved.first { index.accounts[$0].identity.userID == key } }
+        let sameSecret = saved.compactMap { position -> (position: Int, fields: [String: String])? in
+            guard let old = try? readVault(index.accounts[position]) else {
+                return index.accounts[position].identity.userID == key ? (position, [:]) : nil
+            }
+            return identity(spec, old).key == key ? (position, old.fields) : nil
+        }
+        let scope = scopeFields(spec)
+        if let exact = sameSecret.first(where: { old in scope.allSatisfy { old.fields[$0] == credential.fields[$0] } }) {
+            return exact.position
+        }
+        // Without a secret, only the scope tells accounts apart.
+        guard spec.fields.contains(where: { $0.secure && credential.fields[$0.key] != nil }) else { return nil }
+        return sameSecret.first { old in
+            scope.allSatisfy { old.fields[$0] == nil || old.fields[$0] == credential.fields[$0] }
+        }?.position
     }
 
     private func digest(_ credential: ProviderCredential) -> String {

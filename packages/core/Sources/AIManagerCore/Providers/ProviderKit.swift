@@ -318,9 +318,13 @@ public struct CredentialField: Sendable, Equatable {
     public let placeholder: String?
     /// Environment variables that may prefill the field during import.
     public let env: [String]
+    /// A display or request setting. Adding the account again changes it in place; any other non-secure field
+    /// (endpoint, region, project) with a new value makes a new account.
+    public let isSetting: Bool
 
     public init(_ key: String, _ title: String, secure: Bool = true, optional: Bool = false,
-                placeholder: String? = nil, env: [String] = []) {
+                placeholder: String? = nil, env: [String] = [], isSetting: Bool = false) {
+        self.isSetting = isSetting
         self.key = key
         self.title = title
         self.secure = secure

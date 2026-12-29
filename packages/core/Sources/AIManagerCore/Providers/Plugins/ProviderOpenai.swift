@@ -10,7 +10,7 @@ extension ProviderCatalog {
             CredentialField("organizationID", "Organization ID", secure: false, optional: true, placeholder: "org-…",
                             env: ["OPENAI_ORGANIZATION_ID"]),
             CredentialField("historyDays", "History days (1-365, default 30)", secure: false, optional: true,
-                            env: ["OPENAI_HISTORY_DAYS"]),
+                            env: ["OPENAI_HISTORY_DAYS"], isSetting: true),
         ],
         dashboard: "https://platform.openai.com/usage",
         statusPage: "https://status.openai.com",
