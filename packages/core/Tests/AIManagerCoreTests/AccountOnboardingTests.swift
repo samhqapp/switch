@@ -111,6 +111,39 @@ final class AccountOnboardingTests: XCTestCase {
         }
     }
 
+    func testStartAccountLoginRejectsAPIKeyAndNonCLIProvidersWithClearGuidance() async throws {
+        let recorder = LoginRunnerRecorder()
+        let manager = try AccountManager(
+            paths: paths,
+            writerCheck: { _ in .inactive },
+            loginRunner: recorder.runner
+        )
+
+        let apiKeyAccount = try await manager.addProviderAccount(
+            providerID: ProviderID(rawValue: "openrouter"),
+            fields: ["apiKey": "sk-or-synthetic-expired-183"]
+        )
+        do {
+            _ = try await manager.startAccountLogin(accountID: apiKeyAccount.id)
+            XCTFail("Expected unsupportedSource error for API key account")
+        } catch let AIManagerError.unsupportedSource(message) {
+            XCTAssertTrue(message.contains("API key"), "Unexpected message: \(message)")
+            XCTAssertFalse(message.contains("is not available"), "Misleading message: \(message)")
+        }
+
+        do {
+            _ = try await manager.startAccountLogin(providerID: ProviderID(rawValue: "cursor"))
+            XCTFail("Expected unsupportedSource error for non-CLI provider")
+        } catch let AIManagerError.unsupportedSource(message) {
+            XCTAssertTrue(message.contains("official Cursor app"), "Unexpected message: \(message)")
+            XCTAssertFalse(message.contains("is not available"), "Misleading message: \(message)")
+        }
+
+        XCTAssertEqual(recorder.launchCount, 0)
+        XCTAssertFalse(fileManager.fileExists(
+            atPath: paths.applicationSupport.appending(path: "account-login").path))
+    }
+
     func testClaudeProfilesKeepIndependentConfigAndDefault() async throws {
         paths.claudeExecutable = TestCLI.trueExecutable
         let recorder = LoginRunnerRecorder()

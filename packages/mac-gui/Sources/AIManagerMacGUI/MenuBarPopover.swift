@@ -277,8 +277,14 @@ struct MenuBarAccountSnapshot: Identifiable, Equatable, Sendable {
     self.showsUsage = showsUsage
   }
 
-  /// The row shows one prompt line and one button instead of usage: Sign in or Allow access.
+  /// True when the account has an interactive sign-in flow in Switch.
+  var canSignInAgain: Bool { ProviderChoices.canSignInAgain(providerID) }
+
+  /// The row shows one prompt line instead of usage: Sign in, Allow access, or key/app guidance.
   var showsPrompt: Bool { !isVerified || needsDroidAccess }
+
+  /// The row shows an action button on the prompt line ("Allow access" or "Sign in").
+  var showsPromptButton: Bool { needsDroidAccess || (!isVerified && canSignInAgain) }
 
   var supportsUsageRefresh: Bool { providerID.showsMenuUsageControls }
 

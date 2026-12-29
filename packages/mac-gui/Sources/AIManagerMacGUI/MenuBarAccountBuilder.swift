@@ -33,7 +33,7 @@ enum MenuBarAccountBuilder {
       id: account.id,
       identity: account.identity.notificationLabel,
       detail: detail(account),
-      isVerified: canSwitch(account),
+      isVerified: canSwitch(account) && usageState?.needsSignIn != true,
       isActive: status.isDefault(account),
       usage: usage,
       showsUsage: showsUsage,

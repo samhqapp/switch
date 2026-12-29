@@ -23,11 +23,18 @@ extension AccountManager {
         if providerID == .droid { return try lock.withLock { try startDroidLogin(accountID: accountID) } }
         if providerID == .claudeCode { return try claudeProfiles.startLogin(accountID: accountID) }
         if ![.codex, .grokBuild].contains(providerID),
-           let spec = providerSpecs.first(where: { $0.id == providerID }),
-           spec.style == .files, spec.login != nil {
-            var start = try providerStore.startLogin(providerID, accountID: accountID)
-            start.opensInTerminal = true
-            return start
+           let spec = providerSpecs.first(where: { $0.id == providerID }) {
+            if spec.style == .files, spec.login != nil {
+                var start = try providerStore.startLogin(providerID, accountID: accountID)
+                start.opensInTerminal = true
+                return start
+            }
+            if spec.style == .secret, !spec.fields.isEmpty {
+                throw AIManagerError.unsupportedSource(
+                    "\(spec.name) uses an API key and cannot sign in again. Add a new key, then delete the expired account.")
+            }
+            throw AIManagerError.unsupportedSource(
+                "\(spec.name) has no CLI sign-in command. Sign in with the official \(spec.name) app, then import it.")
         }
         guard Self.providerCatalog.first(where: { $0.id == providerID })?.availability == .enabled else {
             throw AIManagerError.unsupportedSource(
