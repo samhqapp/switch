@@ -78,10 +78,33 @@ struct ClaudeCodeProfiles {
     }
 
     /// The email plain `claude` is signed in as, from `~/.claude.json` (no token is read).
-    func liveEmail() -> String? {
-        guard CoreSupport.entryExists(sharedHome), let data = Self.boundedRead(configFile(sharedHome)),
-              let email = try? JSON(data: data)["oauthAccount"]["emailAddress"].string, !email.isEmpty else { return nil }
-        return email
+    func liveEmail() -> String? { signedIn(sharedHome)?.email }
+
+    private func signedIn(_ home: URL) -> (email: String, organization: String?)? {
+        guard CoreSupport.entryExists(home), let data = Self.boundedRead(configFile(home)),
+              let account = try? JSON(data: data)["oauthAccount"],
+              let email = account["emailAddress"].string, !email.isEmpty else { return nil }
+        return (email, account["organizationUuid"].string)
+    }
+
+    /// The running sessions that use this account's login. A session belongs to the login of its folder: the
+    /// account's own profile, the folder from before a new sign-in, or `~/.claude`. One email can have a saved
+    /// account for each organization. A folder Switch does not manage keeps its own history, so its sessions
+    /// could not resume and are left alone.
+    func sessions(_ found: [RunningCLI], on id: UUID) throws -> [RunningCLI] {
+        let saved = try accounts()
+        guard let account = saved.first(where: { $0.id == id }) else { throw AIManagerError.accountNotFound }
+        func path(_ url: URL) -> String { url.standardizedFileURL.path }
+        let own = path(account.home)
+        let others = Set(saved.filter { $0.id != id }.map { path($0.home) })
+        let organization = signedIn(account.home)?.organization
+        return found.filter { cli in
+            guard let dir = cli.configDir.map({ URL(fileURLWithPath: $0) }), !others.contains(path(dir)),
+                  isLive(dir) || path(dir) == own || path(dir).hasPrefix(path(root) + "/") else { return false }
+            guard let login = signedIn(dir), let email = account.identity.email else { return path(dir) == own }
+            return login.email.caseInsensitiveCompare(email) == .orderedSame
+                && (organization == nil || login.organization == nil || login.organization == organization)
+        }
     }
 
     /// Shows the plain `claude` login (from `~/.claude.json`) when no saved or deleted profile has it.

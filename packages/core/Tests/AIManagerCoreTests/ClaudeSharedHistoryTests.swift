@@ -97,6 +97,76 @@ final class ClaudeSharedHistoryTests: XCTestCase {
         XCTAssertFalse(fileManager.fileExists(atPath: config(mismatch.session.id).path))
     }
 
+    // MARK: Auto Switch sessions
+
+    private func session(_ pid: Int32, in home: URL) -> RunningCLI {
+        RunningCLI(pid: pid, tool: .claude, command: "claude", sessionID: UUID().uuidString, cwd: "/tmp",
+                   transcript: home.appending(path: "projects/x.jsonl"), configDir: home.path)
+    }
+
+    private func signIn(_ profiles: ClaudeCodeProfiles, _ email: String, again: UUID? = nil) async throws -> AccountRecord {
+        let login = try profiles.startLogin(accountID: again)
+        try write(#"{"oauthAccount":{"emailAddress":"\#(email)"}}"#,
+                  to: config(login.session.id).appending(path: ".claude.json"))
+        let check = try await profiles.checkLogin(login.session.id)
+        return try XCTUnwrap(check.account)
+    }
+
+    private func signInPlainClaude(_ email: String) throws {
+        try write("{}", to: shared.appending(path: "settings.json"))
+        try write(#"{"oauthAccount":{"emailAddress":"\#(email)"}}"#, to: userHome.appending(path: ".claude.json"))
+    }
+
+    func testAutoSwitchLeavesSessionsOfAnotherLoginAlone() async throws {
+        let profiles = try makeProfiles()
+        let account = try await signIn(profiles, "a@example.test")
+        try signInPlainClaude("other@example.test")
+        let found = [session(1, in: account.home), session(2, in: shared), session(3, in: config(UUID()))]
+        XCTAssertEqual(try profiles.sessions(found, on: account.id).map(\.pid), [1])
+    }
+
+    /// One email can have a saved account for each organization, and plain Claude uses one of them.
+    func testAutoSwitchKeepsOrganizationsOfOneEmailApart() async throws {
+        let profiles = try makeProfiles()
+        let work = try await signIn(profiles, "a@example.test")
+        let personal = try await signIn(profiles, "a@example.test")
+        func signedIn(_ organization: String) -> String {
+            #"{"oauthAccount":{"emailAddress":"a@example.test","organizationUuid":"\#(organization)"}}"#
+        }
+        try write(signedIn("work"), to: work.home.appending(path: ".claude.json"))
+        try write(signedIn("personal"), to: personal.home.appending(path: ".claude.json"))
+        try write("{}", to: shared.appending(path: "settings.json"))
+        try write(signedIn("personal"), to: userHome.appending(path: ".claude.json"))
+        let found = [session(1, in: work.home), session(2, in: personal.home), session(3, in: shared)]
+        XCTAssertEqual(try profiles.sessions(found, on: work.id).map(\.pid), [1])
+        XCTAssertEqual(try profiles.sessions(found, on: personal.id).map(\.pid), [2, 3])
+    }
+
+    func testAutoSwitchLeavesFoldersItDoesNotManageAlone() async throws {
+        let profiles = try makeProfiles()
+        let account = try await signIn(profiles, "a@example.test")
+        let own = userHome.appending(path: "my-claude")
+        try write(#"{"oauthAccount":{"emailAddress":"a@example.test"}}"#, to: own.appending(path: ".claude.json"))
+        XCTAssertEqual(try profiles.sessions([session(1, in: own)], on: account.id).map(\.pid), [])
+    }
+
+    func testAutoSwitchFindsPlainClaudeSessionsOfTheSameLogin() async throws {
+        let profiles = try makeProfiles()
+        let account = try await signIn(profiles, "a@example.test")
+        try signInPlainClaude("A@example.test")
+        XCTAssertEqual(try profiles.sessions([session(1, in: shared)], on: account.id).map(\.pid), [1])
+    }
+
+    func testAutoSwitchFindsSessionsAfterSigningInAgain() async throws {
+        let profiles = try makeProfiles()
+        let first = try await signIn(profiles, "a@example.test")
+        let second = try await signIn(profiles, "a@example.test", again: first.id)
+        let third = try await signIn(profiles, "a@example.test", again: first.id)
+        XCTAssertEqual(Set([first.home, second.home, third.home]).count, 3, "setup: each sign-in has its own folder")
+        let found = [session(1, in: first.home), session(2, in: second.home), session(3, in: third.home)]
+        XCTAssertEqual(try profiles.sessions(found, on: first.id).map(\.pid), [1, 2, 3])
+    }
+
     func testClaudeReauthenticationKeepsNativeHomeWithoutCredentialFileAcrossRestart() async throws {
         let profiles = try makeProfiles()
         let login = try profiles.startLogin()

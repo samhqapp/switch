@@ -136,11 +136,11 @@ final class AutoSwitchController {
     default: return []
     }
     let defaultConfig = model.paths.userHome.appending(path: ".claude", directoryHint: .isDirectory)
-    let old = oldAccountID.uuidString
-    return await Task.detached(priority: .utility) {
-      RunningCLIs.find(claudeDefaultConfig: defaultConfig, tool: tool) { dir in
-        dir == defaultConfig.path || dir.contains(old)
-      }
+    let found = await Task.detached(priority: .utility) {
+      RunningCLIs.find(claudeDefaultConfig: defaultConfig, tool: tool)
     }.value
+    guard tool == .claude else { return found }
+    // When the owner of a session is unknown, it keeps running.
+    return (try? await model.manager?.claudeSessions(found, on: oldAccountID)) ?? []
   }
 }
