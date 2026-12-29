@@ -1094,6 +1094,19 @@ extension AccountManager {
         )
     }
 
+    /// The files an interrupted deletion owns. Anything outside the account's own files is refused.
+    private func deletionTargets(_ operation: RecoveryOperation, account: AccountRecord) throws -> [RecoveryTarget] {
+        try validateDeleteTargets(account)
+        let targets = try recoveryTargets(operation)
+        var expected = [account.home, account.credentialFile]
+        if account.identity.providerID == .droid { expected.append(droidUsageKey(account.id)) }
+        guard Set(targets.map { $0.destination.standardizedFileURL.path })
+            .isSubset(of: Set(expected.map { $0.standardizedFileURL.path })) else {
+            throw AIManagerError.unsafePath("Account deletion recovery contains an unmanaged target.")
+        }
+        return targets
+    }
+
     private func recoverDeleteAccount(
         _ pending: RecoveryOperation
     ) throws -> RecoveryResult {
@@ -1102,15 +1115,7 @@ extension AccountManager {
               operation.registryAccountID == account.id else {
             throw AIManagerError.invalidSource("Account deletion recovery is incomplete.")
         }
-        try validateDeleteTargets(account)
-        let targets = try recoveryTargets(operation)
-        let expected = [
-            account.home.standardizedFileURL.path,
-            account.credentialFile.standardizedFileURL.path,
-        ]
-        guard Set(targets.map { $0.destination.standardizedFileURL.path }).isSubset(of: Set(expected)) else {
-            throw AIManagerError.unsafePath("Account deletion recovery contains an unmanaged target.")
-        }
+        let targets = try deletionTargets(operation, account: account)
 
         let registry = try loadRegistry()
         if registry.accounts.contains(where: { $0.id == account.id }) {
@@ -1144,8 +1149,9 @@ extension AccountManager {
             )
         }
 
-        let providerID = operation.previousAccount?.identity.providerID ?? .codex
-        guard registry.defaultAccountID(for: providerID) == operation.previousDefaultAccountID else {
+        // Deleting the default account without a replacement leaves no default.
+        let expectedDefault = operation.previousDefaultAccountID == account.id ? nil : operation.previousDefaultAccountID
+        guard registry.defaultAccountID(for: account.identity.providerID) == expectedDefault else {
             operation.phase = .conflicted
             try saveOperation(operation)
             return .init(
@@ -1166,9 +1172,13 @@ extension AccountManager {
             }
             try fileManager.removeItem(at: target.destination)
         }
+        return try finishDeletedAccount(&operation, accountID: account.id)
+    }
+
+    private func finishDeletedAccount(_ operation: inout RecoveryOperation, accountID: UUID) throws -> RecoveryResult {
         try? fileManager.removeItem(at: operation.backup)
         try finishOperation(&operation)
-        if let accountID = operation.registryAccountID ?? operation.previousAccount?.id { forgetLabel(accountID) }
+        forgetLabel(accountID)
         return .init(
             operationID: operation.id,
             outcome: .completed,
@@ -1185,10 +1195,40 @@ extension AccountManager {
               operation.registryAccountID == account.id else {
             throw AIManagerError.invalidSource("Account deletion recovery is incomplete.")
         }
-        try validateDeleteTargets(account)
-        let targets = try recoveryTargets(operation)
+        let targets = try deletionTargets(operation, account: account)
+        var registry = try loadRegistry()
+        let isDeleted = !registry.accounts.contains { $0.id == account.id }
+        if choice == .preserveCurrent {
+            if isDeleted {
+                for target in targets where CoreSupport.entryExists(target.destination) {
+                    try fileManager.removeItem(at: target.destination)
+                }
+                return try finishDeletedAccount(&operation, accountID: account.id)
+            }
+            // The registry still has the account, so its current files stay and only the deletion is dropped.
+            guard targets.allSatisfy({ CoreSupport.entryExists($0.destination) }) else {
+                throw AIManagerError.operationFailed("A managed account file is missing. Restore the protected backup instead.")
+            }
+            switch account.identity.providerID {
+            case .droid:
+                for index in registry.accounts.indices where registry.accounts[index].id == account.id {
+                    try droidProvider.requireLogin(droidProvider.files(in: account.credentialFile))
+                    registry.accounts[index].credentialDigest = try treeDigest(account.credentialFile)
+                }
+            case .grokBuild: try refreshManagedGrokCredentialsTouched(by: operation, registry: &registry)
+            default: try refreshManagedCredentialsTouched(by: operation, registry: &registry)
+            }
+            try saveRegistry(registry)
+            try? fileManager.removeItem(at: operation.backup)
+            operation.phase = .rolledBack
+            try saveOperation(operation)
+            return .init(
+                operationID: operation.id,
+                outcome: .rolledBack,
+                message: "The account deletion was cancelled and its current files were kept."
+            )
+        }
         try validateRecoveryBackups(targets, keepLinks: true)
-        _ = choice
         try preserveRecoveryTargets(targets, under: operation.backup)
         for target in targets {
             guard let backup = target.backup else {
@@ -1199,10 +1239,14 @@ extension AccountManager {
             }
             try copyPortable(backup, to: target.destination, keepLinks: true)
         }
-        var registry = try loadRegistry()
-        if !registry.accounts.contains(where: { $0.id == account.id }) {
+        if isDeleted {
             registry.accounts.append(account)
+            let providerID = account.identity.providerID
+            if operation.previousDefaultAccountID == account.id, registry.defaultAccountID(for: providerID) == nil {
+                registry.setDefaultAccountID(account.id, for: providerID)
+            }
             try saveRegistry(registry)
+            unforgetLogins(try removalKeys(of: account.id))
         }
         operation.phase = .rolledBack
         try saveOperation(operation)

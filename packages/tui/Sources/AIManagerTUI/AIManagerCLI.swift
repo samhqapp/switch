@@ -307,7 +307,9 @@ struct AIManagerCLI {
                 throw CLIError.message("Recovery operation is not conflicted.")
             }
             let prompt = choice == .preserveCurrent
-                ? "Keep the current data and finish recovery? The protected backup will remain at \(operation.backup.path)."
+                ? "Keep the current data and finish recovery? " + (operation.kind == "delete-account"
+                    ? "A deleted account stays deleted, and its protected backup is removed."
+                    : "The protected backup will remain at \(operation.backup.path).")
                 : "Restore the protected backup from \(operation.backup.path)? The current data will be preserved inside that backup."
             try confirm(input, prompt)
             await output(
