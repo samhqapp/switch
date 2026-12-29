@@ -217,6 +217,18 @@ final class ProviderAccountStoreTests: XCTestCase {
         }
     }
 
+    func testAnUnreadableAccountIsNotReplacedByAnotherEndpoint() throws {
+        let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == "litellm" })
+        let store = try makeStore([spec])
+        let first = try store.addSecret(spec.id, fields: ["apiKey": "k", "baseURL": "https://a.example.test"])
+        let damaged = Data("damaged".utf8)
+        try damaged.write(to: first.credentialFile)
+        let second = try store.addSecret(spec.id, fields: ["apiKey": "k", "baseURL": "https://b.example.test"])
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(try store.accounts().count, 2)
+        XCTAssertEqual(try Data(contentsOf: first.credentialFile), damaged)
+    }
+
     func testDisplaySettingsUpdateTheSavedAccount() throws {
         let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == "litellm" })
         let store = try makeStore([spec])

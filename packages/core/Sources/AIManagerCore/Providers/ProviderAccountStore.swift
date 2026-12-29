@@ -738,13 +738,14 @@ struct ProviderAccountStore {
     private func savedPosition(_ spec: ProviderSpec, _ credential: ProviderCredential, key: String, in index: Index) -> Int? {
         let saved = index.accounts.indices.filter { index.accounts[$0].identity.providerID == spec.id }
         guard spec.style == .secret else { return saved.first { index.accounts[$0].identity.userID == key } }
+        let scope = scopeFields(spec)
         let sameSecret = saved.compactMap { position -> (position: Int, fields: [String: String])? in
             guard let old = try? readVault(index.accounts[position]) else {
-                return index.accounts[position].identity.userID == key ? (position, [:]) : nil
+                // An unreadable account may belong to another endpoint, so it is replaced only when there is no scope.
+                return scope.isEmpty && index.accounts[position].identity.userID == key ? (position, [:]) : nil
             }
             return identity(spec, old).key == key ? (position, old.fields) : nil
         }
-        let scope = scopeFields(spec)
         if let exact = sameSecret.first(where: { old in scope.allSatisfy { old.fields[$0] == credential.fields[$0] } }) {
             return exact.position
         }
