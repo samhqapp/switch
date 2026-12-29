@@ -125,6 +125,31 @@ final class ClaudeSharedHistoryTests: XCTestCase {
         XCTAssertEqual(try profiles.sessions(found, on: account.id).map(\.pid), [1])
     }
 
+    /// One email can have a saved account for each organization, and plain Claude uses one of them.
+    func testAutoSwitchKeepsOrganizationsOfOneEmailApart() async throws {
+        let profiles = try makeProfiles()
+        let work = try await signIn(profiles, "a@example.test")
+        let personal = try await signIn(profiles, "a@example.test")
+        func signedIn(_ organization: String) -> String {
+            #"{"oauthAccount":{"emailAddress":"a@example.test","organizationUuid":"\#(organization)"}}"#
+        }
+        try write(signedIn("work"), to: work.home.appending(path: ".claude.json"))
+        try write(signedIn("personal"), to: personal.home.appending(path: ".claude.json"))
+        try write("{}", to: shared.appending(path: "settings.json"))
+        try write(signedIn("personal"), to: userHome.appending(path: ".claude.json"))
+        let found = [session(1, in: work.home), session(2, in: personal.home), session(3, in: shared)]
+        XCTAssertEqual(try profiles.sessions(found, on: work.id).map(\.pid), [1])
+        XCTAssertEqual(try profiles.sessions(found, on: personal.id).map(\.pid), [2, 3])
+    }
+
+    func testAutoSwitchLeavesFoldersItDoesNotManageAlone() async throws {
+        let profiles = try makeProfiles()
+        let account = try await signIn(profiles, "a@example.test")
+        let own = userHome.appending(path: "my-claude")
+        try write(#"{"oauthAccount":{"emailAddress":"a@example.test"}}"#, to: own.appending(path: ".claude.json"))
+        XCTAssertEqual(try profiles.sessions([session(1, in: own)], on: account.id).map(\.pid), [])
+    }
+
     func testAutoSwitchFindsPlainClaudeSessionsOfTheSameLogin() async throws {
         let profiles = try makeProfiles()
         let account = try await signIn(profiles, "a@example.test")
