@@ -24,8 +24,8 @@ private enum TerminalScreen {
 private enum TerminalMainAction: CaseIterable, Equatable {
     case addAccount
     case importAccount
-    case importDroid
     case checkLogin
+    case importDroid
     case submitLoginCode
     case cancelLogin
     case discover
@@ -158,7 +158,7 @@ struct AIManagerCLI {
             } else if count == nil, let lines = Int(value), lines > 0 {
                 count = lines
             } else {
-                throw CLIError.message("Usage: ai-manager logs [lines] [--path]")
+                throw CLIError.message("Usage: switch logs [lines] [--path]")
             }
         }
         if showPath { return log.fileURL.path }
@@ -338,7 +338,7 @@ struct AIManagerCLI {
             try confirm(input, "Back up \(issue.localPath.path) under \(issue.backupRoot.path) and restore its link to \(issue.intendedTarget.path)?")
             await output(try await manager.repairLinkedSetting(accountID: accountID, relativePath: relativePath, reviewedFingerprint: fingerprint), json: input.json)
         case "interactive": try await interactive(manager, paths: input.paths)
-        default: throw CLIError.message("Unknown command '\(input.command)'. Run ai-manager help.")
+        default: throw CLIError.message("Unknown command '\(input.command)'. Run switch help.")
         }
     }
 
@@ -1262,8 +1262,8 @@ struct AIManagerCLI {
             }
             for session in snapshot.pendingLoginSessions {
                 print("Pending \(providerName(session.providerID)) login: \(session.id.uuidString)")
-                print("  Check: ai-manager check-login \(session.id.uuidString) --yes")
-                print("  Cancel: ai-manager cancel-login \(session.id.uuidString) --yes")
+                print("  Check: switch check-login \(session.id.uuidString) --yes")
+                print("  Cancel: switch cancel-login \(session.id.uuidString) --yes")
             }
             if !snapshot.pendingRecovery.isEmpty { print("Pending recovery: \(snapshot.pendingRecovery.count)") }
         case let sources as [DiscoveredSource]: printDiscovery(sources)
@@ -1327,56 +1327,56 @@ struct AIManagerCLI {
     Switch manages file-based accounts for supported AI tools without using Keychain.
 
     Usage:
-      ai-manager version [--json]                          Print the CLI version without loading accounts
-      ai-manager logs [lines] [--path]                      Print the event log's last lines (default 50) or its path
-      ai-manager providers [--json]
-      ai-manager refresh [--yes] [--json]
-      ai-manager adopt [--yes] [--json]                     Alias for refresh
-      ai-manager add [codex|grok-build|claude-code] [--yes] [--json]    Start isolated browser sign-in
-      ai-manager add <provider> --field key=value [--field ...] [--stdin] [--json]
-                                                            Save an API key, token, or cookie (secret providers)
-      ai-manager add <provider> [--yes]                     Sign in another account in this terminal (file providers)
-      ai-manager import <provider> [--yes] [--json]         Save the current sign-in of a file provider
-      ai-manager start-login [provider] [--yes] [--json]    Alias for add
-      ai-manager usage [provider|account-uuid] [--json] [--force]
+      switch usage [provider|account-uuid] [--json] [--force]
                                                             Limits for saved accounts (schema switch.limits.v1)
-      ai-manager history [--json] [--period today|week|month|year] [--group account|model|project]
+      switch use <account-uuid> [--yes] [--json]
+      switch add [codex|grok-build|claude-code] [--yes] [--json]    Start isolated browser sign-in
+      switch add <provider> --field key=value [--field ...] [--stdin] [--json]
+                                                            Save an API key, token, or cookie (secret providers)
+      switch add <provider> [--yes]                         Sign in another account in this terminal (file providers)
+      switch add droid [--yes] [--json]                     Prepare an isolated Terminal login
+      switch status [--json]                                Adopt first live account; list pending logins
+      switch open <account-uuid> [-- provider arguments]
+      switch providers [--json]
+      switch history [--json] [--period today|week|month|year] [--group account|model|project]
                                                             Token and cost history behind the Overview
-      ai-manager guard --provider <id> [--account <uuid>] --min-remaining <0-100> [--window <id>] [--json] [--fail-open]
+      switch guard --provider <id> [--account <uuid>] --min-remaining <0-100> [--window <id>] [--json] [--fail-open]
                                                             Exit 0 allow, 1 block, 64 bad arguments, 69 unknown
-      ai-manager check-login <session-uuid> [--name <Droid-name>] [--keep-saved|--use-login] [--yes] [--json]
-      ai-manager submit-login-code <session-uuid> --stdin [--yes] [--json]
+      switch refresh [--yes] [--json]
+      switch adopt [--yes] [--json]                         Alias for refresh
+      switch import <provider> [--yes] [--json]             Save the current sign-in of a file provider
+      switch import-droid --name <account-name> [--yes] [--json]
+      switch start-login [provider] [--yes] [--json]        Alias for add
+      switch check-login <session-uuid> [--name <Droid-name>] [--keep-saved|--use-login] [--yes] [--json]
+      switch submit-login-code <session-uuid> --stdin [--yes] [--json]
                                                             Read a Grok authorization code from standard input
-      ai-manager cancel-login <session-uuid> [--yes] [--json]
-      ai-manager status [--json]                            Adopt first live account; list pending logins
-      ai-manager discover [path] [--json]
-      ai-manager plan <path> [--mode auth-only|full] [--use-imported path] [--review-external path] [--json]
-      ai-manager advanced-import <path> [import options]     Import an existing Codex folder or auth.json
-      ai-manager import <path> [--mode auth-only|full] [--keep-shared path] [--use-imported path] [--review-external path] [--yes] [--json]
-      ai-manager use <account-uuid> [--yes] [--json]
-      ai-manager rename <account-uuid> --name <new-name, empty for automatic> [--yes] [--json]
-      ai-manager reorder <account-uuid>... [--yes] [--json]  Save the order of all accounts
-      ai-manager import-droid --name <account-name> [--yes] [--json]
-      ai-manager add droid [--yes] [--json]                Prepare an isolated Terminal login
-      ai-manager open <account-uuid> [-- provider arguments]
-      ai-manager saved-auth <account-uuid>                Print saved auth or Claude config path
-      ai-manager remove <account-uuid> [--replacement <account-uuid>] [--yes] [--json]
-      ai-manager verify <account-uuid> [--json]
-      ai-manager recover [--yes] [--json]
-      ai-manager resolve-recovery <operation-uuid> (--keep-current|--restore-backup) [--yes] [--json]
-      ai-manager inspect-links [account-uuid] [--json]
-      ai-manager repair-link <account-uuid> <settings-path> --fingerprint <sha256> [--yes] [--json]
-      ai-manager missions [list|owner|plan|resume|start] [mission-id] [--account UUID] [--yes] [--json]
+      switch cancel-login <session-uuid> [--yes] [--json]
+      switch discover [path] [--json]
+      switch plan <path> [--mode auth-only|full] [--use-imported path] [--review-external path] [--json]
+      switch advanced-import <path> [import options]        Import an existing Codex folder or auth.json
+      switch import <path> [--mode auth-only|full] [--keep-shared path] [--use-imported path] [--review-external path] [--yes] [--json]
+      switch rename <account-uuid> --name <new-name, empty for automatic> [--yes] [--json]
+      switch reorder <account-uuid>... [--yes] [--json]     Save the order of all accounts
+      switch saved-auth <account-uuid>                      Print saved auth or Claude config path
+      switch remove <account-uuid> [--replacement <account-uuid>] [--yes] [--json]
+      switch verify <account-uuid> [--json]
+      switch recover [--yes] [--json]
+      switch resolve-recovery <operation-uuid> (--keep-current|--restore-backup) [--yes] [--json]
+      switch inspect-links [account-uuid] [--json]
+      switch repair-link <account-uuid> <settings-path> --fingerprint <sha256> [--yes] [--json]
+      switch missions [list|owner|plan|resume|start] [mission-id] [--account UUID] [--yes] [--json]
                                                             Resume and start run in this terminal, without --json
-      ai-manager claude-shell [status|enable|disable] [--yes] [--json]
-      ai-manager droid-usage-key <account-uuid> [--stdin|--remove] [--yes] [--json]
-      ai-manager auto-switch --provider id [--min-remaining percent] [--yes] [--json]
-      ai-manager cleanup sources|scan <source>|trash <source> --item <id>...|trash-list <source>|restore <source> <batch-uuid>|purge <source> <batch-uuid> [--yes] [--json]
-      ai-manager cleanup review <source> --item <id>... [--json]
-      ai-manager cleanup samples [--older-than ISO8601] [--json]
-      ai-manager cleanup remove-samples --sample <id>... [--yes] [--json]
-      ai-manager backup list|configure <source> --destination <folder> [--include-logins|--exclude-logins] [--prompts-only|--full-content] [--schedule off|daily|weekly] [--keep N]|retire <source>|run <set-uuid>|history <set-uuid>|restore <set-uuid> <snapshot-id> [--destination folder] [--item path] [--include-logins] [--yes] [--json]
-      ai-manager interactive
+      switch claude-shell [status|enable|disable] [--yes] [--json]
+      switch droid-usage-key <account-uuid> [--stdin|--remove] [--yes] [--json]
+      switch auto-switch --provider id [--min-remaining percent] [--yes] [--json]
+      switch cleanup sources|scan <source>|trash <source> --item <id>...|trash-list <source>|restore <source> <batch-uuid>|purge <source> <batch-uuid> [--yes] [--json]
+      switch cleanup review <source> --item <id>... [--json]
+      switch cleanup samples [--older-than ISO8601] [--json]
+      switch cleanup remove-samples --sample <id>... [--yes] [--json]
+      switch backup list|configure <source> --destination <folder> [--include-logins|--exclude-logins] [--prompts-only|--full-content] [--schedule off|daily|weekly] [--keep N]|retire <source>|run <set-uuid>|history <set-uuid>|restore <set-uuid> <snapshot-id> [--destination folder] [--item path] [--include-logins] [--yes] [--json]
+      switch logs [lines] [--path]                          Print the event log's last lines (default 50) or its path
+      switch version [--json]                               Print the CLI version without loading accounts
+      switch interactive
 
     Isolation overrides: AI_MANAGER_ROOT, AI_MANAGER_DEFAULT_HOME,
     AI_MANAGER_CREDENTIAL_STORE, AI_MANAGER_SHARED_ROOT,
@@ -1617,13 +1617,13 @@ private struct TerminalMenu {
     ) -> String {
         if providerID.isGenericProvider {
             switch action {
-            case .setDefault: return isDefault ? "✓✓ Using as default" : "✓  Switch to this account"
+            case .setDefault: return isDefault ? "✓✓ Using as default" : "✓  Switch"
             case .refreshLimits: return "↻  Refresh usage"
             default: break
             }
         }
         return switch action {
-        case .setDefault: isDefault ? "✓✓ Using as default" : "✓  Set as default"
+        case .setDefault: isDefault ? "✓✓ Using as default" : "✓  Switch"
         case .openCodex: "▶  Open \(providerID == .codex ? "Codex" : providerID.displayName)"
         case .refreshLimits: providerID == .codex ? "↻  Refresh limits" : "↻  Refresh usage"
         case .verifyFiles: "⌕  Check account files"
@@ -1996,8 +1996,8 @@ private struct SafeLoginStart: Encodable {
         stagingHome = (start.launchSpec.environment["CODEX_HOME"] ?? start.launchSpec.environment["FACTORY_HOME_OVERRIDE"]).map {
             URL(fileURLWithPath: $0, isDirectory: true)
         }
-        checkCommand = "ai-manager check-login \(start.session.id.uuidString) --yes"
-        cancelCommand = "ai-manager cancel-login \(start.session.id.uuidString) --yes"
+        checkCommand = "switch check-login \(start.session.id.uuidString) --yes"
+        cancelCommand = "switch cancel-login \(start.session.id.uuidString) --yes"
     }
 }
 
@@ -2254,7 +2254,7 @@ struct CommandLineInput {
     func providerID() throws -> ProviderID {
         let value = positional.first ?? ProviderID.codex.rawValue
         guard let provider = AccountManager.providerCatalog.first(where: { $0.id.rawValue == value }) else {
-            throw CLIError.message("Unknown provider '\(value)'. Run ai-manager providers.")
+            throw CLIError.message("Unknown provider '\(value)'. Run switch providers.")
         }
         return provider.id
     }

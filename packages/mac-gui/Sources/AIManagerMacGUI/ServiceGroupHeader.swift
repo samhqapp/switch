@@ -19,7 +19,7 @@ struct ServiceGroupHeader: View, Equatable {
   }
 
   private var order: [ProviderID] { MenuBarServicePreferences.orderedProviders(providers) }
-  private var help: String { showsInTray ? "Hide from menu bar" : "Show in menu bar" }
+  private var help: String { showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar" }
 
   var body: some View {
     HStack(spacing: 8) {
@@ -91,7 +91,7 @@ struct AccountTrayEye: View {
   static let size: CGFloat = 18
 
   var body: some View {
-    let help = showsInTray ? "Hide account from menu bar" : "Show account in menu bar"
+    let help = showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar"
     Button {
       MenuBarServicePreferences.toggleAccountVisibility(accountID)
     } label: {

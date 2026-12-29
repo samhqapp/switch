@@ -14,4 +14,15 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(SettingsSearch.visibleIDs("crore"), ["numbers"])
         XCTAssertTrue(SettingsSearch.visibleIDs("number format")?.contains("numbers") == true)
     }
+
+    func testUnifiedSettingTitlesAndAccountsTabOrder() throws {
+        XCTAssertEqual(SettingsCopy.autoSwitchRunningCLIs, "Open terminal sessions")
+        XCTAssertTrue(SettingsSearch.visibleIDs("open terminal sessions")?.contains("auto-clis") == true)
+        XCTAssertTrue(SettingsSearch.visibleIDs("cli")?.contains("auto-clis") == true)
+        XCTAssertEqual(SettingsCopy.notificationRows.first?.title, "Under 10% left")
+        let ids = SettingsSearch.entries.map(\.id)
+        let autoIndex = try XCTUnwrap(ids.firstIndex(of: "auto"))
+        let domainIndex = try XCTUnwrap(ids.firstIndex(of: "domain"))
+        XCTAssertLessThan(autoIndex, domainIndex)
+    }
 }

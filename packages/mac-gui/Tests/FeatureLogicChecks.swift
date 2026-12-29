@@ -199,7 +199,7 @@ enum FeatureLogicChecks {
         let first = QuotaNotificationEngine.evaluate(input([plain(91)]), store: store, settings: all, now: now)
         try expect(first.alerts.map(\.kind) == [.almostOut], "Almost Out did not fire at 9% left")
         let alert = first.alerts[0]
-        try expect(alert.title == "Almost Out" && alert.body == "Under 10% usage remaining for this window."
+        try expect(alert.title == "Under 10% left" && alert.body == "Under 10% usage remaining for this window."
                    && alert.subtitle == "Codex CLI · a@x.test · Credits", "Almost Out text is wrong: \(alert)")
         // A failed delivery keeps the edge for the next pass.
         store = first.committed(delivered: [])
@@ -223,7 +223,7 @@ enum FeatureLogicChecks {
         try expect(close.alerts.isEmpty, "Cutting It Close repeated")
         let run = QuotaNotificationEngine.evaluate(input([paced(70)]), store: store, settings: all, now: now)
         try expect(run.alerts.map(\.kind) == [.willRunOut], "Yellow to red")
-        try expect(run.alerts[0].title == "Will Run Out"
+        try expect(run.alerts[0].title == "Will run out before reset"
                    && run.alerts[0].body == "Projected to finish before the limit resets.", "Will Run Out text")
         // Blue to red fires Will Run Out only.
         store = QuotaNotificationStore()

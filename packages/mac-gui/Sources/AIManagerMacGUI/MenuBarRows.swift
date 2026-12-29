@@ -847,7 +847,7 @@ extension MenuBarRow {
     Button("Copy name") { store.copy(account.realName) }
   }
 
-  private var trayVisibilityTitle: String { showsInTray ? "Hide from menu bar" : "Show in menu bar" }
+  private var trayVisibilityTitle: String { showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar" }
 }
 
 /// Only geometry and opacity observe the frame clock; text and controls keep their layout.

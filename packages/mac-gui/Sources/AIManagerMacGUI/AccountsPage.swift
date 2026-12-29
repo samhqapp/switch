@@ -525,7 +525,7 @@ struct PauseUsageToggle: View {
   }
 }
 
-/// "Show in Menu Bar" (a checkmark item) and "Use Settings default".
+/// "Show in Popover" (a checkmark item) and "Use Settings Default".
 struct AccountMenuBarItems: View {
   let accountID: UUID
   @AppStorage(MenuBarUsagePreferences.defaultKey) private var defaultShowUsage = true
@@ -537,7 +537,7 @@ struct AccountMenuBarItems: View {
   }
 
   var body: some View {
-    Toggle("Show in Menu Bar", isOn: Binding(
+    Toggle("Show in Popover", isOn: Binding(
       get: { showsOverride ?? defaultShowUsage },
       set: { value in
         MenuBarUsagePreferences.setOverride(value, for: accountID)

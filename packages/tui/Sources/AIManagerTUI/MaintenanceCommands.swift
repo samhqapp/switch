@@ -52,10 +52,10 @@ enum MaintenanceCommands {
             case "review": count = 2; allowed.insert("--item")
             case "trash": count = 2; allowed.formUnion(["--yes", "--item"])
             case "restore", "purge": count = 3; allowed.insert("--yes")
-            default: throw CLIError.message("Unknown cleanup action. Run ai-manager help.")
+            default: throw CLIError.message("Unknown cleanup action. Run switch help.")
             }
         }
-        guard arguments.count == count else { throw CLIError.message("Incorrect number of arguments for \(input.command) \(action). Run ai-manager help.") }
+        guard arguments.count == count else { throw CLIError.message("Incorrect number of arguments for \(input.command) \(action). Run switch help.") }
         guard options.allSatisfy(allowed.contains) else { throw CLIError.message("An option does not apply to \(input.command) \(action).") }
         for option in Set(options) where option != "--item" && option != "--sample" {
             guard options.filter({ $0 == option }).count == 1 else { throw CLIError.message("Pass \(option) only once.") }
@@ -158,7 +158,7 @@ enum MaintenanceCommands {
 
     static func source(_ id: String?, input: CommandLineInput, manager: AccountManager) async throws -> CleanupSource {
         guard let id, let source = try await sources(input, manager: manager).first(where: { $0.id == id }) else {
-            throw CLIError.message("Unknown source. Run ai-manager cleanup sources.")
+            throw CLIError.message("Unknown source. Run switch cleanup sources.")
         }
         return source
     }

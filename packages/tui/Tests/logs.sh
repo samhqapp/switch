@@ -18,7 +18,7 @@ seq 60 >"$log"
 
 reject_logs() {
   if "$binary" logs "$@" >"$AI_MANAGER_ROOT/out" 2>"$AI_MANAGER_ROOT/err" ||
-    [[ -s "$AI_MANAGER_ROOT/out" || "$(cat "$AI_MANAGER_ROOT/err")" != 'Error: Usage: ai-manager logs [lines] [--path]' ]]; then
+    [[ -s "$AI_MANAGER_ROOT/out" || "$(cat "$AI_MANAGER_ROOT/err")" != 'Error: Usage: switch logs [lines] [--path]' ]]; then
     printf 'Expected a usage error and empty stdout for logs %s\n' "$*" >&2
     exit 1
   fi

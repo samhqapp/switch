@@ -77,10 +77,10 @@ if "$binary" add claude-code --yes --json >"$test_root/disabled-provider.json" 2
 fi
 rg -F 'Claude Code CLI was not found.' "$test_root/disabled-provider.log" >/dev/null
 "$binary" help >"$test_root/help.log"
-rg -F 'ai-manager add [codex|grok-build|claude-code]' "$test_root/help.log" >/dev/null
-rg -F 'ai-manager remove <account-uuid>' "$test_root/help.log" >/dev/null
+rg -F 'switch add [codex|grok-build|claude-code]' "$test_root/help.log" >/dev/null
+rg -F 'switch remove <account-uuid>' "$test_root/help.log" >/dev/null
 for command in rename reorder submit-login-code missions claude-shell droid-usage-key auto-switch cleanup backup; do
-  rg -F "ai-manager $command" "$test_root/help.log" >/dev/null
+  rg -F "switch $command" "$test_root/help.log" >/dev/null
 done
 rg -F 'Codex CLI, Grok Build, Droid, and Claude Code are available in this release.' "$test_root/help.log" >/dev/null
 rg -F 'use status to recover their IDs' "$test_root/help.log" >/dev/null
@@ -146,8 +146,8 @@ login_id="$(jq -r '.session.id' "$login_start")"
 jq -e --arg root "$fixture" '
     .session.providerID == "codex"
     and .stagingHome == ("file://" + $root + "/application-support/account-login/" + .session.id + "/home/")
-    and .checkCommand == ("ai-manager check-login " + .session.id + " --yes")
-    and .cancelCommand == ("ai-manager cancel-login " + .session.id + " --yes")
+    and .checkCommand == ("switch check-login " + .session.id + " --yes")
+    and .cancelCommand == ("switch cancel-login " + .session.id + " --yes")
     and (keys | sort) == ["cancelCommand", "checkCommand", "session", "stagingHome"]
   ' "$login_start" >/dev/null
 if rg -i 'access.token|refresh.token|openai.api.key|codex.access.token' "$login_start" >/dev/null; then
@@ -163,8 +163,8 @@ fi
 rg -F "Pending Codex CLI login: $login_id" "$test_root/pending-status.log" >/dev/null
 rg -F 'Droid default: none' "$test_root/pending-status.log" >/dev/null
 rg -F 'Claude Code default: none' "$test_root/pending-status.log" >/dev/null
-rg -F "Check: ai-manager check-login $login_id --yes" "$test_root/pending-status.log" >/dev/null
-rg -F "Cancel: ai-manager cancel-login $login_id --yes" "$test_root/pending-status.log" >/dev/null
+rg -F "Check: switch check-login $login_id --yes" "$test_root/pending-status.log" >/dev/null
+rg -F "Cancel: switch cancel-login $login_id --yes" "$test_root/pending-status.log" >/dev/null
 "$binary" check-login "$login_id" --yes --json \
   | jq -e '.state == "waitingForLogin" and .account == null' >/dev/null
 login_home="$fixture/application-support/account-login/$login_id/home"

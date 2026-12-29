@@ -237,11 +237,11 @@
     });
   }
   const ALERTS = [
-    ['Almost Out', 'Claude Code · ada.lovelace · Weekly', 'Under 10% usage remaining for this window.'],
-    ['Cutting It Close', 'Codex CLI · grace.hopper · Weekly', 'Projected to finish close to your limit.'],
-    ['Will Run Out', 'Claude Code · ada.lovelace · Session', 'Projected to finish before the limit resets.'],
+    ['Under 10% left', 'Claude Code · ada.lovelace · Weekly', 'Under 10% usage remaining for this window.'],
+    ['May run out before reset', 'Codex CLI · grace.hopper · Weekly', 'Projected to finish close to your limit.'],
+    ['Will run out before reset', 'Claude Code · ada.lovelace · Session', 'Projected to finish before the limit resets.'],
     ['Available again', 'Codex CLI · linus.torvalds · Weekly', 'This window has reset. You can use this account again.'],
-    ['Almost Out', 'Codex CLI · grace.hopper · Session', 'Under 10% usage remaining for this window.'],
+    ['Under 10% left', 'Codex CLI · grace.hopper · Session', 'Under 10% usage remaining for this window.'],
   ];
   // macOS banners: they stack as they arrive, open into their Notification Center group, then close.
   function initAlerts(el) {
