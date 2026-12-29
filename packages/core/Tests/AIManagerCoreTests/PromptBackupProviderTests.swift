@@ -193,6 +193,43 @@ final class PromptBackupProviderTests: XCTestCase {
         try await checkDatabasePrompts(v2: true)
     }
 
+    private func sessionCount(_ url: URL) throws -> Int32 {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT count(*) FROM session_v2", -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        return sqlite3_column_int(statement, 0)
+    }
+
+    func testRestoringOpenCodeInPlaceDropsTheNewerWriteAheadLog() async throws {
+        let live = home.appending(path: "opencode.db")
+        let db = try database(v2: true)
+        let engine = BackupEngine(applicationSupport: root.appending(path: "support"))
+        let full = set(.opencode, promptsOnly: false, includeLogins: true)
+        let earlier = try await engine.snapshot(full)
+        XCTAssertEqual(sqlite3_exec(db, "INSERT INTO session_v2 VALUES('ses_new','/Projects/New','Newer',1700000003000)",
+                                    nil, nil, nil), SQLITE_OK)
+        // OpenCode stopped without a checkpoint, so the new row is only in the -wal file.
+        let crashed = root.appending(path: "crashed")
+        try fm.copyItem(at: home, to: crashed)
+        sqlite3_close(db)
+        try fm.removeItem(at: home)
+        try fm.moveItem(at: crashed, to: home)
+        XCTAssertTrue(fm.fileExists(atPath: live.path + "-wal"), "setup")
+
+        let result = try await engine.restore(earlier, set: full)
+
+        for suffix in ["-wal", "-shm", "-journal"] {
+            XCTAssertFalse(fm.fileExists(atPath: live.path + suffix), suffix)
+        }
+        XCTAssertEqual(try sessionCount(live), 1, "the newer log must not replay over the restored database")
+        let safety = try XCTUnwrap(result.safetySnapshot)
+        XCTAssertEqual(try sessionCount(safety.folder.appending(path: "files/opencode.db")), 2, "the safety copy keeps the newer row")
+    }
+
     func testOpenCodeFullDatabaseRequiresLoginOptInAndCopiesWAL() async throws {
         let db = try database(v2: true)
         defer { sqlite3_close(db) }

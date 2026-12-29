@@ -683,6 +683,16 @@ private enum BackupIO {
         guard paths.allSatisfy(CoreSupport.safeRelativePath) else { throw BackupError.unsafe("invalid restore selection") }
         // Into a folder, a profile's files keep their stored path. In place, they go back to their profile home (or are skipped when it is gone).
         func place(_ path: String) throws -> URL? { try location(set, path, destination: destination) }
+        /// SQLite would replay the log files of the current OpenCode database over the restored one.
+        func staleDatabaseLogs(_ entry: BackupManifest.Entry) throws -> [URL] {
+            guard set.source.service == .opencode, entry.path == "opencode.db", entry.kind == .file,
+                  let target = try place(entry.path) else { return [] }
+            return try ["-wal", "-shm", "-journal"].map { URL(fileURLWithPath: target.path + $0) }
+                .filter(CoreSupport.entryExists).map { log in
+                    guard try metadata(log).st_mode & S_IFMT == S_IFREG else { throw BackupError.unsafe(log.lastPathComponent) }
+                    return log
+                }
+        }
         let entries = try stored.manifest.entries.filter {
             try selected($0.path, items: paths) && (set.includeLogins || !BackupPresets.isLogin($0.path)) && place($0.path) != nil
         }
@@ -710,6 +720,7 @@ private enum BackupIO {
             if entry.kind == .file, try CoreSupport.digest(file: source, cancellable: true) != entry.sha256 { throw BackupError.unsafe("snapshot checksum mismatch") }
             if entry.kind == .symlink, try fm.destinationOfSymbolicLink(atPath: source.path) != entry.linkTarget { throw BackupError.unsafe("snapshot link changed") }
             try noLinks(place(entry.path)!, leafMayBeLink: true)
+            _ = try staleDatabaseLogs(entry)
         }
         var safety: BackupSnapshot?
         var extras: [String] = []
@@ -755,6 +766,8 @@ private enum BackupIO {
                 guard copied == entry.sha256 else { throw BackupError.unsafe("restore checksum mismatch") }
             }
             try noLinks(target, leafMayBeLink: true)
+            // Before the rename: a crash between the two must never pair the restored database with the old log.
+            for log in try staleDatabaseLogs(entry) { try fm.removeItem(at: log) }
             guard rename(temporary.path, target.path) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
             count += 1; bytes += entry.size
             progress?(BackupProgress(files: count, bytes: bytes))
