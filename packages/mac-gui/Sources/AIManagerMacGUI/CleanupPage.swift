@@ -912,8 +912,8 @@ extension CleanupPage {
       }
     }
     .disabled(busy)
-    if hasCodex, !samples.isEmpty { cacheCard }
     conversationCard
+    if hasCodex, !samples.isEmpty { cacheCard }
     tierSelectionCard
     if !trash.isEmpty { trashGroup }
   }

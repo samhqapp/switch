@@ -807,7 +807,7 @@ struct AIMIconButton: View {
   }
 }
 
-/// The Default badge for the default account, else "Make Default" (the prominent button).
+/// The Default badge for the default account, else "Switch" (the prominent button).
 struct DefaultAccountButton: View {
   let isDefault: Bool
   var disabled = false
@@ -831,13 +831,13 @@ struct DefaultAccountButton: View {
 }
 
 enum AccountActionCopy {
-  static let use = "Make Default"
+  static let use = "Switch"
   static let usingDefault = "Using as default"
   static func open(_ providerID: ProviderID) -> String {
     "Open \(providerID == .codex ? "Codex" : providerID.displayName)"
   }
   static func useAndOpen(_ providerID: ProviderID) -> String {
-    "Use & Open \(providerID == .codex ? "Codex" : providerID.displayName)"
+    "Switch & Open \(providerID == .codex ? "Codex" : providerID.displayName)"
   }
   static let check = "Check account files"
   static let copyAuthPath = "Copy sign-in file path"

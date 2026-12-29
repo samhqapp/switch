@@ -43,6 +43,14 @@ public enum SettingsSearch {
             keywords: "12 24 hour clock"),
       Entry(id: "numbers", section: "Appearance", title: c.numberFormat, help: c.numberFormatHelp,
             keywords: "number locale region million billion lakh crore cr india tokens"),
+      Entry(id: "auto", section: "Auto switch", title: c.autoSwitch, help: c.autoSwitchHelp,
+            keywords: "automatic rotate limit"),
+      Entry(id: "auto-threshold", section: "Auto switch", title: c.autoSwitchThreshold,
+            help: c.autoSwitchThresholdHelp, keywords: "automatic rotate limit percent"),
+      Entry(id: "auto-clis", section: "Auto switch", title: c.autoSwitchRunningCLIs,
+            help: c.autoSwitchRunningCLIsHelp, keywords: "automatic rotate limit terminal cli restart"),
+      Entry(id: "auto-resume", section: "Auto switch", title: c.autoSwitchResume,
+            help: c.autoSwitchResumeHelp, keywords: "automatic rotate limit message prompt"),
       Entry(id: "domain", section: "Accounts", title: "Show full email addresses",
             help: "Show the full address, including the domain ending such as .com or .co.uk.",
             keywords: "privacy mask hide"),
@@ -56,14 +64,6 @@ public enum SettingsSearch {
             keywords: "terminal zsh shell"),
     ]
     list += [
-      Entry(id: "auto", section: "Auto switch", title: c.autoSwitch, help: c.autoSwitchHelp,
-            keywords: "automatic rotate limit"),
-      Entry(id: "auto-threshold", section: "Auto switch", title: c.autoSwitchThreshold,
-            help: c.autoSwitchThresholdHelp, keywords: "automatic rotate limit percent"),
-      Entry(id: "auto-clis", section: "Auto switch", title: c.autoSwitchRunningCLIs,
-            help: c.autoSwitchRunningCLIsHelp, keywords: "automatic rotate limit terminal restart"),
-      Entry(id: "auto-resume", section: "Auto switch", title: c.autoSwitchResume,
-            help: c.autoSwitchResumeHelp, keywords: "automatic rotate limit message prompt"),
       Entry(id: "menu-usage", section: trayTitle, title: "Show account usage",
             help: c.showAccountUsageHelp, keywords: "menubar popover"),
       Entry(id: "menu-one-per-service", section: trayTitle, title: c.onePerService, help: c.onePerServiceHelp,
@@ -164,7 +164,7 @@ public enum SettingsCopy {
   public static let autoSwitchHelp = "Make the next account in your Accounts order the default when one runs out."
   public static let autoSwitchThreshold = "Switch when an account has"
   public static let autoSwitchThresholdHelp = "Compares the lower of the session and weekly share left."
-  public static let autoSwitchRunningCLIs = "Running CLIs"
+  public static let autoSwitchRunningCLIs = "Open terminal sessions"
   public static let autoSwitchRunningCLIsHelp =
     "Reopen Codex and Claude Code in Terminal on the new account once their turn ends."
   public static let autoSwitchResume = "Resume message"
@@ -207,7 +207,7 @@ public enum SettingsCopy {
   /// Title, help text, and the settings key of each toggle (the Mac `QuotaNotificationSettings` keys). All off by
   /// default.
   public static let notificationRows: [(title: String, help: String, key: String)] = [
-    ("Almost Out", "Alert when a usage window drops below 10% left.", "notifyAlmostOut"),
+    ("Under 10% left", "Alert when a usage window drops below 10% left.", "notifyAlmostOut"),
     ("Pace alerts", "Alert when usage will finish close to the limit or run out before the reset.", "notifyPaceAlerts"),
     ("Available again", "Alert when a used-up window resets and the account can be used again.", "notifyAvailableAgain"),
     ("Sign in again", "Alert once when an account needs a new sign-in.", "notifySignInAgain"),

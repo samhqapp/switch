@@ -34,14 +34,14 @@ switch_installed="$test_root/global/bin/switch"
 expected_version="$(node -p 'require(process.argv[1]).version' "$repo_root/package.json")"
 [[ "$("$installed" --version)" == "Switch $expected_version" ]]
 [[ "$("$switch_installed" --version)" == "Switch $expected_version" ]]
-"$installed" help | rg -F 'ai-manager interactive' >/dev/null
-"$switch_installed" help | rg -F 'ai-manager interactive' >/dev/null
+"$installed" help | rg -F 'switch interactive' >/dev/null
+"$switch_installed" help | rg -F 'switch interactive' >/dev/null
 
 mkdir -p "$test_root/source-home" "$test_root/npx-home"
 printf 'q\n' | AI_MANAGER_ROOT="$test_root/source-home" "$installed" \
   | rg -F '↑↓ move   →/Enter select   Esc quit' >/dev/null
 npm exec --yes --package "$tarball" -- ai-manager help \
-  | rg -F 'ai-manager interactive' >/dev/null
+  | rg -F 'switch interactive' >/dev/null
 printf 'q\n' | AI_MANAGER_ROOT="$test_root/npx-home" \
   npm exec --yes --package "$tarball" -- switch \
   | rg -F 'Discover accounts' >/dev/null

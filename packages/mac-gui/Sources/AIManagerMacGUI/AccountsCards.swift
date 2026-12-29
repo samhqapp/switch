@@ -517,7 +517,7 @@ private struct AccountsTableRow: View {
         case .allowAccess:
           AllowAccessButton(account: account, model: model, width: AIMTheme.rowButtonWidth, title: "Allow")
         case .switchTo:
-          Button("Switch") { Task { await model.switchDefault(to: account.id) } }
+          Button(AccountActionCopy.use) { Task { await model.switchDefault(to: account.id) } }
             .buttonStyle(AIMPushButtonStyle(width: AIMTheme.rowButtonWidth))
             .disabled(model.isBusy || !account.canSwitchDefault)
         case .none:
@@ -561,7 +561,7 @@ private struct AccountsTableRow: View {
       .accessibilityAction(named: "Focus account", focus)
       // A resting eye is fully clear, which takes it out of accessibility (a barely visible one
       // made the page switch 170 ms slower), so the row carries its action.
-      .accessibilityAction(named: showsInTray ? "Hide account from menu bar" : "Show account in menu bar") {
+      .accessibilityAction(named: showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar") {
         MenuBarServicePreferences.toggleAccountVisibility(account.id)
       }
   }

@@ -571,13 +571,13 @@ enum AIManagerNativeContract {
       || AccountsRowLayout.insertionEdge(from: 1, to: 0) != .top || AccountsRowLayout.insertionEdge(from: 0, to: 1) != .bottom {
       failures.append("The Accounts drop line shows on the wrong edge")
     }
-    if AccountActionCopy.use != "Make Default"
+    if AccountActionCopy.use != "Switch"
       || AccountActionCopy.usingDefault != "Using as default"
     { failures.append("Default account action uses stale labels") }
     if AccountActionCopy.copyAuthPath != "Copy sign-in file path" {
       failures.append("Account auth-path action uses stale copy")
     }
-    if AccountActionCopy.useAndOpen(.codex) != "Use & Open Codex"
+    if AccountActionCopy.useAndOpen(.codex) != "Switch & Open Codex"
       || AccountActionCopy.open(.grokBuild) != "Open Grok Build"
       || AccountActionCopy.delete != "Delete account"
     {
@@ -1020,7 +1020,7 @@ enum AIManagerNativeContract {
     }
 
     // Settings rows and their defaults.
-    expect(SettingsCopy.notificationRows.map(\.title) == ["Almost Out", "Pace alerts", "Available again", "Sign in again"],
+    expect(SettingsCopy.notificationRows.map(\.title) == ["Under 10% left", "Pace alerts", "Available again", "Sign in again"],
       "Settings > Notifications does not list the four toggles")
     expect(Set(SettingsCopy.notificationRows.map(\.key)).count == 4, "Notification toggles share a preference key")
     expect(SettingsCopy.claudeShell == "Use the selected Claude account in terminals"
@@ -1082,7 +1082,7 @@ enum AIManagerNativeContract {
       && AutoSwitchPreferences.RunningCLIs.allCases.map(\.label) == ["Restart when idle", "Leave running"]
       && SettingsCopy.autoSwitch == "Switch accounts automatically"
       && SettingsCopy.autoSwitchThreshold == "Switch when an account has"
-      && SettingsCopy.autoSwitchRunningCLIs == "Running CLIs" && SettingsCopy.autoSwitchResume == "Resume message",
+      && SettingsCopy.autoSwitchRunningCLIs == "Open terminal sessions" && SettingsCopy.autoSwitchResume == "Resume message",
       "An Auto switch Settings row changed")
     if let account = demo.status?.accounts.first, let email = account.identity.email {
       expect(AccountSearch.matches(account, query: email), "Search does not match the full email address")

@@ -188,7 +188,7 @@ if rg -F 'second-synthetic-key' "$test_root/tui-add-secret.log" >/dev/null; then
 "$binary" status --json | jq -e '(.accounts | length) == 2' >/dev/null
 second_id="$("$binary" status --json | jq -r --arg id "$account_id" '.accounts[] | select(.id != $id) | .id')"
 printf '\033[B\r\033\033' | AI_MANAGER_TUI_KEYS=always "$binary" interactive >"$test_root/tui-second.log"
-rg -F 'Switch to this account' "$test_root/tui-second.log" >/dev/null
+rg -F '✓  Switch' "$test_root/tui-second.log" >/dev/null
 
 # Switch and delete through the CLI.
 "$binary" use "$second_id" --yes --json | jq -e --arg id "$second_id" '.accountID == $id' >/dev/null

@@ -168,49 +168,6 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
-      if shows("Accounts", .accounts) {
-        AIMSection("Accounts") {
-          if filter.shows("domain") {
-            Toggle(isOn: $showEmailDomains) {
-              Text("Show full email addresses")
-              settingDetail("Show the full address, including the domain ending such as .com or .co.uk.")
-            }
-            .disabled(privacyMode)
-          }
-          if filter.shows("hide-email") {
-            Toggle(isOn: $hideEmails) {
-              Text(SettingsCopy.hideEmails)
-              settingDetail(SettingsCopy.hideEmailsHelp)
-            }
-            .disabled(privacyMode)
-          }
-          if filter.shows("privacy") {
-            Toggle(isOn: $privacyMode) {
-              Text(SettingsCopy.privacyMode)
-              Text(SettingsCopy.privacyModeHelp).aimText(.help)
-            }
-          }
-          if filter.shows("status") {
-            Toggle(isOn: $checkProviderStatus) {
-              Text(SettingsCopy.checkProviderStatus)
-              settingDetail(SettingsCopy.checkProviderStatusHelp)
-            }
-          }
-          if filter.shows("claude-shell") {
-            Toggle(isOn: Binding(
-              get: { model.claudeShellIntegrationOn },
-              set: { enabled in Task { await model.setClaudeShellIntegration(enabled) } })
-            ) {
-              Text(SettingsCopy.claudeShell)
-              settingDetail(SettingsCopy.claudeShellHelp)
-              if let error = model.claudeShellIntegrationError {
-                Text(error).aimText(.help, tint: AIMTheme.red)
-              }
-            }
-          }
-        }
-        .transition(.opacity)
-      }
       if shows("Auto switch", .accounts) {
         AIMSection("Auto switch") {
           if filter.shows("auto") {
@@ -252,6 +209,49 @@ struct SettingsPage: View {
               settingDetail(SettingsCopy.autoSwitchResumeHelp)
             }
             .disabled(!autoSwitch)
+          }
+        }
+        .transition(.opacity)
+      }
+      if shows("Accounts", .accounts) {
+        AIMSection("Accounts") {
+          if filter.shows("domain") {
+            Toggle(isOn: $showEmailDomains) {
+              Text("Show full email addresses")
+              settingDetail("Show the full address, including the domain ending such as .com or .co.uk.")
+            }
+            .disabled(privacyMode)
+          }
+          if filter.shows("hide-email") {
+            Toggle(isOn: $hideEmails) {
+              Text(SettingsCopy.hideEmails)
+              settingDetail(SettingsCopy.hideEmailsHelp)
+            }
+            .disabled(privacyMode)
+          }
+          if filter.shows("privacy") {
+            Toggle(isOn: $privacyMode) {
+              Text(SettingsCopy.privacyMode)
+              Text(SettingsCopy.privacyModeHelp).aimText(.help)
+            }
+          }
+          if filter.shows("status") {
+            Toggle(isOn: $checkProviderStatus) {
+              Text(SettingsCopy.checkProviderStatus)
+              settingDetail(SettingsCopy.checkProviderStatusHelp)
+            }
+          }
+          if filter.shows("claude-shell") {
+            Toggle(isOn: Binding(
+              get: { model.claudeShellIntegrationOn },
+              set: { enabled in Task { await model.setClaudeShellIntegration(enabled) } })
+            ) {
+              Text(SettingsCopy.claudeShell)
+              settingDetail(SettingsCopy.claudeShellHelp)
+              if let error = model.claudeShellIntegrationError {
+                Text(error).aimText(.help, tint: AIMTheme.red)
+              }
+            }
           }
         }
         .transition(.opacity)
@@ -352,6 +352,11 @@ struct SettingsPage: View {
         }
         .transition(.opacity)
       }
+      }
+      // Owner pick A1: Settings row labels are Label (14 pt); their help lines are Help.
+      .font(AIMTextRole.label.font)
+      if filter.showsAll, tab == .advanced { SwitchAboutSettings() }
+      Group {
       if shows("Data locations", .advanced) {
         AIMSection("Data locations") {
           if filter.shows("data.codex") {
@@ -405,10 +410,8 @@ struct SettingsPage: View {
         .transition(.opacity)
       }
       }
-      // Owner pick A1: Settings row labels are Label (14 pt); their help lines are Help.
       .font(AIMTextRole.label.font)
       SettingsSearchCards(model: model, query: query)
-      if filter.showsAll, tab == .advanced { SwitchAboutSettings() }
       #if AI_MANAGER_PREVIEW
       if model.isDemo, filter.showsAll, tab == .advanced {
         AIMSection("Demo states") {

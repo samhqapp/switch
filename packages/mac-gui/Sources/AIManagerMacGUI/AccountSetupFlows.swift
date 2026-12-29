@@ -276,7 +276,7 @@ struct AddAccountFlow: View {
               ? "The account is ready in its own Claude Code profile. Your usual Claude session stays in place."
               : model.selectedProviderID == .grokBuild
                 ? "The account is ready in Grok Build. Its settings and sessions stay in the shared Grok home."
-                : "The account is saved. Its usage appears in Switch, and Make Default makes it the one that \(selectedProviderName) uses.")
+                : "The account is saved. Its usage appears in Switch, and choosing Switch makes it the default for \(selectedProviderName).")
             .aimText(.secondary)
           HStack(spacing: AIMTheme.rowSpacing) {
             DefaultAccountButton(isDefault: selectedIsDefault, disabled: model.isBusy, prominent: false) {
@@ -628,7 +628,7 @@ private struct ImportResultPage: View {
         Section {
           Notice(
             text:
-              "The imported account is ready. To switch to it, choose Make Default on the Accounts page.",
+              "The imported account is ready. To use it, choose Switch on the Accounts page.",
             tone: AIMTheme.blue, icon: .success)
         }
       }

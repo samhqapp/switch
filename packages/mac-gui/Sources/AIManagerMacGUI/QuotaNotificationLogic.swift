@@ -14,9 +14,9 @@ enum QuotaAlertKind: String, Codable, Sendable {
 
   var title: String {
     switch self {
-    case .almostOut: "Almost Out"
-    case .cuttingItClose: "Cutting It Close"
-    case .willRunOut: "Will Run Out"
+    case .almostOut: "Under 10% left"
+    case .cuttingItClose: "May run out before reset"
+    case .willRunOut: "Will run out before reset"
     case .availableAgain: "Available again"
     case .signInAgain: "Sign in again"
     }
