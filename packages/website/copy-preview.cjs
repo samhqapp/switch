@@ -4,8 +4,10 @@ const http = require('node:http');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 
+const os = require('node:os');
 const publicDir = path.join(__dirname, 'public');
-const output = path.resolve(process.argv.find(arg => arg.endsWith('.html')) || '/Volumes/External1TB/data/_custom/codex/switch/previews/website-copy/index.html');
+const previewBase = process.env.AGENT_DATA_DIR || os.tmpdir();
+const output = path.resolve(process.argv.find(arg => arg.endsWith('.html')) || path.join(previewBase, 'switch/previews/website-copy/index.html'));
 const choices = [
   { name: 'Accounts first', title: 'Switch: AI coding accounts in your menu bar', hero: '<em class="hw">Switch AI coding accounts.</em><span class="g">From your menu bar.</span>', subtitle: "Save logins for Claude Code, Codex, and other tools. Check usage and choose an account from your Mac's menu bar.", description: 'Switch is a free, open-source Mac app for saved AI coding accounts. Check usage and choose supported logins from your menu bar.' },
   { name: 'Switching first', title: 'Switch: change saved coding accounts', hero: '<em class="hw">Change coding accounts.</em><span class="g">Keep your local conversations.</span>', subtitle: 'Keep saved logins for your coding tools. Choose another supported account when you need it.', description: "Change coding accounts and keep your local conversations. Save logins for supported tools and check usage from your Mac's menu bar." },

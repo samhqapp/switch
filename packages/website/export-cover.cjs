@@ -45,7 +45,7 @@ const selected = {
     }
     // Font hinting can shift advances slightly across Chrome builds using the same approved fonts.
     assert(await page.evaluate(() => [...document.fonts].some(font => font.family === 'Jost' && font.status === 'loaded') && getComputedStyle(document.querySelector('.h-t')).fontFamily === 'Jost' && getComputedStyle(document.querySelector('.h-t')).fontSize === '170px'), 'The cover title must use the embedded Jost font at 170px');
-    assert(Math.abs(bounds.subtitle.width - 910.484375) < 2, 'Render with the approved OCI2 body fonts');
+    assert(Math.abs(bounds.subtitle.width - 910.484375) < 2, 'Render with the approved body fonts');
     assert(bounds.title.y === 168.75 && height - bounds.desk.y - bounds.desk.height >= 71, 'The cover must preserve the approved vertical padding');
     assert(bounds.desk.x === 60 && bounds.desk.width === 1480 && bounds.window.width === 900, 'The desktop and app must preserve the approved sizes');
     for (const box of [bounds.window]) {

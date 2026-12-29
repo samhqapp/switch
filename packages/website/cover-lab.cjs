@@ -32,7 +32,9 @@ animation.addEventListener('click',()=>showAnimation(true));still.addEventListen
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');showAnimation(!reducedMotion.matches);reducedMotion.addEventListener('change',event=>{if(event.matches)showAnimation(false)});
 </script></body></html>`;
 new vm.Script(html.match(/<script>\n([\s\S]*?)<\/script>/)[1]);
-const destination = path.resolve(process.argv.find(arg => arg.endsWith('.html')) || '/Volumes/External1TB/data/_custom/codex/switch/previews/cover-lab/index.html');
+const os = require('node:os');
+const previewBase = process.env.AGENT_DATA_DIR || os.tmpdir();
+const destination = path.resolve(process.argv.find(arg => arg.endsWith('.html')) || path.join(previewBase, 'switch/previews/cover-lab/index.html'));
 fs.mkdirSync(path.dirname(destination), { recursive: true });
 fs.writeFileSync(`${destination}.new`, html);
 fs.renameSync(`${destination}.new`, destination);

@@ -15,7 +15,7 @@
   document.querySelectorAll('[data-notes]').forEach(a => { a.href = GH + '/releases/tag/v3.15.2'; });
   document.querySelectorAll('[data-gh-report]').forEach(a => { a.href = GH + '/security/advisories/new'; });
 
-  // Release scripts write samhq_backend/releases.json; this reads it, so a release needs no site edit.
+  // Release scripts update the releases manifest; this reads it, so a release needs no site edit.
   fetch('https://api.samhq.app/v1/releases').then(r => r.json()).then(j => {
     const v = j.switch.macos.version;
     if (!/^\d+\.\d+\.\d+$/.test(v)) return;

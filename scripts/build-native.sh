@@ -113,7 +113,7 @@ fi
 
 /usr/bin/plutil -replace CFBundleShortVersionString -string "$version" \
   "$app_path/Contents/Info.plist"
-# Sparkle compares this number: major*1000000 + minor*1000 + patch, the build in samhq_backend releases.json.
+# Sparkle compares this number: major*1000000 + minor*1000 + patch, matching the build in releases.json.
 IFS=. read -r major minor patch <<< "$version"
 /usr/bin/plutil -replace CFBundleVersion -string "$((10#$major * 1000000 + 10#$minor * 1000 + 10#$patch))" \
   "$app_path/Contents/Info.plist"

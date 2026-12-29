@@ -277,7 +277,7 @@ enum DemoData {
             ("codex", "gpt-5.6-sol", "/Users/demo/dev/site", 1_200_000),
             ("codex", "gpt-5.5-luna", "/Users/demo/dev/dotfiles", 600_000),
             ("claude-code", "claude-sonnet-5-5", "/Users/demo/dev/switch", 2_200_000),
-            ("claude-code", "claude-opus-5", "/Users/demo/dev/recap", 1_100_000),
+            ("claude-code", "claude-opus-5", "/Users/demo/dev/notes", 1_100_000),
             ("claude-code", "claude-haiku-5", "/Users/demo/dev/dotfiles", 400_000),
             ("grok-build", "grok-build-2", "/Users/demo/dev/switch", 500_000),
             ("droid", "claude-sonnet-5-5", "/Users/demo/dev/switch", 1_500_000),

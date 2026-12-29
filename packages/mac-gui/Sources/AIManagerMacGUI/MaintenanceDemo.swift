@@ -75,9 +75,9 @@ struct MaintenanceDemo {
         (2, 640, "Fix the popover separators"), (9, 5_200, "Rebuild the Maintenance page"),
         (33, 3_100, "Add a backup engine with hard links"), (47, 8_800, "Why does the quota ring flicker?"),
         (71, 1_900, "Port the account picker to SwiftUI")]),
-      ("/Users/ada/dev/recap-pro", [
-        (6, 2_400, "Draft the chapter recap script"), (41, 14_000, "Cast glossary needs spoiler rules"),
-        (58, 4_300, "Export the season two report")]),
+      ("/Users/ada/dev/notes", [
+        (6, 2_400, "Draft the release notes outline"), (41, 14_000, "Add keyboard shortcuts for search"),
+        (58, 4_300, "Export the quarterly summary report")]),
       ("/Users/ada/dev/website", [(95, 2_200, "Refresh the pricing page copy"), (120, 900, "Fix the mobile nav overflow")]),
     ]
     for (project, files) in projects {

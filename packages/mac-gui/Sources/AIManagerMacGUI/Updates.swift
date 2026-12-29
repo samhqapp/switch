@@ -57,7 +57,7 @@ enum Updates {
   }
 }
 
-/// Each appcast request carries the basic numbers of samhq_backend docs/clients.md as query params.
+/// Each appcast request carries the version and basic check parameters as query params.
 final class UpdateFeed: NSObject, SPUUpdaterDelegate {
   private static let stateKey = "updateCheckState"
 
