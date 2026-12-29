@@ -564,7 +564,7 @@
       const n = +el.dataset.count; el.textContent = '0';
       whenSeen(el, () => { const t0 = performance.now(); const f = now => { const t = Math.min(1, (now - t0) / 1400); el.textContent = Math.round(n * (1 - Math.pow(1 - t, 4))); if (t < 1) requestAnimationFrame(f); }; requestAnimationFrame(f); });
     });
-    document.querySelectorAll('[data-reveal]').forEach(el => { const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { el.classList.add('in'); io.disconnect(); } }, { threshold: 0.12 }); io.observe(el); }); // some: two reports can arrive together, the old one first
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelectorAll('[data-reveal]').forEach(el => el.classList.add('in')))); // once, when the page opens: a scroll starts no entrance
     document.querySelectorAll('[data-macterm]').forEach(initMacTerm);
     document.querySelectorAll('[data-alerts]').forEach(initAlerts);
     document.querySelectorAll('[data-ring]').forEach(initRing);

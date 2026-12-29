@@ -138,6 +138,10 @@
 .fbar { flex-wrap: wrap; gap: 8px 24px; white-space: nowrap; padding: 20px 0 28px; line-height: 20px; }
 .fbar .fmade { display: inline-flex; align-items: center; gap: 8px; margin: -12px 0; padding: 12px 0; color: var(--ink); } .fmade svg { flex: none; } .fmade b { color: #ff5c4d; font-weight: 700; } .fmade:hover span { text-decoration: underline; text-underline-offset: 3px; }
 
+/* Corners inside corners: outer radius minus the gap, and from half the outer radius up when the gap is wider */
+.h-badge img { border-radius: 11px; } .cmd .k-copy { border-radius: 6px; }
+@media (max-width: 1100px) { .tmatrix tbody th img { border-radius: 10px; } } @media (max-width: 560px) { .bk-card { border-radius: 12px; } }
+
 @media (max-width: 1240px) { .desk { margin-top: 44px; } }
 @media (max-width: 1100px) {
   :root { --gap: 104px; }

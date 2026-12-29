@@ -36,7 +36,7 @@
 .lg-card { display: flex; flex-direction: column; gap: 10px; padding: 22px 24px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 .5px var(--line); }
 .lg-card h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
 .lg-card p { margin-top: 0; font-size: 15px; line-height: 1.55; color: var(--ink2); }
-.lg-card pre { margin-top: auto; }
+.lg-card pre { margin-top: auto; border-radius: 12px; }
 .lg-faqs { margin-top: 18px; background: #fff; border-radius: 22px; padding: 4px 26px; box-shadow: 0 0 0 .5px var(--line); }
 .lg-faqs details + details { border-top: 1px solid var(--line); }
 .lg-faqs summary { padding: 18px 0; font-size: 16.5px; font-weight: 600; letter-spacing: -.015em; color: var(--ink); }
