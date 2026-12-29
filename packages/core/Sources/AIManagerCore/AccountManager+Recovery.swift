@@ -11,7 +11,7 @@ extension AccountManager {
 
     public func recover(allowRunningDroid: Bool = false) async throws -> [RecoveryResult] {
         defer { purgeDeletedSignInsIfDue() }
-        try await eventLog.transaction("rollback") {
+        return try await eventLog.transaction("rollback") {
         try await lock.withAsyncLock {
             let reviewed = try pendingOperations()
             if reviewed.contains(where: touchesDroidLive) {
