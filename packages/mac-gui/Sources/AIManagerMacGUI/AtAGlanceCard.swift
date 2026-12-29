@@ -345,7 +345,7 @@ private struct AtAGlanceCard: View {
   var body: some View {
     AIMSection("At a glance") {
       if account.showsPrompt {
-        Text(account.isVerified ? MenuBarPresentation.allowAccessSubtitle : MenuBarPresentation.signInSubtitle)
+        Text(MenuBarPresentation.promptSubtitle(for: account))
           .aimText(.secondary)
       } else {
         if drag.lines.isEmpty {

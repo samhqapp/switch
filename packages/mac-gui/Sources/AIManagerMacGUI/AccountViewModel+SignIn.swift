@@ -38,11 +38,16 @@ extension AccountViewModel {
     func beginSignIn(for accountID: UUID) async {
         guard !isUnavailable else { reportUnavailable(); return }
         guard !isBusy, let account = status?.accounts.first(where: { $0.id == accountID }) else { return }
+        let providerID = account.identity.providerID
+        guard ProviderChoices.canSignInAgain(providerID) else {
+            errorMessage = ProviderChoices.recoveryGuidance(for: providerID)
+            return
+        }
         resetAccountModal()
         accountModalMode = .add
         showImport = true
         signInAccountID = accountID
-        selectedProviderID = account.identity.providerID
+        selectedProviderID = providerID
         // The locked Name field shows the name the account is shown under; core keeps the saved Droid name.
         if selectedProviderID == .droid { droidAccountName = account.identity.label ?? account.identity.accountID ?? "Droid 1" }
         if let pending = pendingLoginSessions.first(where: { $0.accountID == accountID }) {
@@ -76,6 +81,10 @@ extension AccountViewModel {
         if let manager {
             let providerID = selectedProviderID
             let providerName = providerID.guiName
+            guard ProviderChoices.canSignInAgain(providerID) else {
+                errorMessage = ProviderChoices.recoveryGuidance(for: providerID)
+                return
+            }
             await perform(
                 failure: "Couldn’t start sign-in.",
                 recovery: "Confirm that \(providerName) is installed, then try again."

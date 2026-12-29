@@ -41,6 +41,20 @@ enum MenuBarPresentation {
   static let hoverOverhang: CGFloat = 4
   static let signInSubtitle = "Sign in again to see usage"
   static let allowAccessSubtitle = "Allow access to see usage"
+  static let apiKeySubtitle = "Replace API key in Switch"
+
+  static func promptSubtitle(for account: MenuBarAccountSnapshot) -> String {
+    if account.isVerified { return allowAccessSubtitle }
+    if account.canSignInAgain { return signInSubtitle }
+    if ProviderChoices.isAPIKeyProvider(account.providerID) { return apiKeySubtitle }
+    return "Sign in in \(account.providerID.guiName), then import"
+  }
+
+  static func promptHelp(for account: MenuBarAccountSnapshot) -> String {
+    if account.isVerified { return allowAccessSubtitle }
+    if account.canSignInAgain { return signInSubtitle }
+    return ProviderChoices.recoveryGuidance(for: account.providerID)
+  }
 
   enum FooterItem { case openSwitch, refresh, quit, settings }
   /// The footer from left to right: Open Switch, then the icon buttons Refresh, Quit, Settings.
@@ -79,7 +93,8 @@ enum MenuBarPresentation {
   }
 
   static func actionHeight(_ account: MenuBarAccountSnapshot, hasOpenTool: Bool = true) -> CGFloat {
-    !account.isVerified || showsSwitch(account) || (account.supportsLaunch && hasOpenTool) ? expandedHeight : 0
+    (!account.isVerified && account.canSignInAgain) || showsSwitch(account)
+      || (account.supportsLaunch && hasOpenTool) ? expandedHeight : 0
   }
 
   static func canExpand(_ account: MenuBarAccountSnapshot, hasOpenTool: Bool = true) -> Bool {
@@ -430,7 +445,13 @@ enum MenuBarPresentation {
     if account.isActive { parts.append("Default") }
     switch content(for: account, expanded: expanded) {
     case .signIn:
-      parts.append("Needs sign in")
+      if account.isVerified {
+        parts.append(allowAccessSubtitle)
+      } else if account.canSignInAgain {
+        parts.append("Needs sign in")
+      } else {
+        parts.append(promptSubtitle(for: account))
+      }
     case .lines(let lines):
       for line in lines where !line.isHeading {
         let value = line.balance.map { "Balance \($0)" }
@@ -536,7 +557,7 @@ struct MenuBarRow: View, Equatable {
         .allowsHitTesting(false)
     }
     .overlay(alignment: .bottomTrailing) {
-      if account.showsPrompt {
+      if account.showsPromptButton {
         // Bottom-aligned: level with the subtitle, then with the action buttons once the row
         // expands (their 40 pt band centers a 24 pt button, 8 pt above the row's bottom).
         let allow = account.isVerified
@@ -565,7 +586,7 @@ struct MenuBarRow: View, Equatable {
     .onAppear { withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .easeOut(duration: 0.3)) { barsVisible = true } }
     .onTapGesture { store.toggleExpanded(account) }
     .contextMenu { menu }
-    .accessibilityElement(children: isExpanded || account.showsPrompt ? .contain : .ignore)
+    .accessibilityElement(children: isExpanded || account.showsPromptButton ? .contain : .ignore)
     .accessibilityLabel(P.accessibilityLabel(account, expanded: isExpanded, showsUsed: showsUsed,
       now: now, hourFormat: HourFormat(rawValue: hourFormat) ?? .auto))
     .accessibilityAddTraits(canExpand ? .isButton : [])
@@ -650,7 +671,7 @@ struct MenuBarRow: View, Equatable {
         .lineLimit(1).truncationMode(.tail)
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(account.identity)
-        .padding(.trailing, account.showsPrompt ? 54 : 0)
+        .padding(.trailing, account.showsPromptButton ? 54 : 0)
       trailing
         .frame(minWidth: 18, minHeight: P.headerHeight, maxHeight: P.headerHeight, alignment: .trailing)
     }
@@ -682,14 +703,14 @@ struct MenuBarRow: View, Equatable {
   @ViewBuilder private var content: some View {
     switch P.content(for: account, expanded: true) {
     case .signIn:
-      Text(account.isVerified ? P.allowAccessSubtitle : P.signInSubtitle)
+      Text(P.promptSubtitle(for: account))
         .aimText(.secondary, tint: P.secondaryInk).lineLimit(1)
-        .help(account.isVerified ? P.allowAccessSubtitle : P.signInSubtitle)
+        .help(P.promptHelp(for: account))
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: P.signInHeight)
         .uiLint(.align("menuBarSignInSubtitle", .start))
         .padding(.leading, P.tileSize + P.tileSpacing)
-        .padding(.trailing, account.isVerified ? 90 : 60)
+        .padding(.trailing, account.showsPromptButton ? (account.isVerified ? 90 : 60) : 0)
     case .lines(let lines):
       let collapsed = P.lines(for: account)
       let shown = collapsed.count

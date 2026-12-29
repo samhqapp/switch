@@ -341,15 +341,19 @@ enum OverviewFormat {
     return "in \(rest)m"
   }
 
-  enum RowAction { case isDefault, signIn, allowAccess, switchTo }
+  enum RowAction { case isDefault, signIn, allowAccess, switchTo, none }
 
   /// The last table column: "Allow access" for a Droid that waits for it (even the default one,
   /// whose usage stays blank until the owner allows it), the default marker, "Sign in" for a dead
-  /// login, else "Switch".
+  /// login whose provider supports sign-in again, none for an expired API-key or import-only
+  /// account, else "Switch".
   @MainActor static func rowAction(for account: AccountRecord, model: AccountViewModel) -> RowAction {
     if model.needsDroidAccess(account) { return .allowAccess }
     if model.status?.isDefault(account) == true { return .isDefault }
-    return model.needsSignIn(account) ? .signIn : .switchTo
+    if model.needsSignIn(account) {
+      return ProviderChoices.canSignInAgain(account.identity.providerID) ? .signIn : .none
+    }
+    return .switchTo
   }
 
   static func percent(_ window: UsageWindow?, showsUsed: Bool) -> String {
@@ -369,11 +373,13 @@ struct SignInButton: View {
   /// "Sign in again" on the focused card; a table row passes the short "Sign in".
   var title = "Sign in again"
 
-  var body: some View {
-    Button(title) { Task { await model.beginSignIn(for: account.id) } }
-      .buttonStyle(AIMPushButtonStyle(prominent: prominent, width: width))
-      .disabled(model.isBusy)
-      .accessibilityHint("Signs in to \(account.identity.providerID.guiName) again")
+  @ViewBuilder var body: some View {
+    if ProviderChoices.canSignInAgain(account.identity.providerID) {
+      Button(title) { Task { await model.beginSignIn(for: account.id) } }
+        .buttonStyle(AIMPushButtonStyle(prominent: prominent, width: width))
+        .disabled(model.isBusy)
+        .accessibilityHint("Signs in to \(account.identity.providerID.guiName) again")
+    }
   }
 }
 
@@ -415,7 +421,15 @@ enum AccountUsageSummary {
   @MainActor static func reason(for account: AccountRecord, model: AccountViewModel) -> EmptyReason {
     let state = model.providerUsage[account.id]
     if model.needsSignIn(account) {
-      return EmptyReason(short: "Sign in to see usage", full: "Sign in to see usage")
+      let providerID = account.identity.providerID
+      if ProviderChoices.canSignInAgain(providerID) {
+        return EmptyReason(short: "Sign in to see usage", full: "Sign in to see usage")
+      }
+      let guidance = ProviderChoices.recoveryGuidance(for: providerID)
+      let short = ProviderChoices.isAPIKeyProvider(providerID)
+        ? "Replace API key"
+        : "Sign in in \(providerID.guiName)"
+      return EmptyReason(short: short, full: guidance, help: guidance)
     }
     if model.needsDroidAccess(account) {
       return EmptyReason(short: "Allow access to see usage", full: "Allow access to see usage")
@@ -479,9 +493,7 @@ struct AccountMenuItems: View {
   @Environment(\.aimCopyPath) private var copyPath
 
   static func canSignInAgain(_ providerID: ProviderID) -> Bool {
-    if ProviderChoices.builtIn.contains(providerID) { return true }
-    guard let spec = ProviderCatalog.spec(providerID) else { return false }
-    return spec.style == .files && spec.login != nil
+    ProviderChoices.canSignInAgain(providerID)
   }
 
   var body: some View {

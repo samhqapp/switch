@@ -60,7 +60,9 @@ struct FocusedAccountCard: View {
     HStack(spacing: AIMTheme.rowSpacing) {
       HStack(spacing: AIMTheme.rowSpacing) {
         if model.needsSignIn(account) {
-          SignInButton(account: account, model: model)
+          if ProviderChoices.canSignInAgain(providerID) {
+            SignInButton(account: account, model: model)
+          }
         } else if isDefault {
           Button(AccountActionCopy.usingDefault) {}
             .buttonStyle(AIMPushButtonStyle())
@@ -124,7 +126,9 @@ struct FocusedAccountCard: View {
 
   /// A green "Active" dot for a healthy default account, else the attention state.
   @ViewBuilder private var statusBadge: some View {
-    if let attention = account.verification.state.attentionLabel {
+    if model.needsSignIn(account), ProviderChoices.isAPIKeyProvider(providerID) {
+      Badge(text: "API key rejected", tint: VerificationState.needsSignIn.color)
+    } else if let attention = account.verification.state.attentionLabel {
       Badge(text: attention, tint: account.verification.state.color)
     } else if model.providerUsage[account.id]?.needsSignIn == true {
       Badge(text: "Needs sign-in", tint: VerificationState.needsSignIn.color)
@@ -516,6 +520,9 @@ private struct AccountsTableRow: View {
           Button("Switch") { Task { await model.switchDefault(to: account.id) } }
             .buttonStyle(AIMPushButtonStyle(width: AIMTheme.rowButtonWidth))
             .disabled(model.isBusy || !account.canSwitchDefault)
+        case .none:
+          Color.clear.frame(width: AIMTheme.rowButtonWidth, height: AIMTheme.rowControlHeight)
+            .accessibilityHidden(true)
         }
         AccountMoreMenu(account: account, model: model, delete: delete)
       }

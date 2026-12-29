@@ -63,6 +63,25 @@ enum ProviderChoices {
     }
   }
 
+  static func canSignInAgain(_ providerID: ProviderID) -> Bool {
+    if builtIn.contains(providerID) { return true }
+    guard let spec = ProviderCatalog.spec(providerID) else { return false }
+    return spec.style == .files && spec.login != nil
+  }
+
+  static func isAPIKeyProvider(_ providerID: ProviderID) -> Bool {
+    guard !builtIn.contains(providerID), let spec = ProviderCatalog.spec(providerID) else { return false }
+    return spec.style == .secret && !spec.fields.isEmpty
+  }
+
+  /// Guidance shown instead of "Sign in again" when a provider has no in-app sign-in command.
+  static func recoveryGuidance(for providerID: ProviderID) -> String {
+    if isAPIKeyProvider(providerID) {
+      return "This API key was rejected. Add a new key in Add Account, then delete this account."
+    }
+    return "Sign in with the official \(providerID.guiName) app, then import it in Add Account."
+  }
+
   static func subtitle(for spec: ProviderSpec) -> String {
     switch spec.style {
     case .files:
