@@ -177,10 +177,14 @@ final class ProviderAccountStoreTests: XCTestCase {
                                encoding: .utf8)
         XCTAssertFalse(index.contains("sk-1"), "the index must never hold the raw secret")
 
-        let again = try store.addSecret(provider, fields: ["apiKey": "sk-1", "org": " acme "])
+        let again = try store.addSecret(provider, fields: ["apiKey": "sk-1", "org": "  "])
         XCTAssertEqual(again.id, first.id)
         XCTAssertEqual(try store.accounts().count, 1)
-        XCTAssertEqual(try vaultCredential(again).fields["org"], "acme")
+
+        let scoped = try store.addSecret(provider, fields: ["apiKey": "sk-1", "org": " acme "])
+        XCTAssertNotEqual(scoped.id, first.id)
+        XCTAssertEqual(try vaultCredential(scoped).fields["org"], "acme")
+        XCTAssertNil(try vaultCredential(first).fields["org"])
 
         let second = try store.addSecret(provider, fields: ["apiKey": "sk-2"])
         XCTAssertNotEqual(second.id, first.id)
@@ -215,6 +219,54 @@ final class ProviderAccountStoreTests: XCTestCase {
             XCTAssertEqual(try store.addSecret(spec.id, fields: item.second).id, second.id, item.id)
             XCTAssertEqual(try store.accounts().count, 2, item.id)
         }
+    }
+
+    /// Every optional field of every provider: a region, project or endpoint adds an account, a setting updates it.
+    func testFillingInABlankFieldAddsASecondAccountUnlessItIsASetting() throws {
+        var checked = 0
+        for spec in ProviderCatalog.all where spec.style == .secret {
+            let required = Dictionary(uniqueKeysWithValues: spec.fields.filter { !$0.optional }.map { ($0.key, "k") })
+            for field in spec.fields where field.optional && !field.secure {
+                let label = "\(spec.id.rawValue).\(field.key)"
+                paths.applicationSupport = root.appending(path: "support-\(label)")
+                paths.credentialStore = root.appending(path: "vault-\(label)/codex")
+                let store = try makeStore([spec])
+                let filled = required.merging([field.key: "filled"]) { $1 }
+                let first = try store.addSecret(spec.id, fields: required)
+                let second = try store.addSecret(spec.id, fields: filled)
+                XCTAssertEqual(second.id == first.id, field.isSetting, label)
+                XCTAssertEqual(try store.accounts().count, field.isSetting ? 1 : 2, label)
+                XCTAssertEqual(try vaultCredential(first).fields, field.isSetting ? filled : required, label)
+                XCTAssertEqual(try store.addSecret(spec.id, fields: filled).id, second.id, label)
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 20)
+        let settings = ProviderCatalog.all.flatMap { spec in
+            spec.fields.filter(\.isSetting).map { "\(spec.id.rawValue).\($0.key)" }
+        }
+        XCTAssertEqual(Set(settings), ["azureopenai.apiVersion", "bedrock.budget", "litellm.modelActivity",
+                                       "openai.historyDays"])
+    }
+
+    func testAccountsOnOneKeyKeepTheirIdentityAndStayKnownToDiscovery() throws {
+        let spec = try XCTUnwrap(ProviderCatalog.all.first { $0.id.rawValue == "zai" })
+        let store = try makeStore([spec])
+        let key = ["apiKey": "k"], scoped = ["apiKey": "k", "region": "cn"]
+        let first = try XCTUnwrap(try store.autoImportSecret(spec.id, fields: key, name: "Z Code", removed: []))
+        let second = try store.addSecret(spec.id, fields: scoped)
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertEqual(try store.accounts().first { $0.id == first.id }?.identity, first.identity)
+        XCTAssertNil(try store.autoImportSecret(spec.id, fields: key, name: "Z Code", removed: []))
+
+        // Without the first account, the second one still has the name it was saved with.
+        _ = try store.delete(first.id)
+        let again = try store.addSecret(spec.id, fields: scoped)
+        XCTAssertEqual(again.id, second.id)
+        XCTAssertEqual(again.identity, second.identity)
+        let removed = ProviderAccountStore.removedKey(spec.id, try XCTUnwrap(first.identity.userID))
+        XCTAssertNil(try store.autoImportSecret(spec.id, fields: key, name: "Z Code", removed: [removed]))
+        XCTAssertEqual(try store.accounts().map(\.id), [second.id])
     }
 
     func testAnUnreadableAccountIsNotReplacedByAnotherEndpoint() throws {
