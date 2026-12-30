@@ -30,8 +30,6 @@
   document.querySelectorAll('[data-dl]').forEach(a => {
     a.href = DL;
     a.addEventListener('click', () => {
-      a.classList.remove('going'); void a.offsetWidth; a.classList.add('going');
-      setTimeout(() => a.classList.remove('going'), 1200);
       say('Downloading Switch ' + (document.querySelector('[data-version]')?.textContent || ''), 'Open it from Downloads, then move it to Applications.');
     });
   });
@@ -42,6 +40,10 @@
     dtoast.classList.add('show'); clearTimeout(timer); timer = setTimeout(() => dtoast.classList.remove('show'), 4800);
   }
 
+  // One dim layer for both menus. It takes the click that closes the menu, so the page behind never gets it.
+  const dim = document.body.appendChild(document.createElement('div'));
+  dim.className = 'mdim';
+
   const menu = document.querySelector('.dmenu');
   if (menu) {
     document.body.appendChild(menu);
@@ -49,17 +51,18 @@
     let owner = null, scrollAt = 0;
     const close = refocus => {
       if (!owner) return;
-      menu.hidden = true; owner.setAttribute('aria-expanded', 'false');
+      menu.classList.remove('on'); dim.classList.remove('on'); owner.setAttribute('aria-expanded', 'false');
       if (refocus) owner.focus();
       owner = null;
     };
     const open = (btn, first) => {
       if (owner === btn) return close();
-      close(); owner = btn; btn.setAttribute('aria-expanded', 'true'); menu.hidden = false;
+      close(); owner = btn; btn.setAttribute('aria-expanded', 'true');
       const r = btn.closest('.dd').getBoundingClientRect(), w = menu.offsetWidth, W = document.documentElement.clientWidth;
       const left = Math.max(16, Math.min(r.left + r.width / 2 - w / 2, W - 16 - w));
       menu.style.left = left + scrollX + 'px'; menu.style.top = r.bottom + 8 + scrollY + 'px';
       menu.style.transformOrigin = `${r.right - 21 - left}px 0`;
+      menu.classList.add('on'); dim.classList.remove('under'); dim.classList.add('on');
       scrollAt = scrollY;
       if (first) items[0].focus();
     };
@@ -79,13 +82,14 @@
       else if (e.key === 'ArrowUp') items[(i - 1 + n) % n].focus();
       else if (e.key === 'Home') items[0].focus();
       else if (e.key === 'End') items[n - 1].focus();
-      else if (e.key === 'Escape') close(true);
       else if (e.key === 'Tab') return close();
       else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) items[i].click();
       else return;
       e.preventDefault();
     });
-    document.addEventListener('pointerdown', e => { if (owner && !menu.contains(e.target) && !owner.contains(e.target)) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(true); });
+    dim.addEventListener('click', () => close());
+    document.addEventListener('pointerdown', e => { if (owner && e.target !== dim && !menu.contains(e.target) && !owner.contains(e.target)) close(); });
     addEventListener('scroll', () => { if (owner && Math.abs(scrollY - scrollAt) > 40) close(); }, { passive: true });
     addEventListener('resize', () => close());
   }
@@ -102,23 +106,24 @@
     btn.type = 'button'; btn.className = 'mnb'; btn.setAttribute('aria-label', 'Sections');
     btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', 'mnp');
     btn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-    panel.className = 'mnp'; panel.id = 'mnp'; panel.hidden = true;
+    panel.className = 'mnp'; panel.id = 'mnp';
     const copies = navLinks.map(a => panel.appendChild(a.cloneNode(true)));
     nav.querySelector('.wrap').append(btn, panel);
     const close = refocus => {
-      if (panel.hidden) return;
-      panel.hidden = true; btn.setAttribute('aria-expanded', 'false');
+      if (!panel.classList.contains('on')) return;
+      panel.classList.remove('on'); dim.classList.remove('on'); btn.setAttribute('aria-expanded', 'false');
       if (refocus) btn.focus();
     };
     btn.addEventListener('click', e => {
-      if (!panel.hidden) return close();
+      if (panel.classList.contains('on')) return close();
       copies.forEach((c, i) => c.classList.toggle('on', navLinks[i].classList.contains('on')));
-      panel.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      panel.classList.add('on'); dim.classList.add('under', 'on'); btn.setAttribute('aria-expanded', 'true');
       if (e.detail === 0) copies[0].focus(); // opened by keyboard
     });
     panel.addEventListener('click', e => { if (e.target.closest('a')) close(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(true); });
-    document.addEventListener('pointerdown', e => { if (!panel.contains(e.target) && !btn.contains(e.target)) close(); });
+    dim.addEventListener('click', () => close());
+    document.addEventListener('pointerdown', e => { if (e.target !== dim && !panel.contains(e.target) && !btn.contains(e.target)) close(); });
     addEventListener('resize', () => close());
   }
 })();

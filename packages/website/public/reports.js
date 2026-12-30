@@ -16,6 +16,7 @@
       else { y = fit(r.top - 16, H - h); if (r.right + 12 + w <= W - M) x = r.right + 12; else if (r.left - 12 - w >= M) x = r.left - 12 - w; }
     }
     c.style.left = x + 'px'; c.style.top = y + 'px';
+    c.style.transformOrigin = `${r.left + r.width / 2 - x}px ${r.top + r.height / 2 - y}px`; // it grows out of the words
   };
   const close = (back) => {
     if (!open) return;

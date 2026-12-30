@@ -41,7 +41,7 @@
 .pf-c[data-card=mem] .pf-k > span { transition: opacity .45s var(--ease), filter .45s var(--ease), transform .75s var(--ease); }
 .pf-c[data-card=mem] .pf-k > span:not(.on) { opacity: 0; transform: translateY(.3em); filter: blur(7px); }
 /* Native: a small copy of the Switch window at real size (250 px tall), scaled to fit the card */
-.pf-app { position: relative; overflow: hidden; border-radius: 9px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 8px 18px -10px rgba(0, 0, 0, .3); }
+.pf-app { position: relative; overflow: hidden; border-radius: 11px; box-shadow: 0 0 0 .5px rgba(0, 0, 0, .16), 0 8px 18px -10px rgba(0, 0, 0, .3); }
 .mw { position: absolute; left: 0; top: 0; display: grid; grid-template-columns: 150px minmax(0, 1fr); height: 250px; overflow: hidden; background: #F6F6F7; color: #1D1D1F; font: 400 13px/1.25 -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--sans); letter-spacing: -.01em; text-align: left; transform-origin: 0 0; }
 .mw svg { flex: none; }
 .mw aside { padding: 0 9px; background: #E8E6E9; box-shadow: inset -1px 0 #D8D6D9; }
