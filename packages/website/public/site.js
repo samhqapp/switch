@@ -55,7 +55,8 @@
     box.classList.remove('on'); dim.classList.remove('on'); btn.setAttribute('aria-expanded', 'false');
     if (refocus) btn.focus();
     box.inert = true;
-    setTimeout(() => park(box), 200); // after the fade
+    clearTimeout(box.parkTimer); // a quick second close starts its own fade
+    box.parkTimer = setTimeout(() => park(box), 200); // after the fade
   };
   const openMenu = (box, btn, under) => {
     closeMenu(); cur = { box, btn };
@@ -85,7 +86,6 @@
       scrollAt = scrollY;
       if (first) items[0].focus();
     };
-    addEventListener('resize', () => park(menu));
     document.querySelectorAll('.dd-c').forEach(b => {
       b.addEventListener('click', e => open(b, e.detail === 0));
       b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); open(b, true); } });
