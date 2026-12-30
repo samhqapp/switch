@@ -40,32 +40,52 @@
     dtoast.classList.add('show'); clearTimeout(timer); timer = setTimeout(() => dtoast.classList.remove('show'), 4800);
   }
 
-  // One dim layer for both menus. It takes the click that closes the menu, so the page behind never gets it.
+  // One dim layer for both menus and the report cards. It takes the click that closes them, so the page behind never gets it.
   const dim = document.body.appendChild(document.createElement('div'));
   dim.className = 'mdim';
+
+  // One menu is open at a time. A closed menu is inert, also while it fades out.
+  let cur = null;
+  // A closed menu gives up its place: there it could make a smaller page wider or longer.
+  const park = box => { if (cur?.box !== box) box.style.left = box.style.top = ''; };
+  const closeMenu = refocus => {
+    if (!cur) return;
+    const { box, btn } = cur;
+    cur = null;
+    box.classList.remove('on'); dim.classList.remove('on'); btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus();
+    box.inert = true;
+    setTimeout(() => park(box), 200); // after the fade
+  };
+  const openMenu = (box, btn, under) => {
+    closeMenu(); cur = { box, btn };
+    box.inert = false; box.classList.add('on'); btn.setAttribute('aria-expanded', 'true');
+    dim.classList.toggle('under', under); dim.classList.add('on');
+  };
+  const leave = e => { if (cur && e.target !== dim && !cur.box.contains(e.target) && !cur.btn.contains(e.target)) closeMenu(); };
+  document.addEventListener('pointerdown', leave);
+  document.addEventListener('focusin', leave);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(true); });
+  dim.addEventListener('click', () => closeMenu());
+  addEventListener('resize', () => closeMenu());
 
   const menu = document.querySelector('.dmenu');
   if (menu) {
     document.body.appendChild(menu);
+    menu.inert = true;
     const items = [...menu.querySelectorAll('.dm-i')];
-    let owner = null, scrollAt = 0;
-    const close = refocus => {
-      if (!owner) return;
-      menu.classList.remove('on'); dim.classList.remove('on'); owner.setAttribute('aria-expanded', 'false');
-      if (refocus) owner.focus();
-      owner = null;
-    };
+    let scrollAt = 0;
     const open = (btn, first) => {
-      if (owner === btn) return close();
-      close(); owner = btn; btn.setAttribute('aria-expanded', 'true');
+      if (cur?.btn === btn) return closeMenu();
       const r = btn.closest('.dd').getBoundingClientRect(), w = menu.offsetWidth, W = document.documentElement.clientWidth;
       const left = Math.max(16, Math.min(r.left + r.width / 2 - w / 2, W - 16 - w));
       menu.style.left = left + scrollX + 'px'; menu.style.top = r.bottom + 8 + scrollY + 'px';
       menu.style.transformOrigin = `${r.right - 21 - left}px 0`;
-      menu.classList.add('on'); dim.classList.remove('under'); dim.classList.add('on');
+      openMenu(menu, btn, false);
       scrollAt = scrollY;
       if (first) items[0].focus();
     };
+    addEventListener('resize', () => park(menu));
     document.querySelectorAll('.dd-c').forEach(b => {
       b.addEventListener('click', e => open(b, e.detail === 0));
       b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); open(b, true); } });
@@ -74,7 +94,7 @@
       const it = e.target.closest('.dm-i');
       if (!it) return;
       if (it.dataset.copy) say('Command copied', 'Paste it in a terminal.');
-      close(true);
+      closeMenu(true);
     });
     menu.addEventListener('keydown', e => {
       const i = items.indexOf(document.activeElement), n = items.length;
@@ -82,16 +102,12 @@
       else if (e.key === 'ArrowUp') items[(i - 1 + n) % n].focus();
       else if (e.key === 'Home') items[0].focus();
       else if (e.key === 'End') items[n - 1].focus();
-      else if (e.key === 'Tab') return close();
+      else if (e.key === 'Tab') return closeMenu(true); // Tab then goes on from the button
       else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) items[i].click();
       else return;
       e.preventDefault();
     });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(true); });
-    dim.addEventListener('click', () => close());
-    document.addEventListener('pointerdown', e => { if (owner && e.target !== dim && !menu.contains(e.target) && !owner.contains(e.target)) close(); });
-    addEventListener('scroll', () => { if (owner && Math.abs(scrollY - scrollAt) > 40) close(); }, { passive: true });
-    addEventListener('resize', () => close());
+    addEventListener('scroll', () => { if (cur?.box === menu && Math.abs(scrollY - scrollAt) > 40) closeMenu(); }, { passive: true });
   }
 
   const nav = document.querySelector('.nav');
@@ -109,21 +125,13 @@
     panel.className = 'mnp'; panel.id = 'mnp';
     const copies = navLinks.map(a => panel.appendChild(a.cloneNode(true)));
     nav.querySelector('.wrap').append(btn, panel);
-    const close = refocus => {
-      if (!panel.classList.contains('on')) return;
-      panel.classList.remove('on'); dim.classList.remove('on'); btn.setAttribute('aria-expanded', 'false');
-      if (refocus) btn.focus();
-    };
+    panel.inert = true;
     btn.addEventListener('click', e => {
-      if (panel.classList.contains('on')) return close();
+      if (cur?.box === panel) return closeMenu();
       copies.forEach((c, i) => c.classList.toggle('on', navLinks[i].classList.contains('on')));
-      panel.classList.add('on'); dim.classList.add('under', 'on'); btn.setAttribute('aria-expanded', 'true');
+      openMenu(panel, btn, true);
       if (e.detail === 0) copies[0].focus(); // opened by keyboard
     });
-    panel.addEventListener('click', e => { if (e.target.closest('a')) close(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(true); });
-    dim.addEventListener('click', () => close());
-    document.addEventListener('pointerdown', e => { if (e.target !== dim && !panel.contains(e.target) && !btn.contains(e.target)) close(); });
-    addEventListener('resize', () => close());
+    panel.addEventListener('click', e => { if (e.target.closest('a')) closeMenu(); });
   }
 })();

@@ -26,7 +26,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .dlw { display: flex; }
 .nav .dl { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 15px 0 13px; border-radius: 10px; background: #000; color: #fff; font: 600 14px/1 var(--sans); letter-spacing: -.01em; white-space: nowrap; transition: background-color .2s; }
 .nav .dl:hover { background: #2C2C2E; }
-.nav .dl:active, .dd-c:active, .bk1:active { background: #3A3A3C; }
+.nav .dl:active { background: #3A3A3C; }
 .dl svg { flex: none; }
 .dl-ar { width: 14px; height: 14px; }
 .nav .dl:focus-visible { background: #3A3A3C; outline: none; }
@@ -42,6 +42,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .nav nav + .mnb { margin-left: auto; }
 /* Both menus grow from their button and go back into it. .on opens them; the closed state waits for the motion before it hides. */
 .dmenu, .mnp { visibility: hidden; opacity: 0; transform: translateY(-4px) scale(.97); transition: opacity .18s var(--ease), transform .18s var(--ease), visibility 0s .18s; }
+.dmenu, .mnp, .mdim { pointer-events: none; } :is(.dmenu, .mnp, .mdim).on { pointer-events: auto; } /* a layer that fades out takes no clicks */
 :is(.dmenu, .mnp).on { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
 .mdim { position: fixed; inset: 0; z-index: 949; background: rgba(0, 0, 0, .24); visibility: hidden; opacity: 0; transition: opacity .18s var(--ease), visibility 0s .18s; }
 .mdim.under { z-index: 39; } /* the phone menu hangs from the header, so the header stays clear */
@@ -62,6 +63,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .dd > .bk1:focus-visible { background: #3A3A3C; }
 .dd-c { display: grid; place-items: center; flex: none; width: 42px; height: var(--btn-h); border-radius: 0 17px 17px 0; background: #000; color: #fff; box-shadow: inset 1px 0 0 rgba(255, 255, 255, .2); cursor: pointer; outline: none; transition: background-color .2s; }
 .dd-c:hover, .dd-c:focus-visible, .dd-c[aria-expanded="true"] { background: #2C2C2E; }
+.dd-c:active { background: #3A3A3C; }
 .dd-c svg { width: 13px; height: 13px; }
 
 .dmenu { position: absolute; left: 0; top: 0; z-index: 950; width: 380px; max-width: calc(100vw - 32px); padding: 6px; border-radius: 16px; background: rgba(255, 255, 255, .96); -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); box-shadow: 0 0 0 1px rgba(0, 0, 0, .08), 0 18px 44px -12px rgba(0, 0, 0, .28), 0 4px 12px -4px rgba(0, 0, 0, .1); text-align: left; }
@@ -85,6 +87,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 /* Buttons: Apple black download, white GitHub */
 .bk1 { display: inline-flex; align-items: center; gap: 12px; height: var(--btn-h); padding: 0 26px 0 22px; border-radius: 17px; background: #000; color: #fff; font-size: 17px; font-weight: 600; letter-spacing: -.015em; white-space: nowrap; transition: background-color .2s; }
 .bk1:hover, .bk1:focus-visible { background: #2C2C2E; }
+.bk1:active { background: #3A3A3C; }
 .bk1 .ap { flex: none; width: 20px; height: 24px; margin-top: -3px; }
 .bk1 .tx { text-align: left; line-height: 1.15; } .bk1 small { display: block; margin-top: 1px; font-size: 12px; font-weight: 500; opacity: .7; letter-spacing: 0; }
 .ghb { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: var(--btn-h); padding: 0 24px 0 22px; border-radius: 17px; background: #fff; color: var(--ink); font-size: 17px; font-weight: 600; letter-spacing: -.015em; line-height: 1.15; white-space: nowrap; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); transition: box-shadow .2s, background-color .2s; }
@@ -259,7 +262,7 @@ h2 span { color: var(--ink3); }
 .bigicon .meta { justify-content: center; margin-top: 18px; }
 /* Footer */
 .foot { margin-top: 120px; }
-.fcols { display: flex; gap: 72px; } .fcols h4 { margin: 0 0 12px; font-size: 13px; } .fcols a { display: block; color: var(--ink2); padding: 4px 0; font-size: 14px; transition: color .2s; } .fcols a:hover { color: var(--ink); }
+.fcols { display: flex; gap: 72px; } .fcols h4 { margin: 0 0 12px; font-size: 13px; } .fcols a { display: block; margin: 0 -8px; color: var(--ink2); padding: 4px 8px; font-size: 14px; transition: color .2s; } .fcols a:hover { color: var(--ink); }
 .fbrand { display: flex; gap: 14px; align-items: center; } .fbrand img { width: 44px; } .fbrand b { display: block; font-size: 16px; } .fbrand span { color: var(--ink2); font-size: 14px; }
 .fbar { display: flex; justify-content: space-between; align-items: center; padding: 22px 0 36px; color: var(--ink3); font-size: 13px; }
 .f2 .fcols { justify-content: space-between; }
@@ -354,6 +357,7 @@ h2 span { color: var(--ink3); }
   .t.la { padding: 0; aspect-ratio: 608 / 460; }
   .km-row { padding: 14px; gap: 4px 12px; }
   .cmd { max-width: 100%; }
+  .dm-c { height: auto; min-height: 26px; padding-block: 3px; } .dm-c code { line-height: 1.45; white-space: normal; } .dm-c code span { white-space: nowrap; } /* the whole command, on two lines when one is too short */
   .mt { font-size: 10px; }
   .faqs [data-faq] { padding: 4px 20px; }
   .faqs summary { font-size: 16px; }
