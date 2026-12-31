@@ -88,7 +88,7 @@
     };
     document.querySelectorAll('.dd-c').forEach(b => {
       b.addEventListener('click', e => open(b, e.detail === 0));
-      b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); open(b, true); } });
+      b.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); if (cur?.btn === b) items[0].focus(); else open(b, true); } });
     });
     menu.addEventListener('click', e => {
       const it = e.target.closest('.dm-i');
