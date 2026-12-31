@@ -2482,6 +2482,40 @@ enum AIManagerNativeContract {
         "\(name): selection does not read over hover")
     }
 
+    // Exercise the live compact list independently of the older outline below.
+    do {
+      AccountsRowLayout.measured.removeAll()
+      AccountsRowLayout.probing = true
+      defer {
+        AccountsRowLayout.probing = false
+        AccountsRowLayout.measured.removeAll()
+      }
+      let groups = AccountsRowLayout.grouped(accounts, serviceOrder: MenuBarServicePreferences.order())
+      let layout = AccountsListLayout.rows(groups)
+      let view = NSHostingView(rootView: AccountsList(
+        accounts: accounts, model: model, openID: nil, now: Date(), hideEmails: false,
+        showsUsed: false, canReorder: true, inspect: { _ in }, onMove: { _, _ in },
+        contextMenu: { _ in AnyView(EmptyView()) }).frame(width: 940))
+      let expected = CGFloat(accounts.count * 36 + max(0, accounts.count - groups.count) + max(0, groups.count - 1) * 10)
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: expected),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+      window.contentView = view
+      view.layoutSubtreeIfNeeded()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+      expect(abs(view.fittingSize.height - expected) < 0.5, "Compact Accounts list has unexpected spacing")
+      for row in layout.entries {
+        guard let frame = AccountsRowLayout.measured[row.id] else {
+          failures.append("Missing compact account row frame")
+          continue
+        }
+        expect(abs(frame.height - 36) < 0.5, "Unexpected compact account height \(frame.height)")
+        for y in [frame.minY + 0.5, frame.midY, frame.maxY - 0.5] {
+          expect(AccountsListLayout.hovered(atY: y, in: layout) == row.id, "Wrong compact account at \(y)")
+        }
+      }
+      window.contentView = nil
+    }
+
     // The accounts table: a 32 pt header per provider, 36 pt rows, 6 pt between groups, no zebra fill, no
     // column header (height is exactly title + groups + rows + gaps + end inset).
     let groupSizes = Dictionary(grouping: accounts, by: { $0.identity.providerID }).values.map(\.count)

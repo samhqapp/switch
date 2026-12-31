@@ -24,7 +24,7 @@ struct AccountDeletionConfirmation: View {
 
   var body: some View {
     AIMAppSheet(
-      icon: .provider(account.identity.providerID), title: "Delete \(account.identity.accountLabel)?",
+      icon: .provider(account.identity.providerID), title: "Delete \(account.identity.loginLabel)?",
       subtitle: account.identity.providerID.guiName,
       actionTitle: remaining > 0 ? "Delete account (\(remaining)s)" : "Delete account",
       tone: .danger, actionDisabled: remaining > 0 || !available,
