@@ -13,6 +13,7 @@ enum AccountTab: String, CaseIterable {
 struct AccountsPage: View {
   @ObservedObject var model: AccountViewModel
   let query: String
+  var openCleanup: () -> Void = {}
   @State private var pendingDeletion: AccountRecord?
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
@@ -41,6 +42,7 @@ struct AccountsPage: View {
             contextMenu: { AnyView(accountContextMenu(for: $0)) },
             maxRowsHeight: max(AIMTheme.rowHeight * 3, pageHeight / 2 - Self.tableTitleHeight))
         }
+        SavedChatsCard(model: model, openCleanup: openCleanup)
         AccountsSettingsMatches(query: query, accountCount: accounts.count)
         if let account = model.selectedAccount {
           // The Overview's focused-account card, for the selected account.

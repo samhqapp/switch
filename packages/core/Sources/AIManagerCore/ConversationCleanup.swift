@@ -45,6 +45,13 @@ public struct CleanupItem: Identifiable, Codable, Sendable, Hashable {
 
     var allPaths: [String] { [path] + companions }
     public var isRewrite: Bool { rewrite == true }
+    public var isSavedConversation: Bool {
+        guard !isRewrite else { return false }
+        if let transcript { return transcript }
+        // Older manifests predate the transcript flag.
+        return databaseSessionID != nil || project != nil || path.hasPrefix("session-state/")
+            || (path.hasSuffix(".jsonl") && path != "history.jsonl")
+    }
 
     func protecting(_ reason: String) -> CleanupItem {
         CleanupItem(root: root, path: path, companions: companions, title: title, project: project, updatedAt: updatedAt,
