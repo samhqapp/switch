@@ -2203,7 +2203,10 @@ enum AIManagerNativeContract {
         expect(ratio >= 4.5, "Badge text on the \(name) chip is \(String(format: "%.2f", ratio)):1 in \(dark ? "dark" : "light"), under 4.5:1")
       }
     }
-    expect(UsageBarColor.table.count == 53, "The usage bar color table is not 53 brands")
+    expect(UsageBarColor.table.count == 54, "Expected 54 provider entries in the usage bar color table")
+    expect(UsageBarColor.table["nexus"] == [0x6726FE, 0x7453FF]
+      && UsageBarColor.table["nexus"] == UsageBarColor.table["fireworks"],
+      "Nexus must use the Fireworks colors in light and dark mode")
     for (id, values) in UsageBarColor.table {
       let bar = UsageBarColor.color(usedPercent: 10, providerID: ProviderID(rawValue: id))
       let (light, dark) = (values.first!, values.last!)
