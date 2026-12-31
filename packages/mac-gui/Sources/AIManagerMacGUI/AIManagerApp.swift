@@ -163,7 +163,16 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         case .none: break
         }
         startActivity(load: model.load, watch: { [model] in await model.watchTokenUsage() })
+        installAgentSkill()
         Updates.start()
+    }
+
+    /// The skill names this app's own command line tool. `historyHelper` is nil for test and preview homes.
+    private func installAgentSkill() {
+        guard let cli = model.historyHelper else { return }
+        Task.detached(priority: .utility) {
+            try? AgentSkill.install(cli: cli, home: FileManager.default.homeDirectoryForCurrentUser)
+        }
     }
 
     func startActivity(load: @escaping @MainActor () async -> Void, watch: @escaping @MainActor () async -> Void) {
