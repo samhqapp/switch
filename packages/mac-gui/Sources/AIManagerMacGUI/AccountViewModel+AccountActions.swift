@@ -704,6 +704,12 @@ extension AccountViewModel {
         var exports = (exportKeys ?? ["CODEX_HOME", "GROK_HOME", "CLAUDE_CONFIG_DIR", "FACTORY_HOME_OVERRIDE", "FACTORY_DISABLE_KEYRING"]).compactMap { key in
             spec.environment[key].map { "export \(key)=\(shellQuote($0))" }
         }
+        if exportKeys == nil, spec.arguments.contains("--resume"), spec.executable.path.contains("claude") {
+            exports.append("unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG")
+            if spec.environment[ClaudeResume.dialog] == "1" {
+                exports.append("export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1")
+            }
+        }
         if exportKeys == nil, paths.isolationRoot != nil, let home = spec.environment["HOME"] {
             exports.append("export HOME=\(shellQuote(home))")
         }

@@ -222,6 +222,12 @@ extension AccountManager {
         try claudeProfiles.sessions(found, on: accountID)
     }
 
+    public func setClaudeResumePair(_ enable: Bool) throws {
+        let resume = ClaudeResume(paths: paths)
+        if enable { try resume.approve(claudeProfiles.accounts().map(\.home)) }
+        else { try resume.revoke() }
+    }
+
     /// Whether the opt-in shell function that makes a plain `claude` use the default Claude account is installed.
     public func claudeShellIntegrationInstalled() -> Bool {
         claudeProfiles.shellIntegrationInstalled()

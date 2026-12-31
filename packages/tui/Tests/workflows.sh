@@ -61,6 +61,11 @@ if "$binary" droid-usage-key "$account_id" --stdin --remove --yes > "$test_root/
 fi
 "$binary" claude-shell status --json | jq -e '.enabled == false' >/dev/null
 "$binary" claude-shell enable --yes --json | jq -e '.enabled == true' >/dev/null
+if "$binary" claude-shell approve-pair --yes --json > "$test_root/invalid.log" 2>&1; then
+  printf '%s\n' 'Claude resume approval needs two saved profiles.' >&2; exit 1
+fi
+rg -F 'exactly two distinct Claude Code logins' "$test_root/invalid.log" >/dev/null
+"$binary" claude-shell revoke-pair --json | jq -e '.approved == false' >/dev/null
 "$binary" claude-shell disable --yes --json | jq -e '.enabled == false' >/dev/null
 
 mission_id='11111111-2222-4333-8444-555555555555'
