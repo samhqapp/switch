@@ -132,6 +132,7 @@ enum MenuBarPresentation {
     /// Shown in the collapsed row; only Choose Bars picks set it false.
     var atGlance = true
     var sourceWindow: UsageWindow? = nil
+    var limitsHelp: String? = nil
   }
 
   /// A window title split into its extra pool and its full period word.
@@ -275,6 +276,9 @@ enum MenuBarPresentation {
   static func content(for account: MenuBarAccountSnapshot, expanded: Bool = true) -> Content {
     guard !account.showsPrompt else { return .signIn }
     guard let usage = account.usage else {
+      if account.showsUsage, let help = account.limitsHelp {
+        return .lines([Line(label: nil, used: nil, resetsAt: nil, minutes: nil, balance: nil, limitsHelp: help)])
+      }
       return .lines([])
     }
     if let providerWindows = usage.providerWindows, !providerWindows.isEmpty {
@@ -454,6 +458,7 @@ enum MenuBarPresentation {
       }
     case .lines(let lines):
       for line in lines where !line.isHeading {
+        if let help = line.limitsHelp { parts.append(help); continue }
         let value = line.balance.map { "Balance \($0)" }
           ?? line.used.map { UsagePercentagePreferences.label(forUsed: $0, showsUsed: showsUsed) }
           ?? "Usage unknown"
@@ -797,7 +802,11 @@ struct MenuBarLine: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      if line.isHeading, let pool = line.label {
+      if let help = line.limitsHelp {
+        Label(AntigravityLimits.short, systemImage: "questionmark.circle")
+          .aimText(.secondary, tint: P.secondaryInk).help(help).accessibilityLabel(help)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else if line.isHeading, let pool = line.label {
         // A pool heading spans the row; it never widens the label column.
         Text(pool).aimText(.caption, tint: P.secondaryInk).lineLimit(1).truncationMode(.tail)
           .help(pool)
@@ -805,7 +814,7 @@ struct MenuBarLine: View {
           .uiLint(.align("menuBarUsageLabels", .start))
           .accessibilityAddTraits(.isHeader)
       } else if let label = P.displayLabel(line) { labelText(label, help: line.helpTitle) }
-      if line.isHeading {
+      if line.isHeading || line.limitsHelp != nil {
         EmptyView()
       } else if let balance = line.balance {
         valueText(balance)

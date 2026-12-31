@@ -82,6 +82,12 @@ enum AIManagerNativeContract {
       "Zero tokens produce a caption")
     let noCache = MenuBarAccountSnapshot(id: UUID(), identity: "empty@example.test", detail: "",
       isVerified: true, isActive: false)
+    var unavailable = MenuBarAccountSnapshot(id: UUID(), identity: "example", detail: "",
+      isVerified: true, isActive: false, providerID: .antigravityCLI)
+    expect(P.lines(for: unavailable).isEmpty, "An initial load showed a failure")
+    unavailable.limitsHelp = AntigravityLimits.notSignedIn
+    expect(P.lines(for: unavailable).first?.limitsHelp == AntigravityLimits.notSignedIn,
+      "Antigravity limits failure left a blank account")
     let signedOutQuota = MenuBarAccountSnapshot(id: UUID(), identity: "out@example.test", detail: "",
       isVerified: false, isActive: false, usage: MenuBarUsageSnapshot(usedPercentage: 10))
     let eligible = (0..<7).map { index in

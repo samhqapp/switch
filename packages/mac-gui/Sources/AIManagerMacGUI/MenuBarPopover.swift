@@ -249,6 +249,7 @@ struct MenuBarAccountSnapshot: Identifiable, Equatable, Sendable {
   let needsDroidAccess: Bool
   /// The service's Choose Bars picks; empty keeps the default rule.
   var barChoices = MenuBarBarChoices()
+  var limitsHelp: String?
   /// The unused-limit reminder: a weekly or monthly window that resets soon, unless hidden until that reset.
   var reminder: UsageReminder.Hit?
 
