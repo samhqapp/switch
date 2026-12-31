@@ -2,33 +2,6 @@ import AppKit
 import AIManagerCore
 import Combine
 
-/// Advance missed deadlines together after sleep, leaving each cadence anchored to launch.
-struct UsageRefreshSchedule {
-    private let start: Date
-    private var lastTick: Date
-    private let intervals: [UsageRefreshSource: TimeInterval] = [
-        .codex: AccountManager.usageRefreshInterval, .provider: ProviderUsagePolicy.interval
-    ]
-
-    init(start: Date) {
-        self.start = start
-        lastTick = start
-    }
-
-    private func next(_ interval: TimeInterval) -> Date {
-        let elapsed = lastTick.timeIntervalSince(start)
-        return start.addingTimeInterval((floor(elapsed / interval) + 1) * interval)
-    }
-
-    var nextFire: Date { intervals.values.map(next).min()! }
-
-    mutating func takeDue(at now: Date) -> Set<UsageRefreshSource> {
-        let due = Set(intervals.compactMap { next($0.value) <= now ? $0.key : nil })
-        lastTick = max(lastTick, now)
-        return due
-    }
-}
-
 @MainActor
 final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private lazy var model = AccountViewModel(paths: .environment())
@@ -119,7 +92,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] in self?.statusItemController?.setBusy($0) }
             .store(in: &modelObservers)
-        scheduleUsage(UsageRefreshSchedule(start: Date()))
+        scheduleUsage()
         let menuController = AIManagerMenuController(
             applicationName: AIManagerBrand.bundleDisplayName(),
             checkForUpdates: { Updates.checkForUpdates() },
@@ -252,18 +225,16 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func scheduleUsage(_ schedule: UsageRefreshSchedule) {
-        let timer = Timer(fire: schedule.nextFire, interval: 0, repeats: false) { [weak self] _ in
+    /// Ticks at the fastest pace; `UsageRefreshPace` picks which accounts each tick reads.
+    private func scheduleUsage() {
+        let timer = Timer(timeInterval: UsageRefreshPace.fast, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                var schedule = schedule
-                let due = schedule.takeDue(at: Date())
-                self.scheduleUsage(schedule)
-                Task { await self.model.refreshAutomaticUsage(onCadence: true, sources: due) }
+                Task { await self.model.refreshAutomaticUsage(onCadence: true) }
             }
         }
-        // Lets macOS batch the wake with other timers; the 3 and 5 minute paces do not need the second.
-        timer.tolerance = 10
+        // Lets macOS batch the wake with other timers; `UsageRefreshPace` allows for this.
+        timer.tolerance = 3
         RunLoop.main.add(timer, forMode: .common)
         usageTimer = timer
     }

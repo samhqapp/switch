@@ -3,6 +3,11 @@ import SwiftUI
 import XCTest
 @testable import AIManagerMacGUI
 
+private actor Reads {
+    var count = 0
+    func add() { count += 1 }
+}
+
 final class UsageRefreshScheduleTests: XCTestCase {
     @MainActor
     func testPauseMenuItemTogglesTheSameAccountAcrossMenus() async throws {
@@ -91,21 +96,32 @@ final class UsageRefreshScheduleTests: XCTestCase {
         XCTAssertNil(model.providerUsage[codex.id])
     }
 
-    func testCadencesStayAlignedAfterCoalescedTicksAndSleep() {
-        let start = Date(timeIntervalSince1970: 10_000)
-        func minute(_ value: Int) -> Date { start.addingTimeInterval(Double(value * 60)) }
-        var schedule = UsageRefreshSchedule(start: start)
-        XCTAssertEqual(schedule.nextFire, minute(3))
-        XCTAssertEqual(schedule.takeDue(at: minute(2)), [])
-        XCTAssertEqual(schedule.takeDue(at: minute(3)), [.codex])
-        XCTAssertEqual(schedule.nextFire, minute(5))
-        XCTAssertEqual(schedule.takeDue(at: minute(5)), [.provider])
-        XCTAssertEqual(schedule.nextFire, minute(6))
-        XCTAssertEqual(schedule.takeDue(at: minute(15)), [.codex, .provider])
-        XCTAssertEqual(schedule.takeDue(at: minute(15)), [])
-        XCTAssertEqual(schedule.nextFire, minute(18))
-        XCTAssertEqual(schedule.takeDue(at: minute(59)), [.codex, .provider])
-        XCTAssertEqual(schedule.nextFire, minute(60))
+    @MainActor
+    func testTicksAndPopoverWaitForThePaceButARequestDoesNot() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let home = root.appending(path: "user/.codex")
+        let paths = ManagerPaths(applicationSupport: root.appending(path: "support"),
+            defaultHome: home, sharedRoot: home, orcaAccountsRoot: root.appending(path: "orca"))
+        let reads = Reads()
+        let spec = ProviderSpec(id: "fixture", name: "Fixture", fields: [.apiKey("TEST_KEY")],
+            usage: { _ in
+                await reads.add()
+                return ProviderUsage(plan: "Synthetic")
+            })
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive }, providerSpecs: [spec])
+        let account = try await manager.addProviderAccount(providerID: spec.id, fields: ["apiKey": "fixture"])
+        let model = AccountViewModel(paths: paths, manager: manager)
+        model.isMainWindowOpen = false
+        model.status = ManagerStatus(accounts: [account], defaultAccountID: nil, sharedRoot: home, pendingRecovery: [])
+        await model.refreshAutomaticUsage(onCadence: true)
+        await model.refreshAutomaticUsage(onCadence: true)
+        await model.refreshAnyUsage(accountIDs: [account.id], automatic: true)
+        var count = await reads.count
+        XCTAssertEqual(count, 1)
+        await model.refreshAnyUsage(accountID: account.id)
+        count = await reads.count
+        XCTAssertEqual(count, 2)
     }
 
     @MainActor
@@ -121,12 +137,5 @@ final class UsageRefreshScheduleTests: XCTestCase {
         XCTAssertFalse(AccountViewModel.usageDrivesBackgroundWork(usageOff, defaults: defaults))
         defaults.set(true, forKey: AutoSwitchPreferences.enabledKey)
         XCTAssertTrue(AccountViewModel.usageDrivesBackgroundWork(usageOff, defaults: defaults))
-
-        let now = Date(timeIntervalSince1970: 50_000)
-        let background = AccountViewModel.backgroundUsageRefreshInterval
-        XCTAssertFalse(AccountViewModel.automaticUsageRefreshIsDue(
-            fetchedAt: now.addingTimeInterval(-6 * 60), failedAt: nil, interval: background, now: now))
-        XCTAssertTrue(AccountViewModel.automaticUsageRefreshIsDue(
-            fetchedAt: now.addingTimeInterval(-background), failedAt: nil, interval: background, now: now))
     }
 }

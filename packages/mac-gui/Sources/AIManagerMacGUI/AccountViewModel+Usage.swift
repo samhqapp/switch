@@ -79,15 +79,13 @@ extension AccountViewModel {
         return shouldRefreshCodexUsage(accountID: id, onCadence: false)
     }
 
-    private func shouldRefreshCodexUsage(
-        accountID: UUID, onCadence: Bool, interval: TimeInterval = AccountManager.usageRefreshInterval
-    ) -> Bool {
+    private func shouldRefreshCodexUsage(accountID: UUID, onCadence: Bool) -> Bool {
         guard paths.isolationRoot == nil, !UsageRefreshPause.isPaused(accountID) else { return false }
         guard let cached = cachedUsage(for: accountID) else { return true }
         return Self.automaticUsageRefreshIsDue(
             fetchedAt: cached.snapshot == nil ? nil : cached.fetchedAt,
             failedAt: cached.failure == nil ? nil : cached.lastAttemptAt,
-            onCadence: onCadence, interval: interval)
+            onCadence: onCadence)
     }
 
     func refreshAutomaticUsage(
@@ -99,7 +97,7 @@ extension AccountViewModel {
                 await refreshDroidConversations()
             }
             let due = usageAccountIDs(for: .provider).filter {
-                ProviderUsagePolicy.isDue(providerUsage[$0], onCadence: onCadence)
+                ProviderUsagePolicy.isDue(providerUsage[$0], onCadence: onCadence) && paceIsDue($0)
             }
             Task { await self.refreshSideChecks() }
             await runProviderUsage(due, automatic: true)
@@ -112,26 +110,35 @@ extension AccountViewModel {
 
     private func refreshDueCodexUsage(enabled: Bool, onCadence: Bool) async {
         guard enabled, usageRefreshAccountID == nil else { return }
-        // Each Codex read starts a 71 MB app-server, so with no usage surface open accounts whose
-        // popover row, alerts or auto-switch need usage refresh, at the slower background pace.
+        // Each Codex read starts a 71 MB app-server, so with no usage surface open only accounts whose
+        // popover row, alerts or auto-switch need usage refresh.
         let background = onCadence && !usageSurfacesVisible()
         let due = usageAccountIDs(for: .codex).filter {
-            background
-                ? Self.usageDrivesBackgroundWork($0)
-                    && shouldRefreshCodexUsage(
-                        accountID: $0, onCadence: false, interval: Self.backgroundUsageRefreshInterval)
-                : shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence)
+            (!background || Self.usageDrivesBackgroundWork($0))
+                && shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence) && paceIsDue($0)
         }
-        for id in due where !UsageRefreshPause.isPaused(id) { await refreshCodexUsage(accountID: id) }
+        // Accounts are read one by one; each is paced from this pass, so the later ones do not slip a tick.
+        let pass = Date()
+        for id in due where !UsageRefreshPause.isPaused(id) {
+            await refreshCodexUsage(accountID: id, pacedFrom: pass)
+        }
     }
 
-    private func refreshCodexUsage(accountID: UUID) async {
+    private func paceIsDue(_ accountID: UUID) -> Bool {
+        guard let pace = providerUsage[accountID]?.pace,
+              let provider = status?.accounts.first(where: { $0.id == accountID })?.identity.providerID
+        else { return true }
+        return pace.isDue(provider)
+    }
+
+    private func refreshCodexUsage(accountID: UUID, pacedFrom: Date = Date()) async {
         guard paths.isolationRoot == nil,
               usageRefreshAccountID == nil,
               let manager,
               usageAccountIDs(for: .codex).contains(accountID) else { return }
         usageRefreshAccountID = accountID
         providerUsage[accountID, default: ProviderUsageState()].isRefreshing = true
+        providerUsage[accountID]?.pace.started(at: pacedFrom)
         usageError = nil
         usageErrorAccountID = nil
         defer {
@@ -154,6 +161,10 @@ extension AccountViewModel {
             return
         }
         providerUsage[accountID]?.codexSnapshot = snapshot
+        if let account = status?.accounts.first(where: { $0.id == accountID }),
+           let windows = providerUsage[accountID]?.windows(for: account, hidden: []) {
+            providerUsage[accountID]?.pace.record(windows)
+        }
         guard let usageCache else { return }
         do {
             try await usageCache.upsertSuccess(accountID: accountID, snapshot: snapshot)
@@ -705,15 +716,24 @@ extension AccountViewModel {
 
     private func runProviderUsage(_ requested: [UUID], automatic: Bool = false, interactive: Bool = false) async {
         let requested = Set(requested)
+        // An automatic read, the popover opening included, stays inside the provider's limit and the
+        // wait after a failure.
+        func allowed(_ id: UUID) -> Bool {
+            guard !UsageRefreshPause.isPaused(id) else { return false }
+            guard let state = providerUsage[id],
+                  let provider = status?.accounts.first(where: { $0.id == id })?.identity.providerID
+            else { return true }
+            return ProviderUsagePolicy.isDue(state, onCadence: true) && state.pace.allows(provider)
+        }
         let ids = usageAccountIDs(for: .provider).filter {
-            requested.contains($0) && providerUsage[$0]?.isRefreshing != true
-                && (!automatic || !UsageRefreshPause.isPaused($0))
+            requested.contains($0) && providerUsage[$0]?.isRefreshing != true && (!automatic || allowed($0))
         }
         guard !ids.isEmpty, paths.isolationRoot == nil, let manager else { return }
         let claudeIDs = Set(status?.accounts.filter { $0.identity.providerID == .claudeCode }.map(\.id) ?? [])
         for id in ids {
             var state = providerUsage[id] ?? ProviderUsageState()
             state.isRefreshing = true
+            state.pace.started()
             setProviderUsage(id, state)
         }
         await withTaskGroup(of: (UUID, Result<ProviderUsage, Error>).self) { group in
@@ -771,6 +791,7 @@ extension AccountViewModel {
         state.checkedAt = Date()
         switch result {
         case .success(let usage):
+            state.pace.record(usage.windows, cost: usage.cost)
             state.usage = usage
             state.error = nil
             state.providerError = nil
