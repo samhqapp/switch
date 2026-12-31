@@ -27,6 +27,14 @@ final class UpdateRetryTests: XCTestCase {
     XCTAssertNil(feed.retryAfterNetworkDrop(NSError(domain: SUSparkleErrorDomain, code: 1001)) {})
   }
 
+  func testACheckTheUserStartedIsNotRetried() {
+    let feed = UpdateFeed()
+    let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    let dropped = sparkleError(.timedOut, depth: 1)
+    feed.updater(controller.updater, didFinishUpdateCycleFor: .updates, error: dropped)
+    XCTAssertEqual(feed.retryAfterNetworkDrop(dropped) {}, .seconds(30))
+  }
+
   func testTheNewCheckRunsOnceANetworkIsUp() async {
     let feed = UpdateFeed(retryWaits: [.zero])
     let checked = expectation(description: "checked again")

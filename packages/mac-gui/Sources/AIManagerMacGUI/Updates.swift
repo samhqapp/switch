@@ -73,9 +73,10 @@ final class UpdateFeed: NSObject, SPUUpdaterDelegate {
     self.retryWaits = retryWaits
   }
 
-  /// Sparkle alone waits for the next daily check after a dropped download.
+  /// Sparkle alone waits for the next daily check after a dropped download. A check the user started is not
+  /// retried: they already saw its error, and a background retry hides a skipped version.
   func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-    retryAfterNetworkDrop(error) { [weak updater] in
+    retryAfterNetworkDrop(updateCheck == .updatesInBackground ? error : nil) { [weak updater] in
       if let updater, !updater.sessionInProgress { updater.checkForUpdatesInBackground() }
     }
   }
@@ -91,7 +92,7 @@ final class UpdateFeed: NSObject, SPUUpdaterDelegate {
     let wait = retryWaits[retries]
     retries += 1
     retry = Task { @MainActor in
-      try? await Task.sleep(for: wait)
+      do { try await Task.sleep(for: wait) } catch { return }
       for await path in NWPathMonitor() where path.status == .satisfied { break }
       if !Task.isCancelled { check() }
     }
