@@ -862,7 +862,9 @@ struct WarningCopyButton: View {
       }
     } label: {
       HStack(spacing: 5) {
-        AIMSwapIcon(symbol: (copied ? AIMIcon.Name.check : .copy).symbol)
+        // The check is smaller than the copy icon; the hidden one keeps the button's size.
+        AIMIcon(name: .copy).hidden()
+          .overlay { AIMSwapIcon(symbol: (copied ? AIMIcon.Name.check : .copy).symbol) }
         if showsTitle {
           Text(copied ? "Copied" : "Copy warnings")
         }
