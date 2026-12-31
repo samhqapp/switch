@@ -133,6 +133,17 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
 
     // MARK: Pasted images
 
+    func testPromptAcrossHeaderChunksAndAtRowLimit() throws {
+        let file = root.appending(path: "test.jsonl")
+        let row = #"{"message":{"role":"user","content":"Find me"}}"#
+        let prefix = String(repeating: "x", count: 16_379) + "\n\n"
+        try Data((prefix + row).utf8).write(to: file)
+        XCTAssertEqual(CleanupScanner.firstPrompt(in: file), "Find me")
+        XCTAssertNil(CleanupScanner.firstPrompt(in: file, limit: 16_384))
+        try Data((String(repeating: "{}\n", count: 400) + row).utf8).write(to: file)
+        XCTAssertNil(CleanupScanner.firstPrompt(in: file))
+    }
+
     func testProgressiveScanAddsOnlyCurrentImageRows() throws {
         for tool in [CleanupTool.codex, .claude] {
             let home = root.appending(path: tool.rawValue)

@@ -626,17 +626,39 @@ struct CleanupScanner {
     /// The first real user prompt of a transcript, on one line. Codex, Claude Code, and Droid keep it in the first lines.
     /// nil when the file has none, so the caller falls back to the session id.
     static func firstPrompt(in url: URL, limit: Int = 262_144) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: limit) else { return nil }
-        for line in data.split(separator: 10, omittingEmptySubsequences: true).prefix(400) {
-            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["isMeta"] as? Bool != true,
-                  let text = userText(object) else { continue }
-            // Tool wrappers and injected context start with "<" or a file banner. They are not what the person typed.
-            guard let title = oneLine(text), !title.hasPrefix("<"), !title.hasPrefix("# AGENTS.md") else { continue }
+        headerValue(in: url, limit: limit) { object in
+            guard object["isMeta"] as? Bool != true, let text = userText(object),
+                  let title = oneLine(text), !title.hasPrefix("<"), !title.hasPrefix("# AGENTS.md") else { return nil }
             return title
         }
-        return nil
+    }
+
+    /// Most titles appear near the start. Scan each byte once and stop reading at the first match.
+    private static func headerValue(in url: URL, limit: Int, value: ([String: Any]) -> String?) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let newline = Data([10])
+        var data = Data()
+        var start = 0
+        var rows = 0
+        while data.count < limit, !Task.isCancelled {
+            var cursor = data.count
+            guard let chunk = try? handle.read(upToCount: min(16_384, limit - cursor)), !chunk.isEmpty else { break }
+            data.append(chunk)
+            while let end = data.range(of: newline, in: cursor..<data.count) {
+                if start < end.lowerBound {
+                    if let object = try? JSONSerialization.jsonObject(with: data[start..<end.lowerBound]) as? [String: Any],
+                       let result = value(object) { return result }
+                    rows += 1
+                    if rows == 400 { return nil }
+                }
+                start = end.upperBound
+                cursor = start
+            }
+        }
+        guard start < data.count, let object = try? JSONSerialization.jsonObject(with: data[start...]) as? [String: Any]
+        else { return nil }
+        return value(object)
     }
 
     private static func userText(_ object: [String: Any]) -> String? {
@@ -654,14 +676,9 @@ struct CleanupScanner {
     }
 
     private func workingDirectory(in url: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 131_072) else { return nil }
-        for line in data.split(separator: 10).prefix(400) {
-            guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
-            if let cwd = object["cwd"] as? String ?? (object["payload"] as? [String: Any])?["cwd"] as? String { return cwd }
+        Self.headerValue(in: url, limit: 131_072) { object in
+            object["cwd"] as? String ?? (object["payload"] as? [String: Any])?["cwd"] as? String
         }
-        return nil
     }
 
     /// Claude and Droid name a project folder after its path with "-" for "/". This is lossy for names with dashes.
