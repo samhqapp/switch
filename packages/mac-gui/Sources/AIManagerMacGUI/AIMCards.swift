@@ -21,6 +21,17 @@ extension AIMTheme {
   static let tileInset: CGFloat = 16
   static let tileGap: CGFloat = 12
   static let tileRadius: CGFloat = 6
+  /// The fill of a row that spans a card, 6 pt from the card's edges.
+  static let rowFillRadius = innerRadius(outer: radius, gap: 6, standard: tileRadius)
+  /// The corner of a shape inside a rounded one, `gap` in from its outside edge (border included):
+  /// outer minus gap, at least half of the outer. From there it eases back to its own standard
+  /// corner, fully at a gap of twice the outer. Rounded to half a point.
+  static func innerRadius(outer: CGFloat, gap: CGFloat, standard: CGFloat) -> CGFloat {
+    let least = outer / 2
+    guard gap > least else { return outer - gap }
+    let away = min((gap - least) / (outer * 2 - least), 1)
+    return ((least + (standard - least) * away) * 2).rounded() / 2
+  }
   /// A row highlight sits this far inside its 36 pt row, above and below.
   static let highlightInset: CGFloat = 2
   /// A titled card puts its first content 14 pt below the top edge, so its last content sits 14 pt
@@ -556,8 +567,8 @@ struct AIMLoadingRows: View {
   }
 }
 
-/// One 36 pt table row on the card's 16 inset. A highlight sits 6 in from the card edge with a 6
-/// radius. Selection, hover, and keyboard focus are fills that fade in and out, never outlines.
+/// One 36 pt table row on the card's 16 inset. A highlight sits 6 in from the card edge, so its
+/// corner follows the card's (`rowFillRadius`). Selection, hover, and keyboard focus are fills that fade in and out, never outlines.
 struct AIMTableRow<Content: View>: View {
   var highlighted = false
   /// Keyboard focus: a fainter fill in the same shape. Selection is a fill, never an outline.
@@ -574,7 +585,7 @@ struct AIMTableRow<Content: View>: View {
   @Environment(\.aimScrollGutter) private var scrollGutter
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: AIMTheme.rowFillRadius, style: .continuous)
     let wash = indent > 0 ? AIMTheme.cardInset - 8 : 6
     // In a scroll area the fill ends 6 pt before the overlay bar strip; the content moves in with it.
     let trailingWash = scrollGutter > 0 ? max(wash, scrollGutter + 6) : wash
@@ -610,7 +621,7 @@ private struct AIMRowHoverFill: View {
 
   var body: some View {
     let hovering = preview || (id != nil && hover?.hoveredID == id)
-    RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
+    RoundedRectangle(cornerRadius: AIMTheme.rowFillRadius, style: .continuous)
       .fill(AIMTheme.rowHover).opacity(hovering && !highlighted ? 1 : 0)
       .animation(AIMMotion.fade(AIMMotion.hover), value: hovering)
   }

@@ -95,7 +95,7 @@ private struct SearchCardRow<Content: View>: View {
   @State private var hovering = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: AIMTheme.rowFillRadius, style: .continuous)
     Button(action: action) {
       HStack(spacing: 8) {
         content
@@ -275,6 +275,9 @@ struct AppSearchList {
 /// 300 pt width as the field, 6 pt inside its edge, rows 28 pt. The highlight is neutral gray in Dark Mode.
 struct AppSearchDropdown: View {
   static let rowHeight: CGFloat = 28
+  private static let radius: CGFloat = 8, inset: CGFloat = 6
+  /// The highlight's corner follows the panel's.
+  static let rowRadius = AIMTheme.innerRadius(outer: radius, gap: inset, standard: AIMTheme.tileRadius)
   /// A solid surface close to the system menu tone in Dark Mode; no wallpaper shows through.
   static let surface = AIMTheme.dynamic(
     light: .white, dark: NSColor(srgbRed: 0.15, green: 0.15, blue: 0.157, alpha: 1))
@@ -290,7 +293,7 @@ struct AppSearchDropdown: View {
   @AppStorage(EmailPrivacy.domainsKey) private var showEmailDomains = false
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
     let accountRows = list.accountRows
     VStack(alignment: .leading, spacing: 0) {
       if list.rows.isEmpty {
@@ -309,7 +312,7 @@ struct AppSearchDropdown: View {
         }
       }
     }
-    .padding(6)
+    .padding(Self.inset)
     .frame(width: AIMTheme.toolbarSearchWidth, alignment: .leading)
     .background(Self.surface, in: shape)
     .aimBorder(AIMTheme.hairline, in: shape)
@@ -329,7 +332,7 @@ struct AppSearchDropdown: View {
 
   @ViewBuilder private func line(_ row: AppSearchRow, index: Int) -> some View {
     let selected = index == highlight
-    let shape = RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: Self.rowRadius, style: .continuous)
     Button { choose(row) } label: {
       HStack(spacing: 8) { content(row) }
         .padding(.horizontal, 8)

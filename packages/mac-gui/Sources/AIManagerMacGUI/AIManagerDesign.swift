@@ -279,6 +279,40 @@ enum AIMMotion {
   static func scale(pressed: Bool, reduceMotion: Bool) -> CGFloat {
     pressed && !reduceMotion ? pressedScale : 1
   }
+  /// A dragged thing past the last place it can go: it follows the pointer less and less, 24 pt at most.
+  static func rubberBand(_ position: CGFloat, in range: ClosedRange<CGFloat>) -> CGFloat {
+    let edge = min(max(position, range.lowerBound), range.upperBound)
+    let over = abs(position - edge), limit: CGFloat = 24
+    return edge + (position < edge ? -1 : 1) * over * limit / (over + limit)
+  }
+}
+
+/// One icon that turns into another (eye and eye.slash, copy and check): a short crossfade with
+/// blur; with Reduce Motion a plain fade.
+struct AIMSwapIcon: View {
+  let symbol: String
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    ZStack {
+      Image(systemName: symbol).id(symbol)
+        .transition(reduceMotion ? .opacity : AnyTransition(.blurReplace))
+    }
+    .animation(AIMMotion.isLive ? AIMMotion.fade(0.18) : nil, value: symbol)
+  }
+}
+
+/// A button for a small icon that is easier to hit: it takes clicks `grow` points outside its label on
+/// each side, and the look and the layout stay. The padding comes off outside the button, because a
+/// button takes no clicks outside its label's own frame.
+struct AIMSmallButton<Label: View>: View {
+  let grow: CGFloat
+  let action: () -> Void
+  @ViewBuilder var label: Label
+
+  var body: some View {
+    Button(action: action) { label.padding(grow).contentShape(Rectangle()) }.padding(-grow)
+  }
 }
 
 private struct AIMRolling<Value: Equatable>: ViewModifier {

@@ -519,7 +519,7 @@ private struct ReminderGroupList: View {
 
   var body: some View {
     let services = MenuBarReminder.byService(groups)
-    let shape = RoundedRectangle(cornerRadius: AIMTheme.radius - 2, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
     VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 2) {

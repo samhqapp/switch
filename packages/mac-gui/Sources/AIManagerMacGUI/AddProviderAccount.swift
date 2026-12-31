@@ -39,7 +39,8 @@ struct ProviderChooserPage: View {
           }
           .padding(.trailing, AIMScroller.gutter)
         }
-        .clipShape(RoundedRectangle(cornerRadius: AIMTheme.radius))
+        // The rows touch this edge, so the clip has the same corner as their fill.
+        .clipShape(RoundedRectangle(cornerRadius: AIMTheme.tileRadius))
         .onChange(of: model.selectedProviderID) { _, id in proxy.scrollTo(id) }
       }
       .frame(maxHeight: .infinity)
@@ -78,7 +79,7 @@ struct ProviderChooserPage: View {
       .accessibilityLabel("Search providers")
       .overlay(alignment: .trailing) {
         if !query.isEmpty {
-          Button { query = ""; searchFocused = true } label: {
+          AIMSmallButton(grow: 6) { query = ""; searchFocused = true } label: {
             Image(systemName: "xmark.circle.fill")
           }
           .buttonStyle(.borderless)
