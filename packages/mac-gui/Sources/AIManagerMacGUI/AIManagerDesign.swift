@@ -423,6 +423,7 @@ enum UsageBarColor {
     "exa": [0x2142ED, 0x3764FF],
     "factory": [0xEE6018],
     "fireworks": [0x6726FE, 0x7453FF],
+    "nexus": [0x6726FE, 0x7453FF],
     "gemini-cli": [0x4285F4],
     "gitkraken": [0x149185],
     "groq": [0xF55036],

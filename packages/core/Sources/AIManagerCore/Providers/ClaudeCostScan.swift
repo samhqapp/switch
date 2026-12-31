@@ -349,7 +349,10 @@ struct ClaudeUsageEvent {
 
 /// Turns JSONL bytes into events. Owns its date formatters, so use one per scan.
 struct ClaudeLogParser {
-    static let maxLineBytes = 1_048_576
+    /// Large tool inputs share an assistant line with its usage, so the cap is generous (CodexBar 8a68b599a).
+    static let maxLineBytes = 16 * 1_048_576
+    /// Bump when the same log bytes would parse differently: cached files and history rows are then rebuilt.
+    static let revision = 2
     private static let marker = Data(#""usage""#.utf8)
     private let fractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
@@ -509,6 +512,7 @@ public actor ClaudeCostScanner {
     public typealias Pricing = @Sendable () async -> [String: ModelRate]
 
     private struct FileRecord: Codable {
+        var revision: Int
         var size: Int
         var mtime: Double
         var offset: Int
@@ -731,7 +735,8 @@ public actor ClaudeCostScanner {
         }
         let claims = Dictionary(uniqueKeysWithValues: files.map { ($0.path, owner($0.path)) })
         let ownersKey = files.map { (claims[$0.path] ?? nil) ?? "" }.joined(separator: "\u{0}")
-        let manifest = CoreSupport.digest(Data("\(today):\(Self.signature(files)):\(ownersKey)".utf8))
+        let manifest = CoreSupport.digest(Data(
+            "\(ClaudeLogParser.revision):\(today):\(Self.signature(files)):\(ownersKey)".utf8))
         if try await ledger.tokenCursor(provider: provider, source: NativeTokenIngest.manifestKey)?.boundary == manifest { return }
         let known = try await ledger.tokenCursors(provider: provider)
         let accounts = Dictionary(uniqueKeysWithValues: files.map { f in
@@ -769,7 +774,7 @@ public actor ClaudeCostScanner {
             let attribution = sessions.map { dirs[$0] ?? fallback }
             let selection = source.groupPaths.count > 1 ? source.record.group ?? "" : ""
             let groupOwners = source.groupPaths.map { (accounts[$0] ?? nil) ?? "" }
-            let context = CoreSupport.digest(Data(([String(today), selection, fallback] + groupOwners +
+            let context = CoreSupport.digest(Data((["\(ClaudeLogParser.revision)", String(today), selection, fallback] + groupOwners +
                 attribution).joined(separator: "\u{0}").utf8))
             var file = NativeTokenIngest.ClaudeFile(path: source.file.path, size: source.file.size,
                 modified: Date(timeIntervalSince1970: source.file.mtime), offset: source.record.offset,
@@ -970,6 +975,7 @@ public actor ClaudeCostScanner {
                     if let data = try? store?.read(path: file.path, size: file.size, mtime: file.mtime),
                        let plain = try? (data as NSData).decompressed(using: .lzfse) as Data,
                        let saved = try? JSONDecoder().decode(FileRecord.self, from: plain),
+                       saved.revision == ClaudeLogParser.revision,
                        saved.messages.count.isMultiple(of: 8), saved.size == file.size, saved.mtime == file.mtime {
                         record = saved
                         cacheRecordsDecoded += 1
@@ -1167,7 +1173,7 @@ public actor ClaudeCostScanner {
                 guard metadata.fileSize == file.size, metadata.contentModificationDate?.timeIntervalSince1970 == file.mtime
                 else { throw CocoaError(.fileReadCorruptFile) }
                 let hashes = messages.sorted().withUnsafeBytes { Data($0) }
-                return FileRecord(size: file.size, mtime: file.mtime, offset: stamp.offset,
+                return FileRecord(revision: ClaudeLogParser.revision, size: file.size, mtime: file.mtime, offset: stamp.offset,
                     digest: files.count == 1 ? stamp.digest : nil,
                     boundary: files.count == 1 ? try NativeLogReader.boundary(url, offset: stamp.offset) : nil, calendarID: zone,
                     slotStart: slotStart, project: stamp.project.flatMap { $0.isEmpty ? nil : $0 }, cwds: cwds,

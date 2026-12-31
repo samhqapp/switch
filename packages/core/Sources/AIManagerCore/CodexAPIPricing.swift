@@ -50,15 +50,18 @@ public enum CodexRequestPricing {
         "gpt-6-astra": (10, 1, 50), "gpt-6.1-sol": (2, 0.1, 10), "gpt-6.1-terra": (1, 0.05, 5),
         "gpt-6-sol": (2, 0.2, 10), "gpt-6-luna": (0.1, 0.01, 0.5),
         "gpt-6.2-astra": (8, 0.4, 40), "gpt-6.2-sol": (2, 0.1, 10),
+        "gpt-6.3-astra": (8, 0.4, 40),
     ]
 
     private static let longContextModels: Set<String> = [
         "gpt-5.4", "gpt-5.4-pro", "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
         "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ]
     /// Models whose Fast (priority) rates also cover long-context requests.
     private static let longContextFastModels: Set<String> = [
         "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol",
+        "gpt-6.3-astra",
     ]
 
     /// `gpt-6.1-terra` from `openai/GPT-6.1-Terra-2026-10-01`.
@@ -99,7 +102,8 @@ public enum CodexRequestPricing {
     static func fastMultiplier(_ name: String) -> Double? {
         switch name {
         case "gpt-5.4", "gpt-5.4-mini", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-             "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol": 2
+             "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gpt-6.2-sol",
+             "gpt-6.3-astra": 2
         case "gpt-5.5": 2.5
         default: nil
         }

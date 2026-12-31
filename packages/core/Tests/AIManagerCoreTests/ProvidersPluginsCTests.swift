@@ -69,6 +69,17 @@ final class ProvidersPluginsCTests: XCTestCase {
         XCTAssertEqual(broken.cost?.balance, 12.5)
     }
 
+    func testVeniceInferenceKeyReadsItsBalanceFromRateLimits() async throws {
+        let send: VeniceUsage.Send = { url, _ in
+            let billing = url.hasSuffix("/billing/balance")
+            let body = #"{"data":{"accessPermitted":true,"balances":{"DIEM":0,"USD":4.5}}}"#
+            return HTTPResponse(status: billing ? 401 : 200, data: Data(body.utf8), headers: [:])
+        }
+        let usage = try await VeniceUsage.fetch(key: "synthetic", send: send)
+        XCTAssertEqual(usage.windows.first?.detail, "$4.50 USD remaining")
+        XCTAssertEqual(usage.cost?.balance, 4.5)
+    }
+
     func testVenice() throws {
         let diem = try VeniceUsage.map(json("""
         {"canConsume":true,"consumptionCurrency":"DIEM","balances":{"diem":90.50,"usd":null},"diemEpochAllocation":100.0}

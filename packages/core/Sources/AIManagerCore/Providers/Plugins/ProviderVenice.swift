@@ -7,11 +7,41 @@ extension ProviderCatalog {
         dashboard: "https://venice.ai/settings/api",
         usage: { credential in
             let key = try credential.require("apiKey")
-            return try VeniceUsage.map(try await HTTP.json("https://api.venice.ai/api/v1/billing/balance", headers: HTTP.bearer(key)))
+            return try await VeniceUsage.fetch(key: key)
         })
 }
 
 enum VeniceUsage {
+    typealias Send = @Sendable (String, [String: String]) async throws -> HTTPResponse
+    static let liveSend: Send = { try await HTTP.send($0, headers: $1) }
+
+    static func fetch(key: String, send: Send = liveSend) async throws -> ProviderUsage {
+        let headers = HTTP.bearer(key)
+        let billing = try await send("https://api.venice.ai/api/v1/billing/balance", headers)
+        guard billing.status == 401 || billing.status == 403 else {
+            try HTTP.check(billing)
+            return try map(billing.json())
+        }
+        // Billing needs an Admin key; an inference key can still read its balance (CodexBar venice.js).
+        let limits = try await send("https://api.venice.ai/api/v1/api_keys/rate_limits", headers)
+        if limits.status == 401 || limits.status == 403 { try HTTP.check(billing) }
+        try HTTP.check(limits)
+        let data = try limits.json()["data"], balances = data["balances"]
+        guard let permitted = data["accessPermitted"].raw as? Bool, balances.exists else {
+            throw ProviderError.parse("Venice returned an unrecognized balance response.")
+        }
+        // Venice spends DIEM before USD, and this reply names no currency.
+        var body: [String: Any] = ["canConsume": permitted]
+        var amounts: [String: Any] = [:]
+        if let diem = balances["DIEM"].double { amounts["diem"] = diem }
+        if let usd = balances["USD"].double { amounts["usd"] = usd }
+        body["balances"] = amounts
+        if let currency = (balances["DIEM"].double ?? 0) > 0 ? "DIEM" : balances["USD"].double.map({ _ in "USD" }) {
+            body["consumptionCurrency"] = currency
+        }
+        return try map(JSON(body))
+    }
+
     static func map(_ json: JSON) throws -> ProviderUsage {
         guard let canConsume = json["canConsume"].raw as? Bool, json["balances"].exists else {
             throw ProviderError.parse("Venice returned an unrecognized balance response.")

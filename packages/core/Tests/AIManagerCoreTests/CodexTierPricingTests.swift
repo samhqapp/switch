@@ -78,6 +78,13 @@ final class CodexTierPricingTests: XCTestCase {
         XCTAssertEqual(factors("gpt-5.4", "ultrafast", input: 1_000, at: before), [1, 1, 1])
     }
 
+    func testAstra63HasListFastAndLongContextRatesButNoUltrafast() {
+        XCTAssertEqual(CodexRequestPricing.listPrice("gpt-6.3-astra")?.outputPerMillion, 40)
+        XCTAssertEqual(factors("gpt-6.3-astra", "priority", input: 1_000), [2, 2, 2])
+        XCTAssertEqual(factors("gpt-6.3-astra", "priority", input: 272_001), [4, 4, 3])
+        XCTAssertEqual(factors("gpt-6.3-astra", "ultrafast", input: 1_000), [1, 1, 1])
+    }
+
     func testResolverFallsBackToTerraListPrice() async throws {
         let resolver = CodexAPIPricingResolver(cacheURL: root.appending(path: "pricing.json")) { _ in
             Data(#"{"gpt-5.6-sol":{"litellm_provider":"openai","input_cost_per_token":0.000004,"output_cost_per_token":0.00002}}"#.utf8)

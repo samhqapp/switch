@@ -130,6 +130,12 @@ final class ProvidersPluginsBTests: XCTestCase {
         XCTAssertEqual(usage.sections[1].rows.first?.value, "20 req · 1,000 tok · $0.50")
     }
 
+    func testMoonshotErrorReplyWithoutBalancesNamesTheCode() throws {
+        XCTAssertThrowsError(try MoonshotUsage.map(json(#"{"code":7,"status":false}"#))) { error in
+            XCTAssertEqual(error as? ProviderError, .unavailable("Moonshot reported an error (code 7)."))
+        }
+    }
+
     func testMoonshotBalance() throws {
         let usage = try MoonshotUsage.map(json("""
         {"code":0,"scode":"0x0","status":true,"data":{"available_balance":49.58,"voucher_balance":46.58,"cash_balance":3}}

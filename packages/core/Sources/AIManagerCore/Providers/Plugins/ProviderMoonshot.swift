@@ -20,6 +20,10 @@ extension ProviderCatalog {
 enum MoonshotUsage {
     static func map(_ json: JSON, currency: String = "USD") throws -> ProviderUsage {
         let data = json["data"]
+        // An error reply carries no balances, so read its code before asking for them.
+        if let code = json["code"].int, code != 0 {
+            throw ProviderError.unavailable("Moonshot reported an error (code \(code)).")
+        }
         guard let balance = data["available_balance"].double, let cash = data["cash_balance"].double,
               json["code"].exists, json["status"].exists else {
             throw ProviderError.parse("Failed to parse the Moonshot balance response.")
