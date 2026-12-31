@@ -531,6 +531,36 @@ public actor ClaudeCostScanner {
         var record: FileRecord
         var buckets: ClaudeBucketMap
         var groupPaths: [String]
+        /// Set when only the links were read: the sessions of the sums left unopened.
+        var sessions: Set<String>?
+    }
+
+    /// Saved beside a file's sums: what grouping, copy and project checks need, without opening them.
+    private struct FileLinks: Codable {
+        var offset: Int
+        var digest: NativeLogDigest?
+        var boundary: String?
+        var calendarID: String
+        var slotStart: Int
+        var project: String?
+        var cwds: [String: String]
+        var messages: Data
+        var sessions: Set<String>
+        var group: String?
+        var groupSessions: Set<String>?
+
+        init(_ r: FileRecord) {
+            (offset, digest, boundary, calendarID) = (r.offset, r.digest, r.boundary, r.calendarID)
+            (slotStart, project, cwds, messages, group) = (r.slotStart, r.project, r.cwds, r.messages, r.group)
+            sessions = Set(r.buckets.keys.compactMap(\.session))
+            groupSessions = r.groupBuckets.map { Set($0.keys.compactMap(\.session)) }
+        }
+
+        func record(size: Int, mtime: Double) -> FileRecord {
+            FileRecord(size: size, mtime: mtime, offset: offset, digest: digest, boundary: boundary,
+                       calendarID: calendarID, slotStart: slotStart, project: project, cwds: cwds, messages: messages,
+                       buckets: [:], group: group, groupBuckets: group == nil ? nil : [:])
+        }
     }
 
     private var records: [String: FileRecord] = [:]
@@ -748,9 +778,40 @@ public actor ClaudeCostScanner {
             unit.first = 0
             copies[path, default: [:]][Weight(members: members, bucket: bucket, unit: unit), default: []].append(id)
         }
-        let (sources, complete) = refresh(since: since, now: now, copies: collect)
+        var (sources, complete) = refresh(since: since, now: now, copies: collect, linksOnly: true)
         guard complete, sources.map(\.file) == files else { throw AIManagerError.sourceChanged }
-        let dirs = sessionDirectories(sources)
+        var dirs = sessionDirectories(sources)
+        func describe(_ source: Source) -> NativeTokenIngest.ClaudeFile {
+            let url = URL(fileURLWithPath: source.file.path)
+            let fallback = source.record.project ?? url.deletingLastPathComponent().lastPathComponent
+            let sessions = (source.sessions ?? Set(source.buckets.keys.compactMap(\.session))).sorted()
+            let attribution = sessions.map { dirs[$0] ?? fallback }
+            let selection = source.groupPaths.count > 1 ? source.record.group ?? "" : ""
+            let groupOwners = source.groupPaths.map { (accounts[$0] ?? nil) ?? "" }
+            let context = CoreSupport.digest(Data(([String(today), selection, fallback] + groupOwners +
+                attribution).joined(separator: "\u{0}").utf8))
+            return NativeTokenIngest.ClaudeFile(path: source.file.path, size: source.file.size,
+                modified: Date(timeIntervalSince1970: source.file.mtime), offset: source.record.offset,
+                account: accounts[source.file.path] ?? nil, boundary: source.record.boundary,
+                digest: source.record.digest?.full, context: context, parts: nil, copies: [])
+        }
+        // Open the sums of the files whose saved contribution no longer matches, and only those.
+        var missing = false
+        for index in sources.indices where sources[index].sessions != nil {
+            let source = sources[index]
+            if NativeTokenIngest.canReuse(describe(source), known: known) { continue }
+            guard let record = savedRecord(source.file, group: source.record.group) else { missing = true; break }
+            records[source.file.path] = record
+            sources[index] = Source(file: source.file, record: record,
+                buckets: record.group == nil ? record.buckets : record.groupBuckets ?? [:], groupPaths: source.groupPaths)
+        }
+        if missing {
+            // Links without their sums: decode and regroup everything, as without links.
+            copies = [:]
+            (sources, complete) = refresh(since: since, now: now, copies: collect)
+            guard complete, sources.map(\.file) == files else { throw AIManagerError.sourceChanged }
+            dirs = sessionDirectories(sources)
+        }
         var rates = await rateTable(sources)
         var result: [NativeTokenIngest.ClaudeFile] = []
         struct Key: Hashable {
@@ -765,16 +826,7 @@ public actor ClaudeCostScanner {
             let url = URL(fileURLWithPath: source.file.path)
             let fallback = source.record.project ?? url.deletingLastPathComponent().lastPathComponent
             let session = url.deletingPathExtension().lastPathComponent
-            let sessions = Set(source.buckets.keys.compactMap(\.session)).sorted()
-            let attribution = sessions.map { dirs[$0] ?? fallback }
-            let selection = source.groupPaths.count > 1 ? source.record.group ?? "" : ""
-            let groupOwners = source.groupPaths.map { (accounts[$0] ?? nil) ?? "" }
-            let context = CoreSupport.digest(Data(([String(today), selection, fallback] + groupOwners +
-                attribution).joined(separator: "\u{0}").utf8))
-            var file = NativeTokenIngest.ClaudeFile(path: source.file.path, size: source.file.size,
-                modified: Date(timeIntervalSince1970: source.file.mtime), offset: source.record.offset,
-                account: accounts[source.file.path] ?? nil, boundary: source.record.boundary, digest: source.record.digest?.full,
-                context: context, parts: nil, copies: [])
+            var file = describe(source)
             if NativeTokenIngest.canReuse(file, known: known) {
                 result.append(file)
                 continue
@@ -938,7 +990,22 @@ public actor ClaudeCostScanner {
 
     private typealias CopyVisitor = (String, [String], ClaudeUsageBucket, ClaudeBucketSum, ClaudeCopyMember) -> Void
 
-    private func refresh(since: Double, now: Date?, copies: CopyVisitor? = nil) -> (sources: [Source], complete: Bool) {
+    /// The saved sums of an unchanged file, grouped as its links say. Nil when they are gone.
+    private func savedRecord(_ file: Found, group: String?) -> FileRecord? {
+        guard let store = cacheURL.flatMap({ try? ClaudeUsageStore(url: $0) }),
+              let data = try? store.read(path: file.path, size: file.size, mtime: file.mtime),
+              let plain = try? (data as NSData).decompressed(using: .lzfse) as Data,
+              let saved = try? JSONDecoder().decode(FileRecord.self, from: plain),
+              saved.size == file.size, saved.mtime == file.mtime, saved.group == group,
+              group == nil || saved.groupBuckets != nil else { return nil }
+        cacheRecordsDecoded += 1
+        return saved
+    }
+
+    /// With `linksOnly`, an unchanged file that has links keeps its sums unopened. Such records
+    /// are never cached or written back.
+    private func refresh(since: Double, now: Date?, copies: CopyVisitor? = nil,
+                         linksOnly: Bool = false) -> (sources: [Source], complete: Bool) {
         if let now { lastScanDay = Int(floor(now.timeIntervalSince1970 / 86_400)) }
         let today = lastScanDay ?? Int(floor(Date().timeIntervalSince1970 / 86_400))
         let slotStart = today - 1
@@ -961,18 +1028,28 @@ public actor ClaudeCostScanner {
         let loading = migrating ? found : requested
         let zone = "\(calendar.identifier)/\(calendar.timeZone.identifier)"
         let parser = ClaudeLogParser()
+        var linked: [String: (record: FileRecord, links: FileLinks)] = [:]
         for file in loading {
             autoreleasepool {
                 var record = records[file.path]
                 var previous = record
                 if record?.size != file.size || record?.mtime != file.mtime {
                     record = nil
+                    if linksOnly, !migrating, let data = store?.links(path: file.path, size: file.size, mtime: file.mtime),
+                       let links = try? JSONDecoder().decode(FileLinks.self, from: data),
+                       links.messages.count.isMultiple(of: 8), links.calendarID == zone, links.slotStart == slotStart {
+                        records.removeValue(forKey: file.path)
+                        linked[file.path] = (links.record(size: file.size, mtime: file.mtime), links)
+                        return
+                    }
                     if let data = try? store?.read(path: file.path, size: file.size, mtime: file.mtime),
                        let plain = try? (data as NSData).decompressed(using: .lzfse) as Data,
                        let saved = try? JSONDecoder().decode(FileRecord.self, from: plain),
                        saved.messages.count.isMultiple(of: 8), saved.size == file.size, saved.mtime == file.mtime {
                         record = saved
                         cacheRecordsDecoded += 1
+                        // Saved before links were kept: write them once.
+                        if linksOnly { pendingWrites.insert(file.path) }
                     }
                     if record == nil, previous == nil, let data = try? store?.previousPayload(path: file.path, smallerThan: file.size),
                        let plain = try? (data as NSData).decompressed(using: .lzfse) as Data {
@@ -998,13 +1075,20 @@ public actor ClaudeCostScanner {
                 }
             }
         }
-        var complete = discovery.complete && loading.allSatisfy { records[$0.path] != nil }
+        var complete = discovery.complete && loading.allSatisfy { records[$0.path] != nil || linked[$0.path] != nil }
+        func view(_ path: String) -> FileRecord? { records[path] ?? linked[path]?.record }
         func resolve(_ selection: [Found]) -> [Source] {
             var sources: [Source] = []
-            for group in groups(selection.filter { records[$0.path] != nil }) {
+            for group in groups(selection.filter { view($0.path) != nil }, messages: { view($0)?.messages }) {
                 let id = group.count > 1 ? Self.signature(group) : nil
-                if let id, group.contains(where: { records[$0.path]?.group != id || records[$0.path]?.groupBuckets == nil }) {
+                if let id, group.contains(where: { view($0.path)?.group != id || view($0.path)?.groupBuckets == nil }) {
                     do {
+                        // A changed group needs the full record of each of its files.
+                        for file in group where records[file.path] == nil {
+                            records[file.path] = try savedRecord(file, group: linked[file.path]?.record.group)
+                                ?? build([file], parser: parser, zone: zone, slotStart: slotStart).first
+                            pendingWrites.insert(file.path)
+                        }
                         let rebuilt = try build(group, parser: parser, zone: zone, slotStart: slotStart, copies: copies)
                         for (file, result) in zip(group, rebuilt) {
                             records[file.path]?.group = id
@@ -1018,9 +1102,13 @@ public actor ClaudeCostScanner {
                 }
                 let groupPaths = group.map(\.path)
                 for file in group {
-                    guard let record = records[file.path] else { continue }
-                    sources.append(Source(file: file, record: record, buckets: id == nil ? record.buckets : record.groupBuckets ?? [:],
-                                          groupPaths: groupPaths))
+                    if let record = records[file.path] {
+                        sources.append(Source(file: file, record: record,
+                            buckets: id == nil ? record.buckets : record.groupBuckets ?? [:], groupPaths: groupPaths))
+                    } else if let saved = linked[file.path] {
+                        sources.append(Source(file: file, record: saved.record, buckets: [:], groupPaths: groupPaths,
+                            sessions: id == nil ? saved.links.sessions : saved.links.groupSessions ?? []))
+                    }
                 }
             }
             return sources.sorted { $0.file.path < $1.file.path }
@@ -1037,6 +1125,8 @@ public actor ClaudeCostScanner {
                             let encoded = try JSONEncoder().encode(record)
                             let packed = try (encoded as NSData).compressed(using: .lzfse) as Data
                             try store.write(path: path, size: record.size, mtime: record.mtime, data: packed)
+                            try store.writeLinks(path: path, size: record.size, mtime: record.mtime,
+                                                 data: try JSONEncoder().encode(FileLinks(record)))
                         }
                     }
                 }
@@ -1095,7 +1185,7 @@ public actor ClaudeCostScanner {
     }
 
     /// Components are conservative: a hash collision costs another exact comparison.
-    private func groups(_ files: [Found]) -> [[Found]] {
+    private func groups(_ files: [Found], messages: (String) -> Data?) -> [[Found]] {
         var parent = Array(files.indices)
         func root(_ i: Int) -> Int {
             var n = i
@@ -1107,7 +1197,7 @@ public actor ClaudeCostScanner {
         }
         var owner: [UInt64: Int] = [:]
         for (i, file) in files.enumerated() {
-            records[file.path]?.messages.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            messages(file.path)?.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
                 for offset in stride(from: 0, to: bytes.count, by: 8) {
                     let hash = bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
                     if let previous = owner[hash] {
