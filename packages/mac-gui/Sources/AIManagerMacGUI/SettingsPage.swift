@@ -79,7 +79,7 @@ struct SettingsPage: View {
             LabeledContent {
               AIMPopUp(
                 options: ["last", "overview"], selection: $launchPlace,
-                accessibilityLabel: "When Switch opens", label: { $0 == "last" ? "Last place" : "Overview" })
+                accessibilityLabel: "When Switch opens", label: { $0 == "last" ? "Last place" : AIManagerPage.overview.title })
             } label: {
               Text("When Switch opens")
               settingDetail("Choose the page shown when Switch starts.")

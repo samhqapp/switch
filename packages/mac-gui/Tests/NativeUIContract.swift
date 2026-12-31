@@ -1361,7 +1361,10 @@ enum AIManagerNativeContract {
   @MainActor static func menuFailures(in mainMenu: NSMenu?, applicationName: String) -> [String] {
     guard let mainMenu else { return ["Main menu is unavailable"] }
     var failures: [String] = []
-    let expectedPages = ["Overview", "Accounts", "Utilities", "Settings"]
+    let expectedPages = ["Home", "Accounts", "Utilities", "Settings"]
+    if AIManagerPage(rawValue: "Overview") != .overview {
+      failures.append("A saved Overview destination must still resolve to Home")
+    }
     if AIManagerPage.allCases.map(\.title) != expectedPages {
       failures.append("The sidebar and View menu page order is incorrect")
     }
