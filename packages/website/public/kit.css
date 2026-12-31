@@ -115,7 +115,6 @@ details.faq summary { margin: 0 -12px; padding-inline: 12px; border-radius: 12px
 details.faq summary::-webkit-details-marker { display: none; }
 details.faq summary::after { content: ""; width: 10px; height: 10px; flex: none; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: translateY(-3px) rotate(45deg); transition: transform .4s var(--spring); opacity: .55; }
 details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
-@media (prefers-reduced-motion: reduce) { details.faq::details-content, details.faq summary::after { transition: none; } }
 .k-copy { position: relative; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: inherit; opacity: .75; transition: background-color .2s, opacity .2s; }
 .k-copy:hover { opacity: 1; }
 .k-copy svg { grid-area: 1 / 1; width: 15px; height: 15px; transition: opacity .2s, filter .2s, transform .35s var(--spring); }

@@ -19,11 +19,12 @@
 .fbar { color: var(--ink2); } .fbar a { color: inherit; } .fbar a:hover { color: var(--ink); }
 
 /* Nothing moves on hover or press. A fill or a shadow answers instead. */
-.bigicon button:hover img, .bigicon button:active img, .safe > div:hover svg, .cmd .k-copy:active, .t:hover, .pf-c:hover, .safe > div:hover, .t.g:hover .gw, .kpal-it.press { transform: none; }
+.brand:hover img, .brand:active img, .nav nav a:active, .nav .dl:active, .nav .dl.going, .ghn:active, .mnb:active, .bk1:active, .bk1.going, .ghb:active, .bigicon button:hover img, .bigicon button:active img, .safe > div:hover svg, .cmd .k-copy:active, .fcols a:hover, .t:hover, .pf-c:hover, .safe > div:hover, .t.g:hover .gw, .kpal-it.press { transform: none; }
 .wi:hover img { scale: 1; filter: none; } .f2 .wm:hover b { letter-spacing: -.05em; }
 .bigicon button:hover img { filter: drop-shadow(0 30px 40px rgba(0, 0, 0, .2)); }
 .t:hover, .pf-c:hover, .safe > div:hover { box-shadow: 0 0 0 .5px var(--line); }
-.cmd:hover { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .16); }
+.bk1:active, .dd-c:active, .nav .dl:active { background: #3A3A3C; } .ghb:active { background: #EDEDEF; }
+.ghb:focus-visible { background: #EDEDEF; border-radius: 17px; } .cmd:hover { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .16); }
 .off, .off * { animation-play-state: paused !important; }
 
 /* Header */
@@ -130,7 +131,6 @@
 .ql span { flex: 1; } .ql b { display: block; font-weight: 600; font-size: 15px; } .ql small { font-size: 13px; color: var(--ink2); } .ql svg { width: 14px; height: 14px; color: var(--ink2); }
 .faqs [data-faq] { padding: 6px var(--pad); border-radius: var(--r); }
 .faqs summary { font-size: 18px; line-height: 1.35; letter-spacing: -.018em; } .faqs details p { font-size: 15px; line-height: 1.6; padding-right: 48px; }
-
 /* Footer */
 .fcols { gap: 80px; } .fcols a { font-size: 15px; } .fbrand span { font-size: 15px; }
 .f2 .wm { margin-top: 64px; height: 232px; } .f2 .wm b { padding: 0 .08em 0 .04em; letter-spacing: -.05em; }
