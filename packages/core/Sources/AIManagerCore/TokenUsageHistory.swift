@@ -27,7 +27,7 @@ extension CodexUsageStatisticsCache {
         sessionsOnly: Bool = false, provider: String? = nil
     ) throws -> [StoredTokenUsage] {
         guard let activityDatabaseURL, Self.validDay(start), Self.validDay(end), start <= end else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { db in
+        let found: [StoredTokenUsage] = try Self.withDatabase(at: activityDatabaseURL) { db in
             let grain = quarters == nil ? "u.quarter=-1" : "(u.quarter=-1 OR u.quarter BETWEEN ?3 AND ?4)"
             let sessions = (sessionsOnly ? "AND u.session!=''" : "") + (provider == nil ? "" : " AND u.provider=?5")
             // `d.event!=''` lets SQLite use the partial index token_usage_event. Without it the duplicate
@@ -79,6 +79,8 @@ extension CodexUsageStatisticsCache {
             }
             return rows
         }
+        historyRowsRead += found.count
+        return found
     }
 }
 

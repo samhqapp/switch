@@ -215,6 +215,8 @@ public actor CodexUsageStatisticsCache {
     /// Version four replaces the old per-provider facts with the common token ledger.
     static let activitySchemaVersion: Int32 = 4
 
+    /// Ledger rows read for history over this cache's life.
+    var historyRowsRead = 0
     private let databaseURL: URL
     let activityDatabaseURL: URL?
     private let policy: CodexUsageStatisticsCachePolicy
