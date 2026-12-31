@@ -351,9 +351,14 @@ extension CodexUsageStatisticsCache {
         }
     }
 
+    /// The `event!=''` term lets SQLite use the partial index token_usage_event; a bound value alone does not.
+    private static func eventMatch(_ event: String) -> String {
+        event.isEmpty ? " AND event=?" : " AND event=? AND event!=''"
+    }
+
     static func deleteSource(_ db: OpaquePointer, provider: String, source: String, event: String? = nil) throws {
         let q = try prepare(
-            db, "DELETE FROM token_usage WHERE provider=? AND source=? AND lane='native'" + (event == nil ? "" : " AND event=?"))
+            db, "DELETE FROM token_usage WHERE provider=? AND source=? AND lane='native'" + (event.map(eventMatch) ?? ""))
         defer { sqlite3_finalize(q) }
         bind(provider, to: q, at: 1)
         bind(source, to: q, at: 2)
@@ -365,7 +370,7 @@ extension CodexUsageStatisticsCache {
         throws -> Bool
     {
         let q = try prepare(
-            db, "SELECT 1 FROM token_usage WHERE provider=? AND source=? AND event=? AND (quarter>=0)=? LIMIT 1")
+            db, "SELECT 1 FROM token_usage WHERE provider=? AND source=?" + eventMatch(event) + " AND (quarter>=0)=? LIMIT 1")
         defer { sqlite3_finalize(q) }
         bind(provider, to: q, at: 1)
         bind(source, to: q, at: 2)
