@@ -168,6 +168,8 @@ final class AccountViewModel: ObservableObject {
     var usageErrorAccountID: UUID?
     var usageHistoryLoadedAt: Date?
     var needsUsageHistoryReload = false
+    /// Set while a history load waits for its scan.
+    var scanReads: ScanReads?
     /// The engine behind `usageHistory`; the day sheet asks it for the sessions of one day.
     var usageEngine: UsageHistory?
     /// The running background ingest; a history load waits for it so two passes never read one log at once.

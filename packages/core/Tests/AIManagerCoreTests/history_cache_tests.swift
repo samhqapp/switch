@@ -398,6 +398,21 @@ final class HistoryCacheTests: XCTestCase {
         XCTAssertEqual(delta, 220, "both files of the session")
     }
 
+    // MARK: Progressive reads
+
+    func testEachSourceIsReportedOnceItsRowsAreReadable() async throws {
+        let store = try ledger()
+        final class Seen: @unchecked Sendable { var names: [String] = [] }
+        let seen = Seen()
+        var sources = UsageHistorySources(ledger: store)
+        sources.ingestCodex = { _ in throw AIManagerError.sourceChanged }
+        sources.claude = claudeScanner(cache: "progress")
+        try writeLog("a", [message("a1", session: "s1")])
+        let failures = await UsageHistory.scanNative(sources, into: store, now: now) { seen.names.append($0) }
+        XCTAssertEqual(seen.names, ["codex", "claude-code"])
+        XCTAssertEqual(failures, ["codex"], "a failed source is still reported as failed")
+    }
+
     // MARK: First display and completion
 
     func testASlowProviderDoesNotHoldBackTheFirstDisplay() async throws {

@@ -7,17 +7,21 @@ struct NativeTokenIngestError: LocalizedError {
 
 extension UsageHistory {
     /// The helper sends only failed source names. All successful updates stay in the ledger.
-    public static func scanNative(_ sources: UsageHistorySources, into ledger: CodexUsageStatisticsCache, now: Date) async -> [String] {
-        do { try await ingestNative(sources, into: ledger, now: now); return [] }
+    public static func scanNative(_ sources: UsageHistorySources, into ledger: CodexUsageStatisticsCache, now: Date,
+                                  scanned: (@Sendable (String) -> Void)? = nil) async -> [String] {
+        do { try await ingestNative(sources, into: ledger, now: now, scanned: scanned); return [] }
         catch let error as NativeTokenIngestError { return error.providers }
         catch { return ["native-history"] }
     }
 
     /// Safe to run with the main window closed. Only source cursors and durable contributions are published.
-    public static func ingestNative(_ sources: UsageHistorySources, into ledger: CodexUsageStatisticsCache, now: Date) async throws {
+    /// `scanned` names each large source once its rows are in the ledger, or it failed.
+    public static func ingestNative(_ sources: UsageHistorySources, into ledger: CodexUsageStatisticsCache, now: Date,
+                                    scanned: (@Sendable (String) -> Void)? = nil) async throws {
         var failed: [String] = []
         if let ingest = sources.ingestCodex {
             do { try await ingest(ledger) } catch { failed.append(ProviderID.codex.rawValue) }
+            scanned?(ProviderID.codex.rawValue)
         }
         if let scan = sources.claude {
             // A live session can append during a long cold scan. The scan cache is saved by then,
@@ -28,12 +32,14 @@ extension UsageHistory {
                     catch AIManagerError.sourceChanged where attempt < 3 { continue }
                 }
             } catch { failed.append(ProviderID.claudeCode.rawValue) }
+            scanned?(ProviderID.claudeCode.rawValue)
         }
         if let root = sources.droidSessions {
             let live = sources.droidMissions.flatMap { DroidMissionOwners.load($0).activeSince }
                 .map { (account: $0.account.uuidString.lowercased(), since: $0.since) }
             do { try await NativeTokenIngest.droid(root, into: ledger, pricing: sources.pricing, live: live, now: now) }
             catch { failed.append(ProviderID.droid.rawValue) }
+            scanned?(ProviderID.droid.rawValue)
         }
         if let root = sources.grokSessions {
             do {
@@ -43,11 +49,13 @@ extension UsageHistory {
                 }
                 try await NativeTokenIngest.grok(root, into: ledger, owner: owner, now: now)
             } catch { failed.append(ProviderID.grokBuild.rawValue) }
+            scanned?(ProviderID.grokBuild.rawValue)
         }
         do { try await ledger.pruneTokenSlots(before: Int64(floor(now.timeIntervalSince1970 / 86_400) - 1) * 96) }
         catch { failed.append("ledger") }
         if !sources.piSessions.isEmpty {
             do { try await PiTokenIngest.ingest(sources.piSessions, into: ledger, now: now) } catch { failed.append("pi") }
+            scanned?("pi")
         }
         if let folder = sources.antigravityConversations {
             do { try await AntigravityTokenIngest.ingest(folder, accounts: sources.antigravityAccounts, into: ledger, now: now) }
