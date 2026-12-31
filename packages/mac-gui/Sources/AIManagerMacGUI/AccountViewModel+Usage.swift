@@ -714,19 +714,21 @@ extension AccountViewModel {
         await runProviderUsage([accountID], interactive: true)
     }
 
+    /// An automatic read, the popover opening included, stays inside the provider's limit and the wait
+    /// after a failure.
+    private func allowsAutomaticRead(_ id: UUID) -> Bool {
+        guard !UsageRefreshPause.isPaused(id) else { return false }
+        guard let state = providerUsage[id],
+              let provider = status?.accounts.first(where: { $0.id == id })?.identity.providerID
+        else { return true }
+        return ProviderUsagePolicy.isDue(state, onCadence: true) && state.pace.allows(provider)
+    }
+
     private func runProviderUsage(_ requested: [UUID], automatic: Bool = false, interactive: Bool = false) async {
         let requested = Set(requested)
-        // An automatic read, the popover opening included, stays inside the provider's limit and the
-        // wait after a failure.
-        func allowed(_ id: UUID) -> Bool {
-            guard !UsageRefreshPause.isPaused(id) else { return false }
-            guard let state = providerUsage[id],
-                  let provider = status?.accounts.first(where: { $0.id == id })?.identity.providerID
-            else { return true }
-            return ProviderUsagePolicy.isDue(state, onCadence: true) && state.pace.allows(provider)
-        }
         let ids = usageAccountIDs(for: .provider).filter {
-            requested.contains($0) && providerUsage[$0]?.isRefreshing != true && (!automatic || allowed($0))
+            requested.contains($0) && providerUsage[$0]?.isRefreshing != true
+                && (!automatic || allowsAutomaticRead($0))
         }
         guard !ids.isEmpty, paths.isolationRoot == nil, let manager else { return }
         let claudeIDs = Set(status?.accounts.filter { $0.identity.providerID == .claudeCode }.map(\.id) ?? [])
