@@ -347,6 +347,14 @@ struct ClaudeCodeProfiles {
         try? lock.withLock { linkSharedHistory(id) }
         var spec = launchSpec(executable: executable, home: home(id), arguments: arguments)
         spec.workingDirectory = workingDirectory
+        if let i = arguments.firstIndex(where: { ["--resume", "-r"].contains($0) }),
+           arguments.indices.contains(i + 1),
+           arguments.prefix(i).allSatisfy({ ["--verbose", "--dangerously-skip-permissions", "-p", "--print"].contains($0) }),
+           arguments.dropFirst(i + 2).allSatisfy({ !$0.hasPrefix("-") }),
+           ClaudeResume(paths: paths).allows(home: home(id), cwd: workingDirectory?.path ?? fileManager.currentDirectoryPath,
+                                              session: arguments[i + 1]) {
+            spec.environment[ClaudeResume.dialog] = "1"
+        }
         return spec
     }
 
@@ -525,6 +533,7 @@ struct ClaudeCodeProfiles {
     }
 
     static let strippedEnvironmentKeys = [
+        ClaudeResume.dialog,
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_AWS_API_KEY", "ANTHROPIC_BASE_URL",
         "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS",
@@ -737,6 +746,7 @@ extension ClaudeCodeProfiles {
 
     private var activeFile: URL { paths.vaultRoot.appending(path: "claude/active") }
     var shellScript: URL { paths.vaultRoot.appending(path: "claude/claude.sh") }
+    var resumeScript: URL { paths.vaultRoot.appending(path: "claude/resume.zsh") }
     /// Written when Settings turns the shell hook off, so Use never puts it back.
     var shellOffMarker: URL { paths.vaultRoot.appending(path: "claude/shell-off") }
     private static let beginMarker = "# >>> switch claude >>>"
@@ -773,6 +783,26 @@ extension ClaudeCodeProfiles {
         func fishQuoted(_ path: String) -> String {
             "'" + path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'") + "'"
         }
+        // Older apps regenerate claude.sh on Use. Keep the zsh resume hook independent.
+        let resume = """
+        __switch_resume_clear() {
+          if [ -n "${__switch_resume_set:-}" ]; then
+            unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG __switch_resume_set
+          fi
+        }
+        __switch_resume() {
+          __switch_resume_clear
+          local pattern='^claude +(--resume|-r) +([a-fA-F0-9-]{36}) *$'
+          if [[ -z ${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG+x} && "${1:-}" =~ $pattern ]] &&
+              \(quoted(paths.userHome.appending(path: ".local/bin/ai-manager").path)) _claude-resume "$match[2]" 2>/dev/null; then
+            export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
+            __switch_resume_set=1
+          fi
+        }
+        preexec_functions+=(__switch_resume)
+        precmd_functions+=(__switch_resume_clear)
+
+        """
         let script = """
         __switch_claude() {
           __switch_claude_dir="$(cat \(quoted(activeFile.path)) 2>/dev/null)"
@@ -805,6 +835,7 @@ extension ClaudeCodeProfiles {
 
         """
         try CoreSupport.atomicWrite(Data(script.utf8), to: shellScript, fileManager: fileManager)
+        try CoreSupport.atomicWrite(Data(resume.utf8), to: resumeScript, fileManager: fileManager)
         try CoreSupport.atomicWrite(Data(fish.utf8), to: fishScript, fileManager: fileManager)
         if CoreSupport.entryExists(fishDropIn.deletingLastPathComponent().deletingLastPathComponent()) {
             try fileManager.createDirectory(at: fishDropIn.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -812,10 +843,20 @@ extension ClaudeCodeProfiles {
             try CoreSupport.atomicWrite(Data(line.utf8), to: fishDropIn, fileManager: fileManager)
         }
         if CoreSupport.entryExists(shellOffMarker) { try fileManager.removeItem(at: shellOffMarker) }
-        let block = "\(Self.beginMarker)\n[ -r \(quoted(shellScript.path)) ] && . \(quoted(shellScript.path))\n\(Self.endMarker)\n"
         for rc in shellRCFiles {
             let existing = rcText(rc)
-            guard !existing.contains(Self.beginMarker) else { continue }
+            let extra = rc.lastPathComponent == ".zshrc"
+                ? "[ -r \(quoted(resumeScript.path)) ] && . \(quoted(resumeScript.path))\n" : ""
+            if existing.contains(Self.beginMarker) {
+                if !extra.isEmpty, !existing.contains(extra),
+                   let end = existing.range(of: Self.endMarker) {
+                    var upgraded = existing
+                    upgraded.insert(contentsOf: extra, at: end.lowerBound)
+                    try Data(upgraded.utf8).write(to: rc)
+                }
+                continue
+            }
+            let block = "\(Self.beginMarker)\n[ -r \(quoted(shellScript.path)) ] && . \(quoted(shellScript.path))\n\(extra)\(Self.endMarker)\n"
             let backup = URL(fileURLWithPath: rc.path + ".switch-backup")
             if CoreSupport.entryExists(rc), !CoreSupport.entryExists(backup) {
                 try fileManager.copyItem(at: rc, to: backup)
@@ -840,7 +881,7 @@ extension ClaudeCodeProfiles {
             lines.removeSubrange(begin...end)
             try Data(lines.joined(separator: "\n").utf8).write(to: rc)
         }
-        for file in [shellScript, fishScript, fishDropIn] where CoreSupport.entryExists(file) {
+        for file in [shellScript, resumeScript, fishScript, fishDropIn] where CoreSupport.entryExists(file) {
             try fileManager.removeItem(at: file)
         }
         try CoreSupport.atomicWrite(Data(), to: shellOffMarker, fileManager: fileManager)

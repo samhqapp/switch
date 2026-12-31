@@ -49,6 +49,47 @@ final class ClaudeSharedHistoryTests: XCTestCase {
 
     // MARK: Shared history
 
+    func testResumeApprovalIsBoundToBothLoginsAndTheExactSession() throws {
+        let a = config(UUID()), b = config(UUID()), c = config(UUID())
+        let resume = ClaudeResume(paths: paths)
+        let session = UUID().uuidString
+        let cwd = "/example"
+        let file = b.appending(path: "projects/-example/\(session).jsonl")
+        func identity() -> String {
+            #""accountUuid":"\#(UUID())","organizationUuid":"\#(UUID())""#
+        }
+        let first = identity(), second = identity(), third = identity()
+        func login(_ fields: String, _ home: URL) throws {
+            try write(#"{"oauthAccount":{\#(fields)}}"#, to: home.appending(path: ".claude.json"))
+        }
+        func row(_ fields: String, _ sid: String) -> String {
+            #"{"type":"session-owner",\#(fields),"sessionId":"\#(sid)"}"# + "\n"
+        }
+        func allowed() -> Bool { resume.allows(home: b, cwd: cwd, session: session) }
+        try login(first, a)
+        try login(second, b)
+        try login(third, c)
+        try write(row(first, session), to: file)
+        XCTAssertFalse(allowed())
+        XCTAssertThrowsError(try resume.approve([a, b, c]))
+        try resume.approve([a, b])
+        XCTAssertTrue(allowed())
+        XCTAssertEqual(try text(file), row(first, session))
+        try write(row(second, session), to: a.appending(path: "projects/-example/\(session).jsonl"))
+        XCTAssertTrue(resume.allows(home: a, cwd: cwd, session: session))
+        for invalid in [row(first, session) + row(third, session), row(first, UUID().uuidString),
+                        row(second, session), row(first, session) + "{", ""] {
+            try write(invalid, to: file)
+            XCTAssertFalse(allowed())
+        }
+        try write(row(first, session), to: file)
+        try login(third, b)
+        XCTAssertFalse(allowed())
+        try login(second, b)
+        try resume.revoke()
+        XCTAssertFalse(allowed())
+    }
+
     func testAccountScopedClaudeLoginRefreshesOnlyTargetAndRejectsMismatch() async throws {
         let profiles = try makeProfiles()
         let first = try profiles.startLogin()
@@ -537,6 +578,35 @@ final class ClaudeSharedHistoryTests: XCTestCase {
 
         try profiles.installShellIntegration()
         XCTAssertFalse(fileManager.fileExists(atPath: profiles.shellOffMarker.path))
+    }
+
+    func testZshResumeOnlyForOneExplicitCommand() throws {
+        let profiles = try makeProfiles()
+        let helper = userHome.appending(path: ".local/bin/ai-manager")
+        let session = UUID().uuidString
+        try write("#!/bin/sh\n[ \"$1\" = _claude-resume ] && [ \"$2\" = \(session) ]\n", to: helper)
+        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        try profiles.installShellIntegration()
+        try profiles.installShellIntegration()
+        let zsh = Process()
+        zsh.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        zsh.arguments = ["-f", "-c", """
+            . '\(userHome.path)/.zshrc'
+            __switch_resume 'claude --resume \(session)'
+            [[ $CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG == 1 ]] || exit 10
+            __switch_resume_clear
+            [[ -z ${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG+x} ]] || exit 11
+            __switch_resume 'claude -r \(UUID())'
+            [[ -z ${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG+x} ]] || exit 12
+            __switch_resume 'claude -r \(session) && claude'
+            [[ -z ${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG+x} ]] || exit 13
+            __switch_resume 'claude -r \(session)'
+            [[ $CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG == 1 ]] || exit 14
+            """]
+        zsh.environment = ["PATH": "/usr/bin:/bin"]
+        try zsh.run()
+        zsh.waitUntilExit()
+        XCTAssertEqual(zsh.terminationStatus, 0)
     }
 
     func testShellFunctionUsesActiveDirectoryOnlyWhenItExists() throws {

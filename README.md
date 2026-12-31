@@ -109,6 +109,8 @@ Switch changes the selected tool's login while preserving its local settings and
 
 Local history and cloud access are separate. Droid cloud missions stay with their owner. Codex account rules can restrict which conversations a different account can resume. Other tools can also require the original account for cloud history or attachments.
 
+With exactly two saved Claude Code accounts, `switch claude-shell approve-pair` allows either login to resume the other's local sessions. Earlier messages and files can reach the other organization. Run `switch claude-shell revoke-pair` to withdraw approval. With terminal integration enabled and the Switch CLI installed in `~/.local/bin`, a new zsh shell checks the owner for `claude --resume <UUID>` or `claude -r <UUID>` in the original project directory. Switch keeps Claude's prompt for unknown owners and ambiguous commands. Running processes keep their original login until restarted.
+
 </details>
 
 <details>

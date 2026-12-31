@@ -113,6 +113,15 @@ struct AIManagerCLI {
 
     static func main() async {
         do {
+            if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "_claude-resume" {
+                let env = ProcessInfo.processInfo.environment
+                let paths = ManagerPaths.environment(env)
+                let home = env["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) } ?? paths.userHome.appending(path: ".claude")
+                guard !env.keys.contains(where: { $0.hasPrefix("ANTHROPIC_") || $0 == "CLAUDE_CODE_OAUTH_TOKEN" }),
+                      ClaudeResume(paths: paths).allows(home: home, cwd: FileManager.default.currentDirectoryPath,
+                                                      session: CommandLine.arguments[2]) else { exit(1) }
+                return
+            }
             let command = try CommandLineInput(Array(CommandLine.arguments.dropFirst()))
             if ["help", "--help", "-h"].contains(command.command) {
                 print(usage)
@@ -1368,7 +1377,7 @@ struct AIManagerCLI {
       switch repair-link <account-uuid> <settings-path> --fingerprint <sha256> [--yes] [--json]
       switch missions [list|owner|plan|resume|start] [mission-id] [--account UUID] [--yes] [--json]
                                                             Resume and start run in this terminal, without --json
-      switch claude-shell [status|enable|disable] [--yes] [--json]
+      switch claude-shell [status|enable|disable|approve-pair|revoke-pair] [--yes] [--json]
       switch droid-usage-key <account-uuid> [--stdin|--remove] [--yes] [--json]
       switch auto-switch --provider id [--min-remaining percent] [--yes] [--json]
       switch cleanup sources|scan <source>|trash <source> --item <id>...|trash-list <source>|restore <source> <batch-uuid>|purge <source> <batch-uuid> [--yes] [--json]

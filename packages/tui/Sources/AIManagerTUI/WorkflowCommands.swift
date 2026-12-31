@@ -8,8 +8,18 @@ enum WorkflowCommands {
         case "claude-shell":
             try validate(input, flags: ["--yes", "--json"], arguments: 0...1)
             let action = input.positional.first ?? "status"
+            if ["approve-pair", "revoke-pair"].contains(action) {
+                let approve = action == "approve-pair"
+                if approve {
+                    try AIManagerCLI.confirm(input, "Allow both saved Claude logins to resume each other's chats? Earlier messages and files may be sent to the other organization.")
+                }
+                try await manager.setClaudeResumePair(approve)
+                if input.json { await AIManagerCLI.output(["approved": approve], json: true) }
+                else { print(approve ? "Claude resume pair approved." : "Claude resume approval removed.") }
+                return
+            }
             guard ["status", "enable", "disable"].contains(action) else {
-                throw CLIError.message("Choose claude-shell status, enable, or disable.")
+                throw CLIError.message("Choose claude-shell status, enable, disable, approve-pair, or revoke-pair.")
             }
             if action != "status" {
                 try AIManagerCLI.confirm(input, "\(action.capitalized) the Claude shell integration in your shell startup files?")
