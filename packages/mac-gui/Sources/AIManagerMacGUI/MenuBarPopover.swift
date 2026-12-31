@@ -685,7 +685,7 @@ struct MenuBarPopover: View {
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
   @FocusState private var focusedID: UUID?
   @State private var keyboardActive = false
-  @State private var scrollOffset: CGFloat = 0
+  @State private var hover = MenuBarRowHover()
   @State private var serviceReorder = ServiceReorderState()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -731,11 +731,15 @@ struct MenuBarPopover: View {
         let allHidden = !store.snapshot.accounts.isEmpty
         Text(allHidden ? "All accounts are hidden" : "No accounts yet").aimText(.section)
         Text(allHidden ? "Show one from its More menu on Accounts." : "Open Switch to add an account.")
-          .aimText(.secondary, tint: MenuBarPresentation.secondaryInk)
+          .aimText(.secondary, tint: MenuBarPresentation.quietInk)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .accessibilityElement(children: .combine)
     } else {
+      let hasOpenTool = store.actions.openTool != nil
+      let layout = MenuBarRowLayout(rows) {
+        MenuBarPresentation.expansionHeight($0, hasOpenTool: hasOpenTool) * store.expansionAmount($0.id)
+      }
       ScrollViewReader { proxy in
         AIMScrollView(name: "menu-bar") {
           TimelineView(.periodic(from: countdownStart, by: 60)) { context in
@@ -767,7 +771,7 @@ struct MenuBarPopover: View {
                   expanded: store.expandedAccountID == account.id,
                   canSwitch: store.canSwitch(account),
                   isRefreshingUsage: store.isRefreshingUsage,
-                  store: store, previewHovered: previewHoveredID == account.id,
+                  store: store, hover: hover, previewHovered: previewHoveredID == account.id,
                   showsInTray: !store.snapshot.hiddenAccounts.contains(account.id))
                 .equatable()
                 .id(account.id)
@@ -781,7 +785,14 @@ struct MenuBarPopover: View {
                   leadingInset: index > 0 ? MenuBarPresentation.groupGap : 0))
               }
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, MenuBarRowLayout.edgeInset)
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .named("menuBarList")) { phase in
+              switch phase {
+              case .active(let point): hover.point(serviceReorder.source == nil ? point : nil)
+              case .ended: hover.point(nil)
+              }
+            }
             .background(GeometryReader { geometry in
               Color.clear.preference(key: MenuBarScrollOffset.self,
                 value: -geometry.frame(in: .named("menuBarList")).minY)
@@ -790,12 +801,19 @@ struct MenuBarPopover: View {
           .padding(.trailing, AIMScroller.gutter)
         }
         .coordinateSpace(name: "menuBarList")
-        .onPreferenceChange(MenuBarScrollOffset.self) { scrollOffset = $0 }
+        .onPreferenceChange(MenuBarScrollOffset.self) { hover.scroll(to: $0) }
         .scrollBounceBehavior(.basedOnSize)
         .onChange(of: focusedID) { _, id in
           if let id { proxy.scrollTo(id) }
         }
       }
+      .onChange(of: layout, initial: true) { _, layout in
+        // A dragged service moves the rows under the pointer; none of them lights until the next move.
+        if serviceReorder.source != nil { hover.point(nil) }
+        hover.update(layout)
+      }
+      // A closed popover sends no hover exit, so the row under the pointer would stay lit next time.
+      .onDisappear { hover.point(nil) }
       .onAppear {
         // Start on the default account so Return never switches by surprise.
         focusedID = rows.first(where: {
