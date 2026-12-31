@@ -496,6 +496,8 @@ struct ProviderAccountStore {
             home.appending(path: ".local/bin").path, "/opt/homebrew/bin", "/usr/local/bin",
             home.appending(path: ".npm-global/bin").path,
             home.appending(path: ".bun/bin").path,
+            // mise puts its tools here; an app opened from Finder does not inherit the shell's PATH.
+            home.appending(path: ".local/share/mise/shims").path,
         ]
         // Gemini.app ships agy as a helper; an installed standalone CLI still wins.
         let bundled = command == "agy" ? ["/Applications", home.appending(path: "Applications").path]

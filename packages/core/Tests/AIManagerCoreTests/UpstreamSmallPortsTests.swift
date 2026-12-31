@@ -83,6 +83,8 @@ final class UpstreamSmallPortsTests: XCTestCase {
         let standalone = try executable(".local/bin/agy")
         XCTAssertEqual(store.resolveExecutable("agy")?.path, standalone.path)
         XCTAssertNil(store.resolveExecutable("not-agy"))
+        let shim = try executable(".local/share/mise/shims/switch-test-tool")
+        XCTAssertEqual(store.resolveExecutable("switch-test-tool")?.path, shim.path)
     }
 
     func testOpenAIOrganizationOnlyOnLegacyBalance() {
