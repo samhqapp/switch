@@ -1,5 +1,6 @@
 import AIManagerCore
 import AppKit
+import Network
 import Sparkle
 
 /// Sparkle 2 updates from the EdDSA-signed appcast on api.samhq.app (`SUFeedURL` in Info.plist).
@@ -60,6 +61,52 @@ enum Updates {
 /// Each appcast request carries the version and basic check parameters as query params.
 final class UpdateFeed: NSObject, SPUUpdaterDelegate {
   private static let stateKey = "updateCheckState"
+  private static let networkDrops: Set<URLError.Code> = [
+    .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .dnsLookupFailed,
+    .notConnectedToInternet,
+  ]
+  private let retryWaits: [Duration]
+  private var retries = 0
+  private var retry: Task<Void, Never>?
+
+  init(retryWaits: [Duration] = [.seconds(30), .seconds(120), .seconds(600)]) {
+    self.retryWaits = retryWaits
+  }
+
+  /// Sparkle alone waits for the next daily check after a dropped download.
+  func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+    retryAfterNetworkDrop(error) { [weak updater] in
+      if let updater, !updater.sessionInProgress { updater.checkForUpdatesInBackground() }
+    }
+  }
+
+  /// After a network drop: wait, wait for a network, then run `check`. Returns the wait, or nil for no retry.
+  @discardableResult
+  func retryAfterNetworkDrop(_ error: (any Error)?, check: @escaping @MainActor () -> Void) -> Duration? {
+    retry?.cancel()
+    guard Self.isNetworkDrop(error), retries < retryWaits.count else {
+      retries = 0
+      return nil
+    }
+    let wait = retryWaits[retries]
+    retries += 1
+    retry = Task { @MainActor in
+      try? await Task.sleep(for: wait)
+      for await path in NWPathMonitor() where path.status == .satisfied { break }
+      if !Task.isCancelled { check() }
+    }
+    return wait
+  }
+
+  /// Sparkle wraps the system's network error one or two levels deep.
+  private static func isNetworkDrop(_ error: (any Error)?) -> Bool {
+    var next = error as NSError?
+    while let current = next {
+      if current.domain == NSURLErrorDomain { return networkDrops.contains(URLError.Code(rawValue: current.code)) }
+      next = current.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+  }
 
   func feedParameters(for updater: SPUUpdater, sendingSystemProfile: Bool) -> [[String: String]] {
     let info = Bundle.main.infoDictionary ?? [:]
