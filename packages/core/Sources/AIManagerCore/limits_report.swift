@@ -119,7 +119,7 @@ public struct LimitsReader: Sendable {
                 return window
             }
             var cost = full.cost
-            cost?.period = cost?.period.map(LimitsReader.clean)
+            if let period = cost?.period { cost?.period = LimitsReader.clean(period) }
             if let currency = cost?.currency { cost?.currency = LimitsReader.clean(currency) }
             usage = ProviderUsage(windows: windows, cost: cost, plan: full.plan.map(LimitsReader.clean),
                                   fetchedAt: full.fetchedAt)
