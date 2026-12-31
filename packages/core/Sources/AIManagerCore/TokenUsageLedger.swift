@@ -412,6 +412,18 @@ extension CodexUsageStatisticsCache {
         let delete = try prepare(
             db, "DELETE FROM token_usage WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?")
         defer { sqlite3_finalize(delete) }
+        // An unchanged report only moves its observation time, so the day's saved sums stay valid.
+        let saved = try prepare(
+            db,
+            """
+            SELECT model,project,event,quarter,session,input,output,cache_read,cache_write,total,reported_input,
+                   cost,coverage,started
+            FROM token_usage WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?
+            """)
+        defer { sqlite3_finalize(saved) }
+        let touch = try prepare(
+            db, "UPDATE token_usage SET observed=? WHERE provider=? AND account=? AND lane='api' AND day=? AND source=?")
+        defer { sqlite3_finalize(touch) }
         for (day, dayRows) in Dictionary(grouping: rows, by: \.day) {
             sqlite3_reset(q)
             sqlite3_reset(delete)
@@ -425,6 +437,40 @@ extension CodexUsageStatisticsCache {
                 if sqlite3_column_double(q, 0) > observedAt.timeIntervalSince1970
                     || (partial && sqlite3_column_int(q, 1) == 0)
                 {
+                    continue
+                }
+                sqlite3_reset(saved)
+                for (i, value) in [provider, account, day, source].enumerated() {
+                    bind(value, to: saved, at: Int32(i + 1))
+                }
+                var old: [[String?]] = []
+                try readRows(db, saved) {
+                    old.append((Int32(0)..<14).map { i in
+                        // Numbers are compared as numbers: SQLite's text for a double drops digits.
+                        sqlite3_column_type(saved, i) == SQLITE_FLOAT
+                            ? String(sqlite3_column_double(saved, i)) : text(saved, column: i)
+                    })
+                }
+                let new: [[String?]] = dayRows.map { row in
+                    let c = row.counts
+                    var values: [String?] = [row.model ?? "", row.project ?? "", row.eventID ?? "",
+                                             String(row.quarter ?? -1), row.sessionID ?? ""]
+                    for count in [c.input, c.output, c.cacheRead, c.cacheWrite, c.total, c.reportedInput] {
+                        values.append(count.map { String($0) })
+                    }
+                    values.append(row.costUSD.map { String($0) })
+                    values.append(row.coverage)
+                    values.append(row.start.map { String($0.timeIntervalSince1970) })
+                    return values
+                }
+                let ordered = { (a: [String?], b: [String?]) in a.lazy.map { $0 ?? "" }.lexicographicallyPrecedes(b.lazy.map { $0 ?? "" }) }
+                if old.sorted(by: ordered) == new.sorted(by: ordered) {
+                    sqlite3_reset(touch)
+                    sqlite3_bind_double(touch, 1, observedAt.timeIntervalSince1970)
+                    for (i, value) in [provider, account, day, source].enumerated() {
+                        bind(value, to: touch, at: Int32(i + 2))
+                    }
+                    guard sqlite3_step(touch) == SQLITE_DONE else { throw databaseError(db, "Could not keep daily usage") }
                     continue
                 }
             }

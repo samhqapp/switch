@@ -215,6 +215,10 @@ public actor CodexUsageStatisticsCache {
     /// Version four replaces the old per-provider facts with the common token ledger.
     static let activitySchemaVersion: Int32 = 4
 
+    /// Ledger rows read for history, and saved day sums built again, over this cache's life.
+    var historyRowsRead = 0
+    var summaryDaysRebuilt = 0
+    var backfillPasses = 0
     private let databaseURL: URL
     let activityDatabaseURL: URL?
     private let policy: CodexUsageStatisticsCachePolicy
@@ -268,7 +272,8 @@ public actor CodexUsageStatisticsCache {
                 guard version <= Self.activitySchemaVersion else {
                     throw CodexUsageStatisticsCacheError.unsupportedSchema(version)
                 }
-                try Self.transaction(database) {
+                // Checked first without the write lock: a reader must open while a scan is writing.
+                if version < Self.activitySchemaVersion { try Self.transaction(database) {
                     guard try Self.scalarInt(database, "PRAGMA user_version") < Self.activitySchemaVersion else { return }
                     try Self.execute(database, """
                         CREATE TABLE IF NOT EXISTS account_days(
@@ -336,7 +341,8 @@ public actor CodexUsageStatisticsCache {
                         DROP TABLE project_days;
                         DROP TABLE account_days;
                         """)
-                }
+                } }
+                try Self.installDaySummaries(database)
             }
             // Seed the ledger once from already retained quota samples. No source transcript
             // or authentication content is copied into the durable activity database.

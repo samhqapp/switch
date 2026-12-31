@@ -89,7 +89,7 @@ struct AIManagerCLI {
         let encoder = JSONEncoder()
         switch (arguments.first, arguments.count) {
         case ("_window-overview", 1):
-            return try encoder.encode(await history.snapshot(ingest: false).forOverview())
+            return try encoder.encode(await history.overviewSnapshot())
         case ("_window-day", 2):
             return try encoder.encode(UsageDayDetail(points: try await history.dayPoints(day: arguments[1]),
                                                      sessions: await history.daySessions(day: arguments[1])))
@@ -138,7 +138,10 @@ struct AIManagerCLI {
                 return
             }
             if CommandLine.arguments.dropFirst().elementsEqual(["_scan-history"]) {
-                let failures = try await UsageHistorySourceList.scan(paths: command.paths, manager: AccountManager(paths: command.paths))
+                // Stderr lines tell the window which sources are ready. Stdout stays the one JSON result.
+                let failures = try await UsageHistorySourceList.scan(
+                    paths: command.paths, manager: AccountManager(paths: command.paths),
+                    scanned: { _ = try? FileHandle.standardError.write(contentsOf: Data("scanned \($0)\n".utf8)) })
                 FileHandle.standardOutput.write(try JSONEncoder().encode(failures))
                 return
             }

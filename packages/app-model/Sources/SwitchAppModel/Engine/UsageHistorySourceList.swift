@@ -10,13 +10,14 @@ public enum UsageHistorySourceList {
         return DroidUsage.daily(found, rates: rates, calendar: calendar)
     }
 
-    public static func scan(paths: ManagerPaths, manager: AccountManager) async throws -> [String] {
+    public static func scan(paths: ManagerPaths, manager: AccountManager,
+                            scanned: (@Sendable (String) -> Void)? = nil) async throws -> [String] {
         let ledger = try await manager.usageHistoryCache()
         let history = try await manager.usageHistoryAccounts()
         let sources = make(paths: paths, accounts: try await manager.status().accounts,
                            historyAccounts: history, ledger: ledger, providerUsage: [:])
         await sources.claude?.setProfileHomes(Array(sources.claudeHomes.values))
-        return await UsageHistory.scanNative(sources, into: ledger, now: Date())
+        return await UsageHistory.scanNative(sources, into: ledger, now: Date(), scanned: scanned)
     }
 
     /// Overview and CLI history use the same roots, account ownership and chart exclusion rules.

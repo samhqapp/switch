@@ -27,7 +27,71 @@ final class OverviewProgressTests: XCTestCase {
         XCTAssertNil(OverviewDiskCache.load(url, today: day))
     }
 
-    private func phase(_ hasData: Bool?, revealed: Bool = true, reading: Bool = false, slow: Bool = false,
+    private func partial(_ tokens: Int64, unavailable: [String] = []) -> UsageHistorySnapshot {
+        .init(points: tokens == 0 ? [] : [.init(day: "2026-12-31", service: "codex", accountID: "test", tokens: tokens)],
+              today: "2026-12-31", unavailableSources: unavailable)
+    }
+
+    /// A read that stays open until the test answers it.
+    @MainActor private final class SlowRead {
+        var started = 0
+        private var waiting: CheckedContinuation<UsageHistorySnapshot?, Never>?
+        func read() async -> UsageHistorySnapshot? {
+            started += 1
+            return await withCheckedContinuation { waiting = $0 }
+        }
+        func answer(_ snapshot: UsageHistorySnapshot?, file: StaticString = #filePath, line: UInt = #line) async {
+            for _ in 0..<5_000 where waiting == nil { try? await Task.sleep(for: .milliseconds(1)) }
+            guard let read = waiting else { return XCTFail("no read is waiting", file: file, line: line) }
+            waiting = nil
+            read.resume(returning: snapshot)
+        }
+    }
+
+    @MainActor func testScanNoticesShareOneReadAtATime() async {
+        let slow = SlowRead()
+        var shown = 0
+        let reads = ScanReads(pause: .zero, read: { await slow.read() }) { _ in shown += 1 }
+        reads.notice()
+        for _ in 0..<1_000 where slow.started == 0 { await Task.yield() }
+        for _ in 0..<5 { reads.notice() }
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(slow.started, 1, "notices during a read start no second read beside it")
+        await slow.answer(partial(1))
+        await slow.answer(partial(2))
+        await reads.task?.value
+        XCTAssertEqual(slow.started, 2, "they share exactly one more read")
+        XCTAssertEqual(shown, 2)
+    }
+
+    @MainActor func testAReadThatOutlivesItsScanIsDropped() async {
+        let slow = SlowRead()
+        var shown = 0
+        let reads = ScanReads(pause: .zero, read: { await slow.read() }) { _ in shown += 1 }
+        reads.notice()
+        for _ in 0..<1_000 where slow.started == 0 { await Task.yield() }
+        reads.stop()
+        await slow.answer(partial(1))
+        await reads.task?.value
+        reads.notice()
+        XCTAssertNil(reads.task)
+        XCTAssertEqual(shown, 0)
+    }
+
+    @MainActor func testAnEmptyOrFailedPartialReadShowsNothingAndTheNextOneDoes() async {
+        let slow = SlowRead()
+        var shown = 0
+        let reads = ScanReads(pause: .zero, read: { await slow.read() }) { _ in shown += 1 }
+        for answer in [nil, partial(0), partial(1, unavailable: ["ledger"]), partial(1)] {
+            reads.notice()
+            await slow.answer(answer)
+            await reads.task?.value
+        }
+        XCTAssertEqual(slow.started, 4)
+        XCTAssertEqual(shown, 1)
+    }
+
+    private func phase(_ hasData: Bool?,revealed: Bool = true, reading: Bool = false, slow: Bool = false,
                        failed: Bool = false) -> OverviewPhase {
         .resolve(hasData: hasData, revealed: revealed, reading: reading, slow: slow, failed: failed,
                  waiting: "waiting", empty: "empty")

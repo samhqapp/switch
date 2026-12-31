@@ -27,58 +27,71 @@ extension CodexUsageStatisticsCache {
         sessionsOnly: Bool = false, provider: String? = nil
     ) throws -> [StoredTokenUsage] {
         guard let activityDatabaseURL, Self.validDay(start), Self.validDay(end), start <= end else { return [] }
-        return try Self.withDatabase(at: activityDatabaseURL) { db in
-            let grain = quarters == nil ? "u.quarter=-1" : "(u.quarter=-1 OR u.quarter BETWEEN ?3 AND ?4)"
-            let sessions = (sessionsOnly ? "AND u.session!=''" : "") + (provider == nil ? "" : " AND u.provider=?5")
-            // `d.event!=''` lets SQLite use the partial index token_usage_event. Without it the duplicate
-            // check walks every earlier source of the provider for each row.
-            let q = try Self.prepare(
-                db,
-                """
-                SELECT u.provider,u.account,u.day,u.model,u.project,u.input,u.output,u.cache_read,u.cache_write,
-                       u.total,u.cost,u.coverage,u.lane,u.quarter,u.session,u.started,u.billed_input,u.billed_cached,
-                       u.billed_output,t.first_event,u.reported_input
-                FROM token_usage u LEFT JOIN activity_threads t ON u.provider='codex' AND u.session=t.thread_id
-                WHERE u.day BETWEEN ?1 AND ?2 AND \(grain) \(sessions)
-                  AND (u.provider NOT IN ('grok-build','pi','antigravity-cli') OR u.event='' OR NOT EXISTS(
-                      SELECT 1 FROM token_usage d WHERE d.provider=u.provider AND d.event=u.event AND d.event!='' AND d.lane=u.lane
-                        AND (d.quarter<0)=(u.quarter<0) AND d.source<u.source))
-                """)
-            defer { sqlite3_finalize(q) }
-            Self.bind(start, to: q, at: 1)
-            Self.bind(end, to: q, at: 2)
-            if let provider { Self.bind(provider, to: q, at: 5) }
-            if let quarters {
-                sqlite3_bind_int64(q, 3, quarters.lowerBound)
-                sqlite3_bind_int64(q, 4, quarters.upperBound)
-            }
-            func count(_ i: Int32) -> Int64? {
-                sqlite3_column_type(q, i) == SQLITE_NULL ? nil : sqlite3_column_int64(q, i)
-            }
-            func number(_ i: Int32) -> Double? {
-                sqlite3_column_type(q, i) == SQLITE_NULL ? nil : sqlite3_column_double(q, i)
-            }
-            var rows: [StoredTokenUsage] = []
-            try Self.readRows(db, q) {
-                let counts = TokenUsageCounts(
-                    input: count(5), output: count(6), cacheRead: count(7), cacheWrite: count(8), total: count(9),
-                    reportedInput: count(20))
-                let point = UsageHistoryPoint(
-                    day: Self.text(q, column: 2)!, service: Self.text(q, column: 0)!,
-                    accountID: Self.text(q, column: 1), model: Self.optionalText(q, 3), project: Self.optionalText(q, 4),
-                    tokens: counts.displayedTotal, costUSD: number(10), counts: counts, coverage: Self.text(q, column: 11))
-                let quarter = sqlite3_column_int64(q, 13)
-                let billed = number(16).map { ($0, number(17) ?? 0, number(18) ?? 0) }
-                let began =
-                    number(15).map(Date.init(timeIntervalSince1970:))
-                    ?? (sessionsOnly ? Self.optionalText(q, 19).flatMap(UsageHistory.firstEventDate) : nil)
-                rows.append(
-                    .init(
-                        point: point, lane: Self.text(q, column: 12)!, quarter: quarter >= 0 ? quarter : nil,
-                        session: Self.optionalText(q, 14), start: began, billed: billed))
-            }
-            return rows
+        let found = try Self.withDatabase(at: activityDatabaseURL) {
+            try Self.historyRows($0, from: start, through: end, quarters: quarters, sessionsOnly: sessionsOnly,
+                                 provider: provider)
         }
+        historyRowsRead += found.count
+        return found
+    }
+
+    /// On the caller's connection. `slotsOnly` leaves the day rows out of a `quarters` read.
+    static func historyRows(
+        _ db: OpaquePointer, from start: String, through end: String, quarters: ClosedRange<Int64>? = nil,
+        slotsOnly: Bool = false, sessionsOnly: Bool = false, provider: String? = nil
+    ) throws -> [StoredTokenUsage] {
+        let slots = slotsOnly ? "u.quarter BETWEEN ?3 AND ?4" : "(u.quarter=-1 OR u.quarter BETWEEN ?3 AND ?4)"
+        let grain = quarters == nil ? "u.quarter=-1" : slots
+        // `+` keeps the day index: the primary key would walk the provider's whole history.
+        let sessions = (sessionsOnly ? "AND u.session!=''" : "") + (provider == nil ? "" : " AND +u.provider=?5")
+        // `d.event!=''` lets SQLite use the partial index token_usage_event. Without it the duplicate
+        // check walks every earlier source of the provider for each row.
+        let q = try prepare(
+            db,
+            """
+            SELECT u.provider,u.account,u.day,u.model,u.project,u.input,u.output,u.cache_read,u.cache_write,
+                   u.total,u.cost,u.coverage,u.lane,u.quarter,u.session,u.started,u.billed_input,u.billed_cached,
+                   u.billed_output,t.first_event,u.reported_input
+            FROM token_usage u LEFT JOIN activity_threads t ON u.provider='codex' AND u.session=t.thread_id
+            WHERE u.day BETWEEN ?1 AND ?2 AND \(grain) \(sessions)
+              AND (u.provider NOT IN ('grok-build','pi','antigravity-cli') OR u.event='' OR NOT EXISTS(
+                  SELECT 1 FROM token_usage d WHERE d.provider=u.provider AND d.event=u.event AND d.event!='' AND d.lane=u.lane
+                    AND (d.quarter<0)=(u.quarter<0) AND d.source<u.source))
+            """)
+        defer { sqlite3_finalize(q) }
+        bind(start, to: q, at: 1)
+        bind(end, to: q, at: 2)
+        if let provider { bind(provider, to: q, at: 5) }
+        if let quarters {
+            sqlite3_bind_int64(q, 3, quarters.lowerBound)
+            sqlite3_bind_int64(q, 4, quarters.upperBound)
+        }
+        func count(_ i: Int32) -> Int64? {
+            sqlite3_column_type(q, i) == SQLITE_NULL ? nil : sqlite3_column_int64(q, i)
+        }
+        func number(_ i: Int32) -> Double? {
+            sqlite3_column_type(q, i) == SQLITE_NULL ? nil : sqlite3_column_double(q, i)
+        }
+        var rows: [StoredTokenUsage] = []
+        try readRows(db, q) {
+            let counts = TokenUsageCounts(
+                input: count(5), output: count(6), cacheRead: count(7), cacheWrite: count(8), total: count(9),
+                reportedInput: count(20))
+            let point = UsageHistoryPoint(
+                day: text(q, column: 2)!, service: text(q, column: 0)!,
+                accountID: text(q, column: 1), model: optionalText(q, 3), project: optionalText(q, 4),
+                tokens: counts.displayedTotal, costUSD: number(10), counts: counts, coverage: text(q, column: 11))
+            let quarter = sqlite3_column_int64(q, 13)
+            let billed = number(16).map { ($0, number(17) ?? 0, number(18) ?? 0) }
+            let began =
+                number(15).map(Date.init(timeIntervalSince1970:))
+                ?? (sessionsOnly ? optionalText(q, 19).flatMap(UsageHistory.firstEventDate) : nil)
+            rows.append(
+                .init(
+                    point: point, lane: text(q, column: 12)!, quarter: quarter >= 0 ? quarter : nil,
+                    session: optionalText(q, 14), start: began, billed: billed))
+        }
+        return rows
     }
 }
 

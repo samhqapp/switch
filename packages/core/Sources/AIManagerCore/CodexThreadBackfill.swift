@@ -77,9 +77,20 @@ enum CodexThreadBackfill {
         return matches.count == 1 ? matches[0].id.uuidString.lowercased() : nil
     }
 
-    static func ingest(home: URL, accounts: [AccountRecord], ledger: CodexUsageStatisticsCache, now: Date = Date()) async throws {
+    /// `rollouts` are the files under this home. With them, a pass whose inputs all match the last
+    /// finished one is skipped.
+    static func ingest(home: URL, accounts: [AccountRecord], ledger: CodexUsageStatisticsCache,
+                       rollouts: [String]? = nil, now: Date = Date()) async throws {
         let database = home.appending(path: "state_5.sqlite")
         guard FileManager.default.fileExists(atPath: database.path) else { return }
+        let source = "backfill-stamp:" + CoreSupport.digest(Data(home.path.utf8))
+        var stamp: String?, previous: TokenUsageCursor?
+        if let rollouts {
+            // Taken before the pass, so a change made while it runs brings the next one.
+            stamp = try await inputs(database, accounts: accounts, rollouts: rollouts, ledger: ledger, now: now)
+            previous = try await ledger.tokenCursor(provider: "codex", source: source)
+            if previous?.boundary == stamp { return }
+        }
         let since = Date(timeIntervalSince1970: (floor(now.timeIntervalSince1970 / 86_400) - Double(UsageHistory.windowDays - 1)) * 86_400)
         let splits = try await ledger.tokenSplits(provider: "codex")
         guard let url = ledger.activityDatabaseURL else {
@@ -101,6 +112,30 @@ enum CodexThreadBackfill {
                 }
             }
         }
+        await ledger.noteBackfillPass()
+        if let stamp {
+            _ = try await ledger.replaceTokenUsage(
+                provider: "codex", accountID: nil, source: source, rows: [],
+                cursor: .init(size: 0, modified: now, offset: 0, boundary: stamp), replacing: previous, observedAt: now)
+        }
+    }
+
+    /// A digest of what a pass reads: the app version, the window, the thread database and its log, the
+    /// saved Codex accounts, the rollouts on disk and the revisions of the Codex ledger rows.
+    private static func inputs(_ database: URL, accounts: [AccountRecord], rollouts: [String],
+                               ledger: CodexUsageStatisticsCache, now: Date) async throws -> String {
+        var parts = [AIManagerBuildInfo.version, String(Int(floor(now.timeIntervalSince1970 / 86_400)))]
+        for path in [database.path, database.path + "-wal"] {
+            var info = stat()
+            parts.append(stat(path, &info) == 0
+                ? "\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec):\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
+                : "absent")
+        }
+        parts += accounts.filter { $0.identity.providerID == .codex }
+            .map { "\($0.id.uuidString):\($0.identity.accountID ?? ""):\($0.identity.userID ?? "")" }.sorted()
+        parts.append(try await ledger.revisions(provider: "codex"))
+        parts += rollouts
+        return CoreSupport.digest(Data(parts.joined(separator: "\u{0}").utf8))
     }
 
     private typealias Store = CodexUsageStatisticsCache

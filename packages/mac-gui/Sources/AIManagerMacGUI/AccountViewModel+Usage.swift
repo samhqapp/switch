@@ -453,7 +453,19 @@ extension AccountViewModel {
                 usageHistoryVersion += 1
             }
         }
+        // Charts fill in as each source is scanned. These reads are never saved or marked complete.
+        if let helper = historyHelper {
+            scanReads = ScanReads {
+                try? await Self.readUsage(helper, ["_window-overview"], reads)
+            } show: { [weak self] partial in
+                guard let self, generation == self.windowGeneration else { return }
+                self.usageHistory = partial
+                self.usageHistoryVersion += 1
+            }
+        }
         let failures = await ingestTokenUsage()
+        scanReads?.stop()
+        scanReads = nil
         guard generation == windowGeneration else { return }
         await prepareUsageCache()
         guard generation == windowGeneration else { return }
@@ -514,13 +526,16 @@ extension AccountViewModel {
     func ingestTokenUsage() async -> [String] {
         if let tokenIngest { return await tokenIngest.value }
         guard let manager, hasLoaded else { return ["native-history"] }
+        let scanned: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in self?.scanReads?.notice() }
+        }
         let task = Task.detached(priority: .utility) { [paths, historyHelper] () -> [String] in
             do {
                 guard let historyHelper else {
                     defer { malloc_zone_pressure_relief(nil, 0) }
                     return try await UsageHistorySourceList.scan(paths: paths, manager: manager)
                 }
-                return try await Self.runHistoryHelper(historyHelper)
+                return try await Self.runHistoryHelper(historyHelper, scanned: scanned)
             } catch {
                 EventLog.shared(directory: paths.applicationSupport.appending(path: "logs"))
                     .record(.warn, area: "history", event: "scan_failed", dedupe: true)
@@ -533,8 +548,9 @@ extension AccountViewModel {
         return failures
     }
 
-    nonisolated static func runHistoryHelper(_ executable: URL) async throws -> [String] {
-        try await readUsage(executable, ["_scan-history"])
+    nonisolated static func runHistoryHelper(_ executable: URL,
+                                             scanned: (@Sendable () -> Void)? = nil) async throws -> [String] {
+        try await readUsage(executable, ["_scan-history"], scanned: scanned)
     }
 
     // Serialize page reads. The single shared ingest can run independently of a waiting day sheet.
@@ -542,7 +558,8 @@ extension AccountViewModel {
     private nonisolated static let overviewQueue = DispatchQueue(label: "Switch.overview", qos: .userInitiated)
 
     nonisolated static func readUsage<Value: Decodable & Sendable>(
-        _ executable: URL, _ arguments: [String], _ reads: Progress? = nil
+        _ executable: URL, _ arguments: [String], _ reads: Progress? = nil,
+        scanned: (@Sendable () -> Void)? = nil
     ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
             let queue = reads == nil ? DispatchQueue.global(qos: .utility)
@@ -554,7 +571,7 @@ extension AccountViewModel {
                 }
                 let result = autoreleasepool {
                     Result { () throws -> Value in
-                        let data = try usageData(executable, arguments, reads)
+                        let data = try usageData(executable, arguments, reads, scanned: scanned)
                         if reads?.isCancelled == true { throw CancellationError() }
                         return try JSONDecoder().decode(Value.self, from: data)
                     }
@@ -565,7 +582,8 @@ extension AccountViewModel {
         }
     }
 
-    private nonisolated static func usageData(_ executable: URL, _ arguments: [String], _ reads: Progress?) throws -> Data {
+    private nonisolated static func usageData(_ executable: URL, _ arguments: [String], _ reads: Progress?,
+                                              scanned: (@Sendable () -> Void)?) throws -> Data {
         let process = Process(), output = Pipe()
         process.executableURL = executable
         process.arguments = arguments
@@ -574,6 +592,17 @@ extension AccountViewModel {
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardOutput = output
+        let notices = scanned.map { notice in
+            let pipe = Pipe()
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let data = handle.availableData
+                if data.isEmpty { handle.readabilityHandler = nil }
+                else if String(decoding: data, as: UTF8.self).contains("scanned ") { notice() }
+            }
+            process.standardError = pipe
+            return pipe
+        }
+        defer { notices?.fileHandleForReading.readabilityHandler = nil }
         try process.run()
         let watchdog = Task {
             for _ in 0..<(overview ? 30 : 600) {
@@ -865,4 +894,40 @@ extension AccountViewModel {
         else { return 0 }
         return Int64(values.fileSize ?? 0)
     }
+}
+
+/// Turns scan notices into Overview reads: one at a time, and at most one per `pause`.
+@MainActor final class ScanReads {
+    private let pause: Duration
+    private let read: @MainActor () async -> UsageHistorySnapshot?
+    private let show: @MainActor (UsageHistorySnapshot) -> Void
+    private var pending = false
+    private var stopped = false
+    private(set) var task: Task<Void, Never>?
+
+    init(pause: Duration = .milliseconds(250), read: @escaping @MainActor () async -> UsageHistorySnapshot?,
+         show: @escaping @MainActor (UsageHistorySnapshot) -> Void) {
+        (self.pause, self.read, self.show) = (pause, read, show)
+    }
+
+    /// Notices that arrive during a read share one more read after it.
+    func notice() {
+        guard !stopped else { return }
+        pending = true
+        guard task == nil else { return }
+        task = Task {
+            while pending && !stopped {
+                pending = false
+                let partial = await read()
+                // A read that finishes after the scan must not replace the final one.
+                if !stopped, let partial, partial.pointCount > 0, !partial.unavailableSources.contains("ledger") {
+                    show(partial)
+                }
+                try? await Task.sleep(for: pause)
+            }
+            task = nil
+        }
+    }
+
+    func stop() { stopped = true }
 }
