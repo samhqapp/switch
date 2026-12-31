@@ -133,6 +133,35 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
 
     // MARK: Pasted images
 
+    func testPromptAcrossHeaderChunksAndAtRowLimit() throws {
+        let file = root.appending(path: "test.jsonl")
+        let row = #"{"message":{"role":"user","content":"Find me"}}"#
+        let prefix = String(repeating: "x", count: 16_379) + "\n\n"
+        try Data((prefix + row).utf8).write(to: file)
+        XCTAssertEqual(CleanupScanner.firstPrompt(in: file), "Find me")
+        XCTAssertNil(CleanupScanner.firstPrompt(in: file, limit: 16_384))
+        try Data((String(repeating: "{}\n", count: 400) + row).utf8).write(to: file)
+        XCTAssertNil(CleanupScanner.firstPrompt(in: file))
+    }
+
+    func testProgressiveScanAddsOnlyCurrentImageRows() throws {
+        for tool in [CleanupTool.codex, .claude] {
+            let home = root.appending(path: tool.rawValue)
+            let url = home.appending(path: tool == .codex ? "sessions/example.jsonl" : "projects/-test/example.jsonl")
+            try write(tool == .codex ? codexLines() : claudeLines(), to: url)
+            let location = source(tool, home: home)
+            let first = try AccountManager.scanCleanup(location, includeImages: false)
+            XCTAssertNil(category(first, "images"))
+            let chats = try XCTUnwrap(category(first, "conversations")).items
+            let images = try XCTUnwrap(AccountManager.cleanupImages(location, transcripts: chats))
+            let full = try AccountManager.scanCleanup(location)
+            XCTAssertEqual(first.totalBytes, full.totalBytes)
+            XCTAssertEqual(images.items, category(full, "images")?.items)
+            try write(claudeLines(), to: url)
+            XCTAssertNil(AccountManager.cleanupImages(location, transcripts: chats), "A replaced file needs a fresh review")
+        }
+    }
+
     private func payload(_ seed: String) -> String { String(repeating: seed, count: 1_500) }
     private var tinyURL: String { "data:image/png;base64," + ImageStripper.tinyPNG }
 

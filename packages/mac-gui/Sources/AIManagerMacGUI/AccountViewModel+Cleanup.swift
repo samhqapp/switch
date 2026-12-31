@@ -5,12 +5,12 @@ extension AccountViewModel {
     // MARK: Maintenance (Cleanup)
 
     /// One scan of a source: file metadata only.
-    func cleanupScan(_ source: CleanupSource) async throws -> CleanupScan {
+    func cleanupScan(_ source: CleanupSource, includeImages: Bool = true) async throws -> CleanupScan {
         if let historyHelper {
-            return try await Self.readUsage(historyHelper, ["_window-cleanup", source.id], windowReads)
+            return try await Self.readUsage(historyHelper, [includeImages ? "_window-cleanup" : "_window-cleanup-first", source.id], windowReads)
         }
         return try await Task.detached(priority: .utility) {
-            try AccountManager.scanCleanup(source)
+            try AccountManager.scanCleanup(source, includeImages: includeImages)
         }.value
     }
 

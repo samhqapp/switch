@@ -153,7 +153,7 @@ enum MaintenanceCommands {
 
     private static func sources(_ input: CommandLineInput, manager: AccountManager) async throws -> [CleanupSource] {
         let status = try await manager.status()
-        return CleanupSources.make(paths: input.paths, accounts: status.accounts).filter { !$0.isClaudeProfile }
+        return CleanupSources.make(paths: input.paths, accounts: status.accounts).filter { !$0.isClaudeProfile }.flatMap(\.cleanupLocations)
     }
 
     static func source(_ id: String?, input: CommandLineInput, manager: AccountManager) async throws -> CleanupSource {
@@ -205,7 +205,7 @@ enum MaintenanceCommands {
             guard !ids.isEmpty, ids.count == Set(ids).count else {
                 throw CLIError.message("Select unique --item IDs from cleanup scan. No files were changed.")
             }
-            let available = try AccountManager.scanCleanup(source).categories.flatMap(\.items)
+            let available = try AccountManager.scanCleanup(source, includeImages: ids.contains { $0.hasSuffix("#images") }).categories.flatMap(\.items)
             let items = ids.compactMap { id in available.first { $0.id == id } }
             guard items.count == ids.count else { throw AIManagerError.sourceChanged }
             let plan = try await manager.reviewCleanup(source, items)
@@ -213,12 +213,12 @@ enum MaintenanceCommands {
                 await report(Reviewed(plan), input: input, lines: ["Reviewed \(plan.items.count) items, \(plan.bytes) bytes."] + plan.items.map { $0.id + "\t" + $0.title })
                 return
             }
-            try AIManagerCLI.confirm(input, "Move \(plan.items.count) items (\(plan.bytes) bytes) into recoverable trash? This frees no space until purge.")
+            try AIManagerCLI.confirm(input, "Move \(plan.items.count) items (\(plan.bytes) bytes) into recoverable trash? Switch compresses transcripts when it saves space.")
             let cache = try Self.cache(input)
             let batch = try await manager.moveToCleanupTrash(source, plan) { urls in
                 try await CodexTokenScanner.preserve(files: urls, home: input.paths.sharedRoot, ledger: cache)
             }
-            await report(batch, input: input, lines: ["Trash batch: \(batch.id.uuidString)", "Moved \(batch.items.count) items, \(batch.bytes) bytes. No space is freed until purge."])
+            await report(batch, input: input, lines: ["Trash batch: \(batch.id.uuidString)", "Stored \(batch.items.count) items, \(batch.bytes) bytes. Compression saved \(batch.savedBytes) bytes."])
         case "trash-list":
             let batches = try await manager.cleanupTrash(source)
             await report(batches, input: input, lines: batches.map { "\($0.id.uuidString)\t\($0.createdAt.ISO8601Format())\t\($0.items.count) items\t\($0.bytes) bytes" })
@@ -251,7 +251,7 @@ enum MaintenanceCommands {
             await report(sets, input: input, lines: setLines(sets))
         case "configure":
             let source = try await Self.source(arguments.dropFirst().first, input: input, manager: manager)
-            guard source.backupService != nil else { throw CLIError.message("This source does not support backups.") }
+            guard source.id != "claude-projects", source.backupService != nil else { throw CLIError.message("This source does not support backups.") }
             guard let path = input.option("--destination"), !path.isEmpty else {
                 throw CLIError.message("Enter --destination with an existing backup folder.")
             }

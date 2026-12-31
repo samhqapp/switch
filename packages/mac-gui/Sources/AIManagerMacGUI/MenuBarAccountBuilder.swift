@@ -41,6 +41,9 @@ enum MenuBarAccountBuilder {
       needsDroidAccess: providerID == .droid && usageState?.needsKeychainAccess == true,
       realName: account.identity.realAccountLabel)
     snapshot.barChoices = MenuBarBarPreferences.choices(for: providerID)
+    if providerID == .antigravityCLI, showsUsage, usage == nil, let failure = usageState?.error {
+      snapshot.limitsHelp = AntigravityLimits.help(for: failure) ?? "The agy usage check failed. Try refreshing."
+    }
     snapshot.reminder = MenuBarReminder.hit(snapshot)
     return snapshot
   }

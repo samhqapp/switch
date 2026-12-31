@@ -895,6 +895,25 @@ enum AIManagerMenuBarContract {
     // is the row's own top edge: never into the group header.
     expect(P.hoverReach == (10 + 2) / 2 && P.rowPaddingV - P.hoverReach == 0, "Hover fill top reach changed")
 
+    failures.append(contentsOf: hoverFailures())
+
+    // Clearer text (#208): the picked greys, against the popover's own surface.
+    for (name, hex, surface) in [(NSAppearance.Name.aqua, 0x66666B, NSColor.white),
+      (.darkAqua, 0xB0B0B5, NSColor(MenuBarPopover.darkSurface))] {
+      NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+        func luminance(_ color: NSColor) -> CGFloat {
+          let rgb = color.usingColorSpace(.sRGB)!
+          func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+          return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        }
+        let ink = NSColor(P.quietInk).usingColorSpace(.sRGB)!
+        let parts = [ink.redComponent, ink.greenComponent, ink.blueComponent].map { Int(($0 * 255).rounded()) }
+        expect(parts == [hex >> 16 & 0xFF, hex >> 8 & 0xFF, hex & 0xFF], "\(name.rawValue) popover grey is \(parts)")
+        let pair = [luminance(ink), luminance(surface)].sorted()
+        expect((pair[1] + 0.05) / (pair[0] + 0.05) >= 4.5, "\(name.rawValue) popover grey is under 4.5:1")
+      }
+    }
+
     // Token row: compact numbers, label "Tokens", one value line "34M since reset · ≈$68 API".
     expect(P.compactTokens(24_100_000) == "24.1M" && P.compactTokens(24_000_000) == "24M"
       && P.compactTokens(950) == "950" && P.compactTokens(3_200) == "3.2K"
@@ -914,6 +933,58 @@ enum AIManagerMenuBarContract {
     // The footer view builds its buttons from P.footerOrder, so the data is the order.
     expect(P.footerOrder == [.openSwitch, .refresh, .quit, .settings],
       "Footer order is not Open Switch, Refresh, Quit, Settings: \(P.footerOrder)")
+    return failures
+  }
+
+  /// One lit row at a time: no blink in the gap between rows, none over a header, and the right row
+  /// after a jump, a scroll, or a row that opens under a still pointer.
+  private static func hoverFailures() -> [String] {
+    var failures: [String] = []
+    func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+      if !condition() { failures.append(message) }
+    }
+    let accounts = [ProviderID.codex, .codex, .codex, .claudeCode, .claudeCode].enumerated().map { index, provider in
+      MenuBarAccountSnapshot(id: UUID(), identity: "hover-\(index)", detail: "", isVerified: true, isActive: false,
+        usage: MenuBarUsageSnapshot(usedPercentage: 20), providerID: provider)
+    }
+    let ids = accounts.map(\.id)
+    let layout = MenuBarRowLayout(accounts), entries = layout.entries
+    let opened = MenuBarRowLayout(accounts) { $0.id == ids[0] ? P.expansionHeight($0) : 0 }
+    expect(entries.map(\.id) == ids, "The hover layout lost or reordered a row")
+    guard entries.count == 5 else { return failures }
+    for (rows, expanded) in [(entries, UUID?.none), (opened.entries, UUID?.some(ids[0]))] {
+      expect(rows[4].hoverEnd - P.hoverOverhang + MenuBarRowLayout.edgeInset
+        == P.listHeight(accounts, expandedID: expanded), "The hover layout and the list height disagree")
+    }
+
+    let hover = MenuBarRowHover()
+    hover.update(layout)
+    // Down the first group in 1 pt steps, gaps included: always lit, and each row lights once.
+    var seen: [UUID?] = []
+    for y in stride(from: entries[0].minY, to: entries[2].hoverEnd, by: 1) {
+      hover.point(CGPoint(x: 100, y: y))
+      if seen.last != .some(hover.hoveredID) { seen.append(hover.hoveredID) }
+    }
+    expect(seen == [ids[0], ids[1], ids[2]], "The highlight blinks between rows: \(seen.count) changes")
+    // Rapid jumps, both ways, land on the row under the pointer.
+    for index in [4, 0, 3, 1, 4, 2] {
+      hover.point(CGPoint(x: 100, y: entries[index].minY + 1))
+      expect(hover.hoveredID == ids[index], "A fast jump to row \(index) lights another row")
+    }
+    hover.point(CGPoint(x: 100, y: entries[3].minY - 1))
+    expect(hover.hoveredID == nil, "A service header lights a row")
+
+    let still = CGPoint(x: 100, y: entries[1].minY + 1)
+    hover.point(still)
+    hover.scroll(to: entries[2].minY - entries[1].minY)
+    expect(hover.hoveredID == ids[2], "A scroll keeps the old row lit under a still pointer")
+    hover.scroll(to: 0)
+    hover.update(opened)
+    expect(hover.hoveredID == ids[0], "Opening a row keeps the row that moved away lit")
+    hover.point(nil)
+    hover.update(layout)
+    expect(hover.hoveredID == nil, "A row lights again after the pointer left")
+    expect(P.hoverDuration == 0.15, "The popover hover fade is not 150 ms")
     return failures
   }
 

@@ -495,12 +495,13 @@ public actor UsageHistory {
             catch { unavailable.append("provider-charts") }
         }
         let last = Int64(now.timeIntervalSince1970 / 900)
+        var rates: ModelRateTable?
         do {
             // Overlap selection is scoped to a single UTC day. Keep only a fortnight of raw rows live.
             for range in Self.batches(days: Self.windowDays, endingAt: end) {
                 let rows = try await ledger.historyRows(from: range.lowerBound, through: range.upperBound,
                                                         quarters: min(firstQuarter, last)...last)
-                for row in Self.selectHistory(await Self.price(rows, pricing: sources.pricing)) {
+                for row in Self.selectHistory(await Self.price(rows, pricing: sources.pricing, table: &rates)) {
                     if let quarter = row.quarter { slots.append(.init(quarter: quarter, point: row.point)) }
                     else { points.append(row.point) }
                 }
@@ -522,10 +523,11 @@ public actor UsageHistory {
     ) async throws -> [UsageHistoryPoint] {
         let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
         var sharedServices = Set<String>()
+        var rates: ModelRateTable?
         var perAccount: [String: UsageHistoryPoint] = [:], perService: [String: UsageHistoryPoint] = [:]
         for range in batches(days: days, endingAt: today) {
             let stored = try await ledger.historyRows(from: range.lowerBound, through: range.upperBound)
-            for row in selectHistory(await price(stored, pricing: pricing)) {
+            for row in selectHistory(await price(stored, pricing: pricing, table: &rates)) {
                 if row.shared { sharedServices.insert(row.point.service) }
                 add(row, shared: false, to: &perAccount)
                 add(row, shared: true, to: &perService)
@@ -620,10 +622,14 @@ public actor UsageHistory {
 
     // MARK: Sources
 
-    private static func price(_ rows: [StoredTokenUsage], pricing: ClaudeCostScanner.Pricing?) async -> [StoredTokenUsage] {
+    /// `shared` is built on the first batch that needs a price and reused by the later ones: building it
+    /// normalizes every catalog name, so one load must not repeat that for each fortnight.
+    private static func price(_ rows: [StoredTokenUsage], pricing: ClaudeCostScanner.Pricing?,
+                              table shared: inout ModelRateTable?) async -> [StoredTokenUsage] {
         guard rows.contains(where: { $0.billed != nil && $0.point.model != nil }) else { return rows }
-        let rates = await pricing?() ?? [:]
-        var table = ModelRateTable(rates)
+        var table: ModelRateTable
+        if let shared { table = shared } else { table = ModelRateTable(await pricing?() ?? [:]) }
+        defer { shared = table }
         return rows.map { original in
             var row = original
             if let billed = row.billed {
@@ -657,7 +663,8 @@ public actor UsageHistory {
     public func dayPoints(day: String) async throws -> [UsageHistoryPoint] {
         guard let ledger = sources.ledger else { return [] }
         let rows = try await ledger.historyRows(from: day, through: day)
-        return Self.selectHistory(await Self.price(rows, pricing: sources.pricing)).map(\.point)
+        var rates: ModelRateTable?
+        return Self.selectHistory(await Self.price(rows, pricing: sources.pricing, table: &rates)).map(\.point)
     }
 
     /// The sessions with usage on one UTC day, most tokens first, from the same files as `snapshot`:
@@ -667,7 +674,8 @@ public actor UsageHistory {
         let sources = self.sources
         guard let ledger = sources.ledger,
               let stored = try? await ledger.historyRows(from: day, through: day, sessionsOnly: true) else { return [] }
-        let rows = await Self.price(stored, pricing: sources.pricing)
+        var rates: ModelRateTable?
+        let rows = await Self.price(stored, pricing: sources.pricing, table: &rates)
         struct Session: Hashable {
             let provider: String
             let account: String?

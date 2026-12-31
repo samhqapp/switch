@@ -93,8 +93,16 @@ enum AntigravityCLIUsage {
                   created >= since.addingTimeInterval(-1) else { return nil }
             return (file, created)
         }
-        guard fresh.count == 1, let (file, created) = fresh.first, let data = try? Data(contentsOf: file) else { return nil }
-        return AntigravityTokenIngest.processLog(String(decoding: data, as: UTF8.self), created: created)?.email
+        // Concurrent CLI invocations can each create a log during this read.
+        // Use the quota only if every new log independently identifies the same login.
+        var owner: String?
+        for (file, created) in fresh {
+            guard let data = try? Data(contentsOf: file),
+                  let email = AntigravityTokenIngest.processLog(String(decoding: data, as: UTF8.self), created: created)?.email,
+                  owner == nil || owner == email else { return nil }
+            owner = email
+        }
+        return owner
     }
 
     /// Drain once more after exit. A fast CLI can exit before the first readability callback.

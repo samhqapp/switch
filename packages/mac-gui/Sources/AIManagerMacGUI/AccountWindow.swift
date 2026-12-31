@@ -402,7 +402,11 @@ struct AccountWindow: View {
           if target == .maintenance { maintenanceSection = .backup }
           show(target)
         }
-      case .accounts: AccountsPage(model: model, query: searchQuery)
+      case .accounts:
+        AccountsPage(model: model, query: searchQuery) {
+          maintenanceSection = .cleanup
+          show(.maintenance)
+        }
       case .maintenance: MaintenancePage(model: model, section: $maintenanceSection)
       case .settings: SettingsPage(model: model, query: searchQuery)
       }

@@ -13,19 +13,45 @@ public struct CleanupItem: Identifiable, Codable, Sendable, Hashable {
     public let project: String?
     public let updatedAt: Date
     /// Bytes the move frees; for a rewrite, the bytes the rewrite saves.
-    public let bytes: Int64
+    public private(set) var bytes: Int64
     public let isDirectory: Bool
     public let protectedReason: String?
-    let inode: UInt64
+    private(set) var inode: UInt64
     let device: UInt64
     let modifiedAt: Double
     /// True for a transcript whose pasted pictures shrink in place. The original goes to the trash.
     let rewrite: Bool?
     var databaseSessionID: String? = nil
     var databaseFingerprint: String? = nil
+    var transcript: Bool? = nil
+    struct Archive: Codable, Hashable, Sendable {
+        let id: UUID
+        let saved: Int64
+        let originalDate: Date
+    }
+    var archive: Archive? = nil
+    public internal(set) var organizationIDs: [String]? = nil
+
+    mutating func replaceFile(_ info: stat, difference: Int64, archive: Archive?) {
+        inode = UInt64(info.st_ino)
+        bytes += difference
+        self.archive = archive
+    }
+
+    func storedURL(_ folder: URL, _ relative: String) -> URL {
+        if let archive, relative == path { return folder.appending(path: archive.id.uuidString + ".sqlite") }
+        return folder.appending(path: "\(root)/\(relative)")
+    }
 
     var allPaths: [String] { [path] + companions }
     public var isRewrite: Bool { rewrite == true }
+    public var isSavedConversation: Bool {
+        guard !isRewrite else { return false }
+        if let transcript { return transcript }
+        // Older manifests predate the transcript flag.
+        return databaseSessionID != nil || project != nil || path.hasPrefix("session-state/")
+            || (path.hasSuffix(".jsonl") && path != "history.jsonl")
+    }
 
     func protecting(_ reason: String) -> CleanupItem {
         CleanupItem(root: root, path: path, companions: companions, title: title, project: project, updatedAt: updatedAt,
@@ -66,6 +92,8 @@ public struct ConversationCleanupBatch: Identifiable, Codable, Sendable {
     public let id: UUID
     public let createdAt: Date
     public var items: [CleanupItem]
+    public var savedBytes: Int64 { items.reduce(0) { $0 + ($1.archive?.saved ?? 0) } }
+    public internal(set) var unmatchedOrganizationIDs: [String]? = nil
     public var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
     var home: URL
     var userHome: URL
@@ -89,7 +117,8 @@ public struct ConversationCleanup {
     }
 
     public func review(_ selected: [CleanupItem]) throws -> ConversationCleanupPlan {
-        guard Set(selected.map(\.id)).count == selected.count else { throw AIManagerError.sourceChanged }
+        guard Set(selected.map(\.id)).count == selected.count, selected.allSatisfy({ $0.archive == nil })
+        else { throw AIManagerError.sourceChanged }
         let removed = selected.filter { !$0.isRewrite }.flatMap(\.allPaths)
         guard !selected.contains(where: { item in
             item.isRewrite && removed.contains { item.path == $0 || item.path.hasPrefix($0 + "/") }
@@ -146,7 +175,114 @@ public struct ConversationCleanup {
         }
         batch.phase = "trashed"
         try save(batch)
+        try compact(&batch, folder: folder)
         return batch
+    }
+
+    /// Journal the verified database before releasing its plain copy. Keep only the smaller form.
+    private func compact(_ batch: inout ConversationCleanupBatch, folder: URL) throws {
+        guard batch.items.contains(where: { $0.transcript == true }) else { return }
+        var pending: [(item: CleanupItem, digest: String, database: URL)] = []
+        var stagedBytes: Int64 = 0
+        defer { for entry in pending { try? files.removeItem(at: entry.database) } }
+        func publish(_ batch: ConversationCleanupBatch) throws {
+            try save(batch)
+            let committed = pending
+            pending.removeAll(keepingCapacity: true)
+            stagedBytes = 0
+            for entry in committed {
+                try validate(entry.item, in: .trash(folder))
+                guard try fingerprint(entry.item, in: .trash(folder)) == entry.digest else { throw AIManagerError.sourceChanged }
+                try files.removeItem(at: entry.item.storedURL(folder, entry.item.path))
+            }
+        }
+        for i in batch.items.indices {
+            let item = batch.items[i]
+            guard item.transcript == true, !item.isRewrite, !item.isDirectory, item.databaseSessionID == nil else { continue }
+            try Task.checkCancellation()
+            try validate(item, in: .trash(folder))
+            let source = item.storedURL(folder, item.path)
+            var before = stat()
+            guard lstat(source.path, &before) == 0, before.st_mode & S_IFMT == S_IFREG else { throw AIManagerError.sourceChanged }
+            // A database has a minimum page cost. Leave tiny chats plain.
+            if before.st_size < 16_384 {
+                batch.items[i].organizationIDs = try ConversationArchive.smallFileOrganizations(source)
+                continue
+            }
+            let id = UUID()
+            let db = folder.appending(path: id.uuidString + ".sqlite")
+            let organizations: Set<String>
+            do {
+                organizations = try ConversationArchive.pack(source: source, database: db)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // The original is already in recoverable trash. Compression is optional.
+                continue
+            }
+            var published = false
+            defer { if !published { try? files.removeItem(at: db) } }
+            var after = stat()
+            guard lstat(db.path, &after) == 0,
+                  try fingerprint(item, in: .trash(folder)) == batch.digests[item.id] else { throw AIManagerError.sourceChanged }
+            batch.items[i].organizationIDs = organizations.sorted()
+            let saving = before.st_size - after.st_size
+            guard saving > 0 else { continue }
+            batch.items[i].replaceFile(after, difference: -saving, archive: .init(
+                id: id, saved: saving, originalDate: Date(timeIntervalSince1970: CleanupScanner.modified(before))))
+            try validate(batch.items[i], in: .trash(folder))
+            guard let digest = batch.digests[item.id] else { throw AIManagerError.sourceChanged }
+            batch.digests[item.id] = try fingerprint(batch.items[i], in: .trash(folder))
+            pending.append((item, digest, db))
+            published = true
+            stagedBytes += after.st_size
+            if stagedBytes >= 128 * 1024 * 1024 { try publish(batch) }
+        }
+        try publish(batch)
+    }
+
+    /// Rehydrate in private trash so a failed restore never exposes a partial chat.
+    private func expand(_ batch: inout ConversationCleanupBatch, folder: URL) throws {
+        var databases: [URL] = []
+        var stagedBytes: Int64 = 0
+        func checkpoint(_ batch: ConversationCleanupBatch) throws {
+            guard !databases.isEmpty else { return }
+            try save(batch)
+            for db in databases { try files.removeItem(at: db) }
+            databases.removeAll(keepingCapacity: true)
+            stagedBytes = 0
+        }
+        for i in batch.items.indices {
+            let item = batch.items[i]
+            guard let archive = item.archive else { continue }
+            try validate(item, in: .trash(folder))
+            guard try fingerprint(item, in: .trash(folder)) == batch.digests[item.id] else { throw AIManagerError.sourceChanged }
+            let db = item.storedURL(folder, item.path)
+            let plain = folder.appending(path: "\(item.root)/\(item.path)")
+            try prepareDirectory(plain.deletingLastPathComponent(), within: folder)
+            if CoreSupport.entryExists(plain) {
+                // Interrupted after publication but before the old copy was removed.
+                let check = folder.appending(path: UUID().uuidString)
+                try ConversationArchive.unpack(database: db, destination: check)
+                defer { try? files.removeItem(at: check) }
+                var info = stat()
+                guard lstat(plain.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+                      info.st_uid == getuid(), try CoreSupport.digest(file: check) == CoreSupport.digest(file: plain)
+                else { throw AIManagerError.sourceChanged }
+            } else {
+                try ConversationArchive.unpack(database: db, destination: plain)
+            }
+            try files.setAttributes([.modificationDate: archive.originalDate], ofItemAtPath: plain.path)
+            var info = stat()
+            guard lstat(plain.path, &info) == 0 else { throw AIManagerError.sourceChanged }
+            batch.items[i].replaceFile(info, difference: archive.saved, archive: nil)
+            try validate(batch.items[i], in: .trash(folder))
+            batch.digests[item.id] = try fingerprint(batch.items[i], in: .trash(folder))
+            databases.append(db)
+            stagedBytes += info.st_size
+            if stagedBytes >= 128 * 1024 * 1024 { try checkpoint(batch) }
+        }
+        try checkpoint(batch)
     }
 
     private func moveAside(_ item: CleanupItem, _ path: String, into folder: URL) throws {
@@ -196,7 +332,10 @@ public struct ConversationCleanup {
             var batch = try load(id)
             guard batch.phase != "finished" else { return nil }
             batch.items = try batch.items.filter { item in
-                guard CoreSupport.entryExists(folder.appending(path: "\(item.root)/\(item.path)")) else { return false }
+                guard CoreSupport.entryExists(item.storedURL(folder, item.path)) else {
+                    if item.archive != nil && batch.phase != "removing" { throw AIManagerError.sourceChanged }
+                    return false
+                }
                 try validate(item, in: .trash(folder))
                 guard try (batch.phase == "restoring" && item.databaseSessionID == nil)
                     || fingerprint(item, in: .trash(folder)) == batch.digests[item.id] else { throw AIManagerError.sourceChanged }
@@ -214,14 +353,17 @@ public struct ConversationCleanup {
     public func restore(_ id: UUID) throws {
         var batch = try load(id)
         let folder = batchFolder(id)
-        let present = batch.items.filter { CoreSupport.entryExists(folder.appending(path: "\($0.root)/\($0.path)")) }
+        guard batch.phase != "removing" else {
+            throw AIManagerError.operationFailed("Permanent removal already started. Finish removing this batch.")
+        }
+        let present = batch.items.filter { CoreSupport.entryExists($0.storedURL(folder, $0.path)) }
         // Check every collision before restoring anything.
         for item in present {
             try validate(item, in: .trash(folder))
             guard try (batch.phase == "restoring" && item.databaseSessionID == nil)
                 || fingerprint(item, in: .trash(folder)) == batch.digests[item.id] else { throw AIManagerError.sourceChanged }
             if item.databaseSessionID != nil { continue }
-            for path in item.allPaths where CoreSupport.entryExists(folder.appending(path: "\(item.root)/\(path)")) {
+            for path in item.allPaths where CoreSupport.entryExists(item.storedURL(folder, path)) {
                 let destination = try url(item.root, path)
                 if CoreSupport.entryExists(destination) {
                     // A shrunk chat gives way to its original, but only while it is still the copy Switch made.
@@ -231,6 +373,7 @@ public struct ConversationCleanup {
                 try validateAncestors(destination.deletingLastPathComponent(), within: root(item.root))
             }
         }
+        try expand(&batch, folder: folder)
         batch.phase = "restoring"
         try save(batch)
         let databaseItems = present.filter { $0.databaseSessionID != nil }
@@ -260,15 +403,25 @@ public struct ConversationCleanup {
     public func permanentlyRemove(_ id: UUID) throws {
         var batch = try load(id)
         let folder = batchFolder(id)
-        for item in batch.items where CoreSupport.entryExists(folder.appending(path: "\(item.root)/\(item.path)")) {
+        for item in batch.items where CoreSupport.entryExists(item.storedURL(folder, item.path)) {
             try validate(item, in: .trash(folder))
             guard try fingerprint(item, in: .trash(folder)) == batch.digests[item.id] else { throw AIManagerError.sourceChanged }
         }
         batch.phase = "removing"
         try save(batch)
         for item in batch.items {
+            if item.archive != nil {
+                let original = folder.appending(path: "\(item.root)/\(item.path)")
+                if CoreSupport.entryExists(original) {
+                    try validateAncestors(original.deletingLastPathComponent(), within: folder)
+                    var info = stat()
+                    guard lstat(original.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                          info.st_uid == getuid(), info.st_nlink == 1 else { throw AIManagerError.sourceChanged }
+                    try files.removeItem(at: original)
+                }
+            }
             for path in item.allPaths {
-                let target = folder.appending(path: "\(item.root)/\(path)")
+                let target = item.storedURL(folder, path)
                 guard CoreSupport.entryExists(target) else { continue }
                 try validateAncestors(target.deletingLastPathComponent(), within: folder)
                 try files.removeItem(at: target)
@@ -278,6 +431,18 @@ public struct ConversationCleanup {
     }
 
     private func finish(_ batch: inout ConversationCleanupBatch) throws {
+        // A crash between updating the journal and unlinking a previous database
+        // can leave a second copy. Only archive files live at the batch root.
+        let folder = batchFolder(batch.id)
+        for entry in try files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            let name = entry.lastPathComponent
+            guard (entry.pathExtension == "sqlite" && UUID(uuidString: entry.deletingPathExtension().lastPathComponent) != nil)
+                || (name.hasPrefix(".conversation-") && name.hasSuffix(".partial")) else { continue }
+            var info = stat()
+            guard lstat(entry.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+                  info.st_nlink == 1 else { throw AIManagerError.sourceChanged }
+            try files.removeItem(at: entry)
+        }
         batch.phase = "finished"
         batch.items = []
         batch.digests = [:]
@@ -303,7 +468,7 @@ public struct ConversationCleanup {
         case .live: return (try url(item.root, path), root(item.root))
         case .trash(let folder):
             guard CleanupGuard.acceptable(path) else { throw AIManagerError.unsafePath("Cleanup does not accept this path.") }
-            return (folder.appending(path: "\(item.root)/\(path)"), folder)
+            return (item.storedURL(folder, path), folder)
         }
     }
 
@@ -389,7 +554,12 @@ public struct ConversationCleanup {
         guard batch.id == id, batch.home == home, batch.userHome == userHome,
               Set(batch.items.map(\.id)).count == batch.items.count,
               batch.items.allSatisfy({ item in
-                  item.databaseSessionID != nil ? validDatabaseItem(item) : item.allPaths.allSatisfy(CleanupGuard.acceptable)
+                  guard [0, 1].contains(item.root), item.bytes >= 0 else { return false }
+                  if let archive = item.archive {
+                      guard item.transcript == true, !item.isDirectory, !item.isRewrite, item.databaseSessionID == nil,
+                            archive.saved > 0, item.bytes <= Int64.max - archive.saved else { return false }
+                  }
+                  return item.databaseSessionID != nil ? validDatabaseItem(item) : item.allPaths.allSatisfy(CleanupGuard.acceptable)
               }) else { throw AIManagerError.sourceChanged }
         return batch
     }
