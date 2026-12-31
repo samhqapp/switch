@@ -917,7 +917,7 @@ public actor ClaudeCostScanner {
                 }
                 return
             }
-            for child in children {
+            for child in children where child.lastPathComponent != ".switch-trash" {
                 let target = child.resolvingSymlinksInPath()
                 guard let values = try? target.resourceValues(forKeys: Set(keys)) else { complete = false; continue }
                 if values.isDirectory == true {

@@ -2,9 +2,19 @@ import Foundation
 
 extension AccountManager {
     /// Scans one source. It reads only metadata and runs without the manager lock.
-    public static func scanCleanup(_ source: CleanupSource,
+    public static func scanCleanup(_ source: CleanupSource, includeImages: Bool = true,
                                    progress: ((CleanupScanProgress) -> Void)? = nil) throws -> CleanupScan {
-        try CleanupScanner(source: source).scan(progress: progress)
+        try CleanupScanner(source: source).scan(includeImages: includeImages, progress: progress)
+    }
+
+    public static func cleanupImages(_ source: CleanupSource, transcripts: [CleanupItem]) -> CleanupCategory? {
+        guard [.codex, .claude].contains(source.tool) else { return nil }
+        let images = CleanupScanner(source: source).imageRewrites(transcripts)
+        guard !images.isEmpty else { return nil }
+        return CleanupCategory(id: "images", title: "Pasted images in old conversations",
+            detail: "Removes pasted screenshots from old chats. The text stays and chats still open.",
+            risk: .caution, preselected: false, byProject: true, ageBased: true,
+            items: images.sorted { $0.updatedAt > $1.updatedAt })
     }
 
     public func reviewCleanup(_ source: CleanupSource, _ items: [CleanupItem]) throws -> ConversationCleanupPlan {
@@ -12,7 +22,14 @@ extension AccountManager {
     }
 
     public func cleanupTrash(_ source: CleanupSource) throws -> [ConversationCleanupBatch] {
-        try ConversationCleanup(home: source.home, userHome: source.userHome).batches()
+        var batches = try ConversationCleanup(home: source.home, userHome: source.userHome).batches()
+        if source.tool == .claude, !batches.isEmpty, let known = try? claudeProfiles.knownOrganizations() {
+            for i in batches.indices {
+                let ids = Set(batches[i].items.flatMap { $0.organizationIDs ?? [] })
+                batches[i].unmatchedOrganizationIDs = ids.subtracting(known).sorted()
+            }
+        }
+        return batches
     }
 
     public func moveToCleanupTrash(
@@ -31,6 +48,12 @@ extension AccountManager {
                 try await preserveActivity(transcripts.map { plan.home.appending(path: $0.path) })
             }
             try await ensureCleanupWritersInactive(source)
+            if source.tool == .claude, plan.items.contains(where: { $0.transcript == true || $0.isRewrite }) {
+                let open = Set(RunningCLIs.find(claudeDefaultConfig: paths.userHome.appending(path: ".claude"),
+                                                tool: .claude).map { $0.sessionID.lowercased() })
+                guard !plan.items.contains(where: { open.contains(URL(fileURLWithPath: $0.path).deletingPathExtension().lastPathComponent.lowercased()) })
+                else { throw AIManagerError.operationFailed("A selected chat is open in Claude Code. Close it before cleanup.") }
+            }
             return try cleanup.moveToTrash(plan)
         }
     }
@@ -57,7 +80,7 @@ extension AccountManager {
             }
             let homes = [set.source.home] + Array(set.profiles.values)
             let accounts = try status().accounts
-            let liveSources = CleanupSources.make(paths: paths, accounts: accounts)
+            let liveSources = CleanupSources.make(paths: paths, accounts: accounts).flatMap(\.cleanupLocations)
             func overlaps(_ first: URL, _ second: URL) -> Bool {
                 let first = CoreSupport.canonical(first).pathComponents
                 let second = CoreSupport.canonical(second).pathComponents

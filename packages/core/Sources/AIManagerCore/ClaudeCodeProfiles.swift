@@ -80,6 +80,11 @@ struct ClaudeCodeProfiles {
     /// The email plain `claude` is signed in as, from `~/.claude.json` (no token is read).
     func liveEmail() -> String? { signedIn(sharedHome)?.email }
 
+    func knownOrganizations() throws -> Set<String> {
+        let homes = try accounts().map(\.home) + [sharedHome]
+        return Set(homes.compactMap { signedIn($0)?.organization?.lowercased() })
+    }
+
     private func signedIn(_ home: URL) -> (email: String, organization: String?)? {
         guard CoreSupport.entryExists(home), let data = Self.boundedRead(configFile(home)),
               let account = try? JSON(data: data)["oauthAccount"],

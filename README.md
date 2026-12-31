@@ -152,6 +152,8 @@ The npm package supports Apple Silicon Macs only.
 
 Review token use by account, model, or project. Preview Cleanup changes before moving conversations and caches to recoverable trash. Back up chats and settings to a folder or drive, or export your prompts as Markdown.
 
+Cleanup compresses individual transcript files in private SQLite archives when they take less space that way. Switch checks the bytes before removing the plain copy. Restore brings the original content and companion files back, even if an organization has no saved login. Remove for good deletes the archive. Deleting files outside Switch skips this protection.
+
 Hide email addresses or use Privacy mode for stable account aliases. Switch does not read the macOS Keychain or browser cookie stores. Providers that need a browser session accept a pasted session instead.
 
 </details>

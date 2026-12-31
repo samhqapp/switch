@@ -133,6 +133,24 @@ final class CleanupVersionsAndImagesTests: XCTestCase {
 
     // MARK: Pasted images
 
+    func testProgressiveScanAddsOnlyCurrentImageRows() throws {
+        for tool in [CleanupTool.codex, .claude] {
+            let home = root.appending(path: tool.rawValue)
+            let url = home.appending(path: tool == .codex ? "sessions/example.jsonl" : "projects/-test/example.jsonl")
+            try write(tool == .codex ? codexLines() : claudeLines(), to: url)
+            let location = source(tool, home: home)
+            let first = try AccountManager.scanCleanup(location, includeImages: false)
+            XCTAssertNil(category(first, "images"))
+            let chats = try XCTUnwrap(category(first, "conversations")).items
+            let images = try XCTUnwrap(AccountManager.cleanupImages(location, transcripts: chats))
+            let full = try AccountManager.scanCleanup(location)
+            XCTAssertEqual(first.totalBytes, full.totalBytes)
+            XCTAssertEqual(images.items, category(full, "images")?.items)
+            try write(claudeLines(), to: url)
+            XCTAssertNil(AccountManager.cleanupImages(location, transcripts: chats), "A replaced file needs a fresh review")
+        }
+    }
+
     private func payload(_ seed: String) -> String { String(repeating: seed, count: 1_500) }
     private var tinyURL: String { "data:image/png;base64," + ImageStripper.tinyPNG }
 
