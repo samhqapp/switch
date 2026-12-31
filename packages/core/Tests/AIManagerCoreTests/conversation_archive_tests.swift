@@ -84,6 +84,19 @@ final class ConversationArchiveTests: XCTestCase {
         XCTAssertTrue(try Data(contentsOf: restored) == bytes)
     }
 
+    func testLinkedParentStillRejectsLinkedDatabase() throws {
+        let parent = root.appending(path: "linked")
+        try FileManager.default.createSymbolicLink(at: parent, withDestinationURL: root)
+        let db = parent.appending(path: "session.sqlite")
+        try Data("fixture".utf8).write(to: source)
+        _ = try ConversationArchive.pack(source: source, database: db)
+        try ConversationArchive.unpack(database: db, destination: restored)
+        XCTAssertEqual(try Data(contentsOf: restored), try Data(contentsOf: source))
+        let alias = parent.appending(path: "alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: db)
+        XCTAssertThrowsError(try ConversationArchive.unpack(database: alias, destination: parent.appending(path: "other")))
+    }
+
     func testNoOwnerRowReturnsAnEmptySet() throws {
         try Data("{\"type\":\"user\"}\n".utf8).write(to: source)
         XCTAssertEqual(try ConversationArchive.pack(source: source, database: database), [])

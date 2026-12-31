@@ -325,7 +325,10 @@ private final class ArchiveDatabase {
     private(set) var handle: OpaquePointer?
 
     init(_ url: URL, flags: Int32) throws {
-        guard sqlite3_open_v2(url.path, &handle, flags | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK else { throw error() }
+        // SQLite checks every path component. Resolve the already validated parent
+        // (including macOS /var -> /private/var), never the database itself.
+        let file = url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: url.lastPathComponent)
+        guard sqlite3_open_v2(file.path, &handle, flags | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK else { throw error() }
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Int32(ConversationArchive.chunkSize * 2))
     }
 
