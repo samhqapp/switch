@@ -228,6 +228,9 @@ enum ClaudeUsage {
             || (flat.contains("currentlyusingyoursubscription") && flat.contains("claudecodeusage")) { return true }
         // Scoped rows are redrawn while the footer says it is refreshing.
         if flat.contains("refreshingesctocancel") { return false }
+        // A credits-only account has a spend cap and no quota rows.
+        if spendCap(rendered: rendered) != nil, flat.contains("esctocancel"), !flat.contains("currentsession"),
+           !flat.contains("currentweek"), !flat.contains("loadingusage") { return true }
         let ids = Set(windows(rendered: rendered, now: Date()).map(\.id))
         if ids.contains("session") && ids.contains("weekly") { return true }
         // Weekly-only plan: the rows start at Current week and the "Esc to cancel" footer is drawn under them,
@@ -321,7 +324,8 @@ enum ClaudeUsage {
 
     static func parse(rendered: String, now: Date) throws -> ProviderUsage {
         let windows = windows(rendered: rendered, now: now)
-        guard !windows.isEmpty else {
+        let cost = spendCap(rendered: rendered)
+        guard !windows.isEmpty || cost != nil else {
             let flat = squash(rendered)
             if flat.contains("failedtoloadusagedata") || flat.contains("loadingusage") {
                 throw ProviderError.unavailable("Claude Code could not load usage data.")
@@ -334,8 +338,28 @@ enum ClaudeUsage {
         // The header names the plan: "Opus 5.5 with xhigh effort · Claude Max".
         let plan = rendered.range(of: #"·\s*Claude (Max|Pro|Team|Enterprise)\b"#, options: .regularExpression)
             .map { String(rendered[$0].split(separator: " ").last ?? "") }
-        return ProviderUsage(windows: windows, sections: [usageCredits(rendered: rendered)].compactMap { $0 },
+        return ProviderUsage(windows: windows, cost: cost,
+                             sections: [usageCredits(rendered: rendered)].compactMap { $0 },
                              plan: plan, fetchedAt: now)
+    }
+
+    /// "$12.50 / $100.00 spent" under the last "Usage credits" heading. Only `$` is read, as USD.
+    static func spendCap(rendered: String) -> UsageCost? {
+        let lines = rendered.components(separatedBy: "\n")
+        guard let heading = lines.lastIndex(where: { squash($0).hasPrefix("usagecredits") && squash($0).count <= 60 })
+        else { return nil }
+        let amount = #"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,4})?)"#
+        let pattern = #"(?i)(?<![\p{L}\p{N}+.,-])\$\s*"# + amount + #"\s*/\s*\$\s*"# + amount + #"\s*spent\b"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        for line in lines[heading...].prefix(7) {
+            guard let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { continue }
+            let values = (1...2).compactMap { index in
+                Range(match.range(at: index), in: line).flatMap { Double(line[$0].replacingOccurrences(of: ",", with: "")) }
+            }
+            guard values.count == 2, values[1] > 0, values.allSatisfy(\.isFinite) else { return nil }
+            return UsageCost(used: values[0], limit: values[1], currency: "USD", period: "Monthly")
+        }
+        return nil
     }
 
     /// The panel's last block: "Usage credits" and a line such as "Usage credits are off · /usage-credits to turn
@@ -364,6 +388,8 @@ enum ClaudeUsage {
                                     (#"(?i)(\d)at(?=\d)"#, "$1 ")] {
             text = text.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
+        // Newer Claude Code appends window progress: "Resets 5am (UTC) · 31m of 5h".
+        text = String(text.prefix { $0 != "·" })
         var zone = TimeZone.current
         if let part = text.range(of: #"\([^)]+\)"#, options: .regularExpression) {
             zone = TimeZone(identifier: text[part].trimmingCharacters(in: CharacterSet(charactersIn: "() "))) ?? zone
@@ -452,6 +478,9 @@ enum ClaudeUsageProbe {
         env["CLAUDE_CONFIG_DIR"] = configDir.path
         env["TERM"] = "xterm-256color"
         env["NO_COLOR"] = "1"
+        // The fullscreen renderer diffs the panel against a startup screen, so the replay loses unchanged cells
+        // such as "Current week (all models)" (CodexBar 42fd5a195). This overrides NO_FLICKER and `tui`.
+        env["CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN"] = "1"
 
         var primary: Int32 = -1
         var secondary: Int32 = -1
@@ -477,7 +506,33 @@ enum ClaudeUsageProbe {
             throw ProviderError.unavailable("Claude Code could not be started.")
         }
         close(secondary)
+        func send(_ text: String) { _ = text.withCString { Darwin.write(primary, $0, strlen($0)) } }
+        func drain() -> Data {
+            var data = Data()
+            var chunk = [UInt8](repeating: 0, count: 16384)
+            while true {
+                let count = Darwin.read(primary, &chunk, chunk.count)
+                guard count > 0 else { return data }
+                data.append(contentsOf: chunk[0..<count])
+            }
+        }
+
+        var commandSent = false
         defer {
+            // Claude Code may be saving a renewed sign-in; killing it mid-write signs the account out
+            // (CodexBar 11d2389ba). Close the panel, ask it to exit and drain its output for up to 3 s.
+            if commandSent, process.isRunning {
+                send("\u{1B}")
+                usleep(200_000)
+                send("/exit")
+                usleep(200_000)
+                send("\r")
+                let grace = Date().addingTimeInterval(3)
+                while process.isRunning && Date() < grace {
+                    _ = drain()
+                    usleep(50_000)
+                }
+            }
             if process.isRunning {
                 process.terminate()
                 let end = Date().addingTimeInterval(1)
@@ -490,17 +545,6 @@ enum ClaudeUsageProbe {
             }
             close(primary)
             removeArtifacts(configDir: configDir, directory: directory)
-        }
-
-        func send(_ text: String) { _ = text.withCString { Darwin.write(primary, $0, strlen($0)) } }
-        func drain() -> Data {
-            var data = Data()
-            var chunk = [UInt8](repeating: 0, count: 16384)
-            while true {
-                let count = Darwin.read(primary, &chunk, chunk.count)
-                guard count > 0 else { return data }
-                data.append(contentsOf: chunk[0..<count])
-            }
         }
 
         let start = Date()
@@ -516,7 +560,6 @@ enum ClaudeUsageProbe {
         var lastEnter = start
         var lastTrust = Date.distantPast
         var trustKeys = 0
-        var commandSent = false
         var enters = 0
         var completeSince: Date?
         func take(_ chunk: Data) {

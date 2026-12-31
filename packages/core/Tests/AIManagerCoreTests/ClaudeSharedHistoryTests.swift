@@ -704,6 +704,31 @@ final class ClaudeSharedHistoryTests: XCTestCase {
 
     // MARK: Usage panel parser (fixtures from CodexBar's tests)
 
+    func testResetTextWithWindowProgressStillHasADate() throws {
+        let now = try XCTUnwrap(Fmt.iso("2025-11-20T12:00:00Z"))
+        let usage = try ClaudeUsage.parseUsageText("""
+        Current session
+        1% used  (Resets 5am (UTC) · 31m of 5h)
+        Current week (all models)
+        2% used  (Resets Dec 2 at 12am (UTC) · day 1 of 7)
+        """, now: now)
+        XCTAssertEqual(usage.windows.map(\.resetsAt), [Fmt.iso("2025-11-21T05:00:00Z"), Fmt.iso("2025-12-02T00:00:00Z")])
+    }
+
+    func testCreditsOnlyPanelShowsTheSpendCap() throws {
+        let panel = """
+        Usage credits
+        $1,012.50 / $2,000.00 spent
+        Esc to cancel
+        """
+        XCTAssertTrue(ClaudeUsage.panelIsComplete(panel))
+        let usage = try ClaudeUsage.parseUsageText(panel)
+        XCTAssertEqual(usage.windows, [])
+        XCTAssertEqual(usage.cost?.used, 1012.5)
+        XCTAssertEqual(usage.cost?.limit, 2000)
+        XCTAssertNil(ClaudeUsage.spendCap(rendered: "Usage credits\nA$1.00 / A$2.00 spent"))
+    }
+
     func testPanelParserReadsSessionWeeklyAndModelRows() throws {
         let now = try XCTUnwrap(Fmt.iso("2025-11-20T12:00:00Z"))
         let usage = try ClaudeUsage.parseUsageText("""
@@ -807,6 +832,26 @@ final class ClaudeSharedHistoryTests: XCTestCase {
         XCTAssertTrue(record.contains("--allowed-tools  --strict-mcp-config --settings"))
         XCTAssertTrue(record.contains("disableAllHooks"))
         XCTAssertTrue(record.contains("typed=/usage"))
+    }
+
+    func testProbeForcesClassicRendererAndLetsClaudeExitBeforeKillingIt() async throws {
+        try requireMacProbe()
+        let log = root.appending(path: "exit.txt")
+        let panel = root.appending(path: "panel.txt")
+        try write("Current session\n7% used (Resets 5am (UTC))\nCurrent week (all models)\n20% used (Resets Dec 2 at 12am (UTC))\n",
+                  to: panel)
+        let claude = try fakeClaude("""
+        echo "classic=$CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN" > '\(log.path)'
+        printf '> '
+        read line
+        cat '\(panel.path)'
+        read line
+        case "$line" in *"/exit") echo saved >> '\(log.path)' ;; esac
+        """)
+        _ = try await ClaudeUsageProbe.run(
+            configDir: root.appending(path: "cfg"), executable: claude, environment: ["PATH": "/usr/bin:/bin"],
+            workingDirectory: root.appending(path: "probe-cwd"), timeout: 20)
+        XCTAssertEqual(try text(log), "classic=1\nsaved\n")
     }
 
     func testProbeTimesOutAndKillsTheChild() async throws {
