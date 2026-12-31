@@ -13,8 +13,6 @@ final class ClaudeUsageStore {
     private static let failure = AIManagerError.operationFailed("Could not read or update the Claude usage cache.")
     private static let schema = """
         CREATE TABLE IF NOT EXISTS claude_aggregates(
-            path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL, payload BLOB NOT NULL);
-        CREATE TABLE IF NOT EXISTS claude_links(
             path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL, payload BLOB NOT NULL)
         """
 
@@ -135,25 +133,6 @@ final class ClaudeUsageStore {
         }
     }
 
-    /// What links a file to its messages and sessions, without its sums. Nil when missing or unreadable.
-    func links(path: String, size: Int, mtime: Double) -> Data? {
-        try? withStatement("SELECT payload FROM claude_links WHERE path=? AND size=? AND mtime=?") { statement in
-            try bindFile(statement, path: path, size: size, mtime: mtime)
-            guard sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else { return nil }
-            return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
-        }
-    }
-
-    func writeLinks(path: String, size: Int, mtime: Double, data: Data) throws {
-        try withStatement("INSERT OR REPLACE INTO claude_links(path,size,mtime,payload) VALUES(?,?,?,?)") { statement in
-            try bindFile(statement, path: path, size: size, mtime: mtime)
-            let result = data.withUnsafeBytes {
-                sqlite3_bind_blob64(statement, 4, $0.baseAddress, UInt64($0.count), Self.transient)
-            }
-            guard result == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else { throw Self.failure }
-        }
-    }
-
     func previousPayload(path: String, smallerThan size: Int) throws -> Data? {
         try withStatement("SELECT payload FROM claude_aggregates WHERE path=? AND size<?") { statement in
             guard sqlite3_bind_text(statement, 1, path, -1, Self.transient) == SQLITE_OK,
@@ -195,11 +174,9 @@ final class ClaudeUsageStore {
         try execute("BEGIN IMMEDIATE")
         do {
             if let cutoff {
-                for table in ["claude_aggregates", "claude_links"] {
-                    try withStatement("DELETE FROM \(table) WHERE mtime < ?") { statement in
-                        guard sqlite3_bind_double(statement, 1, cutoff) == SQLITE_OK,
-                              sqlite3_step(statement) == SQLITE_DONE else { throw Self.failure }
-                    }
+                try withStatement("DELETE FROM claude_aggregates WHERE mtime < ?") { statement in
+                    guard sqlite3_bind_double(statement, 1, cutoff) == SQLITE_OK,
+                          sqlite3_step(statement) == SQLITE_DONE else { throw Self.failure }
                 }
             }
             try changes()

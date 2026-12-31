@@ -296,118 +296,22 @@ final class HistoryCacheTests: XCTestCase {
         XCTAssertEqual(after, 900)
     }
 
-    // MARK: Claude dependency links
-
-    private var projects: URL { root.appending(path: "claude/projects") }
-
-    private func message(_ id: String, session: String, cwd: String? = nil, input: Int = 100) -> String {
-        let directory = cwd.map { #""cwd":"\#($0)","# } ?? ""
-        return #"{"timestamp":"2026-03-09T10:00:00Z","requestId":"r-\#(id)","sessionId":"\#(session)",\#(directory)"message":{"id":"\#(id)","model":"claude-x","usage":{"input_tokens":\#(input),"output_tokens":10}}}"#
-    }
-
-    private func logFile(_ name: String) -> URL { projects.appending(path: "-proj/\(name).jsonl") }
-
-    private func writeLog(_ name: String, _ lines: [String]) throws {
-        try FileManager.default.createDirectory(at: logFile(name).deletingLastPathComponent(),
-                                                withIntermediateDirectories: true)
-        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: logFile(name))
-    }
-
-    private func claudeScanner(cache: String) -> ClaudeCostScanner {
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = TimeZone(secondsFromGMT: 0)!
-        return ClaudeCostScanner(roots: [projects],
-                                 cacheURL: ClaudeCostScanner.cacheURL(in: root.appending(path: cache)),
-                                 pricing: { [:] }, calendar: utc)
-    }
-
-    private func otherLedger() throws -> CodexUsageStatisticsCache {
-        try CodexUsageStatisticsCache(databaseURL: root.appending(path: "other/cache/usage.sqlite"),
-                                      activityDatabaseURL: root.appending(path: "other/activity/daily.sqlite"))
-    }
-
-    private func claudeRows(_ store: CodexUsageStatisticsCache) async -> [String] {
-        await UsageHistory(sources: .init(ledger: store)).snapshot(now: now, ingest: false).points.map {
-            "\($0.day) \($0.project ?? "-") \($0.model ?? "-") \($0.tokens)"
-        }.sorted()
-    }
-
-    /// Restarted scanners read links. They must leave the same ledger as one that kept every record.
-    func testRestartedScansWithLinksMatchAScannerThatKeptItsRecords() async throws {
-        let linkedStore = try ledger(), keptStore = try otherLedger()
-        let kept = claudeScanner(cache: "kept")
-        func check(_ label: String) async throws -> Int {
-            let restarted = claudeScanner(cache: "linked")
-            try await restarted.ingest(into: linkedStore, homes: [:], now: now)
-            try await kept.ingest(into: keptStore, homes: [:], now: now)
-            let linked = await claudeRows(linkedStore), full = await claudeRows(keptStore)
-            XCTAssertEqual(linked, full, label)
-            XCTAssertFalse(linked.isEmpty, label)
-            return await restarted.cacheRecordsDecoded
-        }
-
-        try writeLog("a", [message("a1", session: "s1")])
-        try writeLog("b", [message("b1", session: "s2", cwd: "/Projects/beta")])
-        try writeLog("c", [message("c1", session: "s3", cwd: "/Projects/gamma")])
-        _ = try await check("first scan")
-
-        try writeLog("b", [message("b1", session: "s2", cwd: "/Projects/beta"), message("b2", session: "s2")])
-        let appended = try await check("append")
-        XCTAssertEqual(appended, 0, "unrelated records stay unopened")
-
-        // A copied response joins two files into one group.
-        try writeLog("c", [message("c1", session: "s3", cwd: "/Projects/gamma"), message("a1", session: "s1")])
-        _ = try await check("copy joins a group")
-        try writeLog("b", [message("b1", session: "s2", cwd: "/Projects/beta"), message("b2", session: "s2"),
-                           message("b3", session: "s2")])
-        let grouped = try await check("unrelated append beside a group")
-        XCTAssertEqual(grouped, 0)
-
-        // Another file names the directory of the first file's session.
-        try writeLog("d", [message("d1", session: "s1", cwd: "/Projects/delta")])
-        let attributed = try await check("changed directory")
-        XCTAssertGreaterThan(attributed, 0, "the files it re-attributes are opened")
-
-        try writeLog("c", [message("c1", session: "s3", cwd: "/Projects/gamma")])
-        _ = try await check("copy splits the group")
-    }
-
-    func testDamagedOrMissingLinkedRecordsAreRebuiltFromTheLogs() async throws {
-        let store = try ledger()
-        try writeLog("a", [message("a1", session: "s1")])
-        try writeLog("b", [message("b1", session: "s2", cwd: "/Projects/beta")])
-        try await claudeScanner(cache: "linked").ingest(into: store, homes: [:], now: now)
-
-        let cache = ClaudeCostScanner.cacheURL(in: root.appending(path: "linked"))
-        var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(cache.path, &db), SQLITE_OK)
-        defer { sqlite3_close(db) }
-        XCTAssertEqual(sqlite3_exec(db, "UPDATE claude_links SET payload=X'00'", nil, nil, nil), SQLITE_OK)
-        try writeLog("b", [message("b1", session: "s2", cwd: "/Projects/beta"), message("b2", session: "s2")])
-        try await claudeScanner(cache: "linked").ingest(into: store, homes: [:], now: now)
-        let afterDamage = await claudeRows(store)
-        XCTAssertEqual(afterDamage.count, 2)
-
-        // Links are there but the sums they describe are gone, and the first file must be reopened.
-        XCTAssertEqual(sqlite3_exec(db, "DELETE FROM claude_aggregates WHERE path LIKE '%a.jsonl'", nil, nil, nil),
-                       SQLITE_OK)
-        try writeLog("d", [message("d1", session: "s1", cwd: "/Projects/delta")])
-        try await claudeScanner(cache: "linked").ingest(into: store, homes: [:], now: now)
-        let points = await UsageHistory(sources: .init(ledger: store)).snapshot(now: now, ingest: false).points
-        let delta = points.filter { $0.project == "/Projects/delta" }.reduce(Int64(0)) { $0 + $1.tokens }
-        XCTAssertEqual(delta, 220, "both files of the session")
-    }
-
     // MARK: Progressive reads
 
     func testEachSourceIsReportedOnceItsRowsAreReadable() async throws {
         let store = try ledger()
         final class Seen: @unchecked Sendable { var names: [String] = [] }
         let seen = Seen()
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let projects = root.appending(path: "claude/projects")
+        try FileManager.default.createDirectory(at: projects.appending(path: "-proj"), withIntermediateDirectories: true)
+        let line = #"{"timestamp":"2026-03-09T10:00:00Z","requestId":"r1","sessionId":"s1","message":{"id":"a1","model":"claude-x","usage":{"input_tokens":100,"output_tokens":10}}}"#
+        try Data((line + "\n").utf8).write(to: projects.appending(path: "-proj/a.jsonl"))
         var sources = UsageHistorySources(ledger: store)
         sources.ingestCodex = { _ in throw AIManagerError.sourceChanged }
-        sources.claude = claudeScanner(cache: "progress")
-        try writeLog("a", [message("a1", session: "s1")])
+        sources.claude = ClaudeCostScanner(roots: [projects], cacheURL: ClaudeCostScanner.cacheURL(in: root),
+                                           pricing: { [:] }, calendar: utc)
         let failures = await UsageHistory.scanNative(sources, into: store, now: now) { seen.names.append($0) }
         XCTAssertEqual(seen.names, ["codex", "claude-code"])
         XCTAssertEqual(failures, ["codex"], "a failed source is still reported as failed")
