@@ -79,12 +79,13 @@
       else if (e.key === 'ArrowUp') items[(i - 1 + n) % n].focus();
       else if (e.key === 'Home') items[0].focus();
       else if (e.key === 'End') items[n - 1].focus();
-      else if (e.key === 'Escape') close(true);
       else if (e.key === 'Tab') return close();
       else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) items[i].click();
       else return;
       e.preventDefault();
     });
+    // On the document: a menu opened with the mouse has no focus inside it.
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(true); });
     document.addEventListener('pointerdown', e => { if (owner && !menu.contains(e.target) && !owner.contains(e.target)) close(); });
     addEventListener('scroll', () => { if (owner && Math.abs(scrollY - scrollAt) > 40) close(); }, { passive: true });
     addEventListener('resize', () => close());
