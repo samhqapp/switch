@@ -274,39 +274,20 @@ enum AIManagerBrand {
     return image
   }
 
-  /// Spokes of the busy spinner; `spinner` counts steps, so phase 0 and 8 look the same.
-  static let spinnerSpokes = 8
+  /// Steps of one slow breath of a refreshing provider's icon, at ten steps a second.
+  static let breathSteps = 24
 
-  /// Background work: a small spinner takes the place of the first icon, so nothing moves.
-  static func drawSpinner(in rect: NSRect, phase: Int) {
-    let center = NSPoint(x: rect.midX, y: rect.midY)
-    let outer = rect.width / 2, inner = outer * 0.45
-    for spoke in 0..<spinnerSpokes {
-      let angle = CGFloat.pi / 2 - CGFloat(spoke) * 2 * .pi / CGFloat(spinnerSpokes)
-      let age = ((phase - spoke) % spinnerSpokes + spinnerSpokes) % spinnerSpokes
-      let path = NSBezierPath()
-      path.lineWidth = 1.6
-      path.lineCapStyle = .round
-      path.move(to: NSPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner))
-      path.line(to: NSPoint(x: center.x + cos(angle) * (outer - 0.8), y: center.y + sin(angle) * (outer - 0.8)))
-      NSColor.black.withAlphaComponent(1 - CGFloat(age) * 0.1).setStroke()
-      path.stroke()
-    }
+  /// The icon's strength at a step of the breath: full at the start and end, under half in the middle.
+  static func breathAlpha(_ step: Int) -> CGFloat {
+    0.7 + 0.3 * cos(2 * .pi * CGFloat(step % breathSteps) / CGFloat(breathSteps))
   }
 
+  /// `faded` holds the icon strength of each provider being refreshed; only that icon changes.
   static func statusImage(
     groups: [[MenuBarAccountSnapshot]], showsUsed: Bool = false, in bundle: Bundle = .main,
-    spinner: Int? = nil
+    faded: [ProviderID: CGFloat] = [:]
   ) -> NSImage? {
-    guard !groups.isEmpty else {
-      guard let spinner else { return trayImage(in: bundle) }
-      let image = NSImage(size: traySize, flipped: false) { _ in
-        drawSpinner(in: NSRect(x: 4, y: 4, width: 14, height: 14), phase: spinner)
-        return true
-      }
-      image.isTemplate = true
-      return image
-    }
+    guard !groups.isEmpty else { return trayImage(in: bundle) }
     let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
     let now = Date()
     let labels = groups.map { group in group.map { account in
@@ -322,6 +303,7 @@ enum AIManagerBrand {
       return label
     } }
     let glyphs = groups.map { providerIcon(for: $0[0].providerID, in: bundle) }
+    let strengths = groups.map { faded[$0[0].providerID] ?? 1 }
     let widths = labels.map { group in
       16 + group.reduce(0) { $0 + ceil($1.size().width) } + CGFloat(group.count - 1) * 5
     }
@@ -329,11 +311,8 @@ enum AIManagerBrand {
     let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { _ in
       var x: CGFloat = 0
       for index in labels.indices {
-        if index == 0, let spinner {
-          drawSpinner(in: NSRect(x: x, y: 5, width: 12, height: 12), phase: spinner)
-        } else {
-          glyphs[index].draw(in: NSRect(x: x, y: 5, width: 12, height: 12))
-        }
+        glyphs[index].draw(in: NSRect(x: x, y: 5, width: 12, height: 12), from: .zero,
+                           operation: .sourceOver, fraction: strengths[index])
         x += 16
         for label in labels[index] {
           label.draw(at: NSPoint(x: x, y: floor((22 - label.size().height) / 2)))
@@ -444,10 +423,11 @@ final class AIManagerStatusItemController: NSObject {
   /// What the status item last drew; an unchanged label skips the image and tooltip rebuild.
   private var statusLabelKey: String?
   private var statusGroups: [[MenuBarAccountSnapshot]] = []
-  /// nil while idle; the spinner's step while background work runs.
-  private(set) var spinnerPhase: Int?
-  private var spinnerDelay: Task<Void, Never>?
-  private var spinnerTimer: Timer?
+  private var busyProviders: Set<ProviderID> = []
+  /// Providers whose icon is breathing, with the step each one started on.
+  private var breathing: [ProviderID: Int] = [:]
+  private var breathStep = 0
+  private var breathTimer: Timer?
   private var showsUsed: Bool { UsagePercentagePreferences.showsUsed(defaults: defaults) }
   private var dismissal: MenuBarPopoverDismissal?
   private var closeRequested = false
@@ -609,38 +589,54 @@ final class AIManagerStatusItemController: NSObject {
   }
 
   private func drawStatusImage() {
+    let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     statusItem.button?.image = AIManagerBrand.statusImage(
-      groups: statusGroups, showsUsed: showsUsed, in: bundle, spinner: spinnerPhase)
+      groups: statusGroups, showsUsed: showsUsed, in: bundle,
+      faded: breathing.mapValues { still ? 0.5 : AIManagerBrand.breathAlpha(breathStep - $0) })
   }
 
-  /// Background work shows only here: a spinner on the menu bar icon, never a window. Work shorter
-  /// than 0.4 s shows nothing; Reduce Motion keeps the spinner still.
-  func setBusy(_ busy: Bool) {
-    spinnerDelay?.cancel()
-    spinnerDelay = nil
-    guard busy else {
-      spinnerTimer?.invalidate()
-      spinnerTimer = nil
-      if spinnerPhase != nil { spinnerPhase = nil; drawStatusImage() }
-      return
+  /// Background work shows only here: the icon of the provider being refreshed fades slowly, never a
+  /// window. Work shorter than 0.4 s shows nothing; Reduce Motion dims the icon and keeps it still.
+  func setBusy(_ providers: Set<ProviderID>) {
+    let started = providers.subtracting(busyProviders)
+    busyProviders = providers
+    // With no timer running, nothing else would bring a finished icon back.
+    if breathTimer == nil, breathing.keys.contains(where: { !providers.contains($0) }) {
+      breathing = breathing.filter { providers.contains($0.key) }
+      drawStatusImage()
     }
-    guard spinnerPhase == nil else { return }
-    spinnerDelay = Task { @MainActor [weak self] in
+    guard !started.isEmpty else { return }
+    Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(400))
-      guard !Task.isCancelled, let self else { return }
-      self.spinnerPhase = 0
-      self.drawStatusImage()
-      guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-      let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-        MainActor.assumeIsolated {
-          guard let self, let phase = self.spinnerPhase else { return }
-          self.spinnerPhase = phase + 1
-          self.drawStatusImage()
-        }
-      }
-      RunLoop.main.add(timer, forMode: .common)
-      self.spinnerTimer = timer
+      self?.breathe(started)
     }
+  }
+
+  private func breathe(_ providers: Set<ProviderID>) {
+    let shown = Set(statusGroups.compactMap { $0.first?.providerID })
+    let joining = providers.intersection(busyProviders).intersection(shown).subtracting(breathing.keys)
+    guard !joining.isEmpty else { return }
+    for id in joining { breathing[id] = breathStep }
+    drawStatusImage()
+    guard breathTimer == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.stepBreath() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    breathTimer = timer
+  }
+
+  /// A finished icon completes its breath first, so it never jumps back to full.
+  private func stepBreath() {
+    breathStep += 1
+    breathing = breathing.filter {
+      busyProviders.contains($0.key) || (breathStep - $0.value) % AIManagerBrand.breathSteps != 0
+    }
+    if breathing.isEmpty {
+      breathTimer?.invalidate()
+      breathTimer = nil
+    }
+    drawStatusImage()
   }
 
   #if AI_MANAGER_PREVIEW

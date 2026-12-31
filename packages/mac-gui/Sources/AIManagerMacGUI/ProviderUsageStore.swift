@@ -230,6 +230,8 @@ struct ProviderUsageState: Equatable, Sendable {
   /// End of the latest attempt, successful or not.
   var checkedAt: Date?
   var isRefreshing = false
+  /// How soon the timer reads this account again.
+  var pace = UsageRefreshPace()
 
   /// Last good values kept after a failed check.
   var isOutdated: Bool { usage != nil && error != nil }

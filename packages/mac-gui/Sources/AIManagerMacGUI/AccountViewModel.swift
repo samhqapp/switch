@@ -35,17 +35,13 @@ final class AccountViewModel: ObservableObject {
         fetchedAt: Date?,
         failedAt: Date?,
         onCadence: Bool = false,
-        interval: TimeInterval = AccountManager.usageRefreshInterval,
         now: Date = Date()
     ) -> Bool {
         if let failedAt, now.timeIntervalSince(failedAt) < 5 * 60 { return false }
         if onCadence { return true }
         guard let fetchedAt else { return true }
-        return now.timeIntervalSince(fetchedAt) >= interval
+        return now.timeIntervalSince(fetchedAt) >= usageRefreshInterval
     }
-
-    /// With no usage window or popover open, Codex reads run at this slower pace.
-    static let backgroundUsageRefreshInterval: TimeInterval = 10 * 60
 
     /// True when an account's usage must stay current with every window closed: quota alerts,
     /// auto-switch, or its popover row. The popover lists every account, tray-hidden ones too, so
