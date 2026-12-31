@@ -32,17 +32,22 @@ extension CodexUsageStatisticsCache {
     static func installDaySummaries(_ db: OpaquePointer) throws {
         let installed = "SELECT count(*) FROM activity_metadata WHERE key='day_summaries_1'"
         guard try scalarInt(db, installed) == 0 else { return }
-        // A changed event can change which of its copies counts, on any day that holds one.
         func bump(_ row: String) -> String {
             """
             INSERT INTO usage_day_revision VALUES(\(row).provider,\(row).day,1)
                 ON CONFLICT DO UPDATE SET revision=revision+1;
+            """
+        }
+        // A changed event can change which of its copies counts, on any day that holds one. Separate
+        // triggers, so writes of the other providers never look for copies.
+        func copies(_ row: String) -> String {
+            """
             INSERT INTO usage_day_revision SELECT provider,day,1 FROM token_usage
                 WHERE provider=\(row).provider AND event=\(row).event AND event!='' AND quarter<0
-                  AND \(row).provider IN ('grok-build','pi','antigravity-cli')
                 ON CONFLICT DO UPDATE SET revision=revision+1;
             """
         }
+        let shared = "IN ('grok-build','pi','antigravity-cli')"
         // Columns a day's sums depend on. `observed`, `session` and `started` are not among them.
         let changed = ["provider", "account", "source", "lane", "day", "model", "project", "event", "quarter",
                        "input", "output", "cache_read", "cache_write", "total", "cost", "coverage",
@@ -72,6 +77,15 @@ extension CodexUsageStatisticsCache {
                 CREATE TRIGGER IF NOT EXISTS usage_day_update AFTER UPDATE ON token_usage
                 WHEN (OLD.quarter<0 OR NEW.quarter<0) AND (\(changed))
                 BEGIN \(bump("OLD")) \(bump("NEW")) END;
+                CREATE TRIGGER IF NOT EXISTS usage_day_copy_insert AFTER INSERT ON token_usage
+                WHEN NEW.quarter<0 AND NEW.event!='' AND NEW.provider \(shared)
+                BEGIN \(copies("NEW")) END;
+                CREATE TRIGGER IF NOT EXISTS usage_day_copy_delete AFTER DELETE ON token_usage
+                WHEN OLD.quarter<0 AND OLD.event!='' AND OLD.provider \(shared)
+                BEGIN \(copies("OLD")) END;
+                CREATE TRIGGER IF NOT EXISTS usage_day_copy_update AFTER UPDATE ON token_usage
+                WHEN (OLD.quarter<0 OR NEW.quarter<0) AND NEW.provider \(shared) AND (\(changed))
+                BEGIN \(copies("OLD")) \(copies("NEW")) END;
                 INSERT OR IGNORE INTO usage_day_revision SELECT DISTINCT provider,day,1 FROM token_usage WHERE quarter<0;
                 INSERT INTO activity_metadata VALUES('day_summaries_1');
                 """)
