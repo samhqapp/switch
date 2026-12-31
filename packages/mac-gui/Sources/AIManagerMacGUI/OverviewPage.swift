@@ -240,6 +240,32 @@ enum OverviewHour {
   }
 }
 
+/// What one chart frame shows. Saved numbers always win; a skeleton lasts only for the first moment
+/// of a read, then plain words take over, so a long scan never leaves a page of moving blanks.
+enum OverviewPhase: Equatable {
+  case chart, skeleton
+  /// A quiet frame with one line of text: still reading, nothing used, or a failed read.
+  case note(String)
+
+  /// How long a read may run before the skeletons turn into words and the update note shows.
+  static let patience = Duration.milliseconds(1_500)
+  /// The pause between two charts of the first reveal, and the fade between two phases.
+  static let step = Duration.milliseconds(60)
+  static let fade = 0.15
+  static let chartCount = 4
+
+  /// `hasData` is nil before the first snapshot. `revealed` is false while an earlier chart draws first.
+  static func resolve(
+    hasData: Bool?, revealed: Bool, reading: Bool, slow: Bool, failed: Bool, waiting: String, empty: String
+  ) -> OverviewPhase {
+    if hasData == true { return revealed ? .chart : .skeleton }
+    if failed && !reading { return .note("Usage history couldn't be read.") }
+    // Mid-read, nothing found yet is not the same as no usage.
+    if hasData == nil || reading { return slow ? .note(waiting) : .skeleton }
+    return .note(empty)
+  }
+}
+
 /// The last dataset, so a page switch draws the charts in its first frame.
 @MainActor enum OverviewCache {
   static var last: OverviewDataset?
@@ -259,6 +285,10 @@ struct OverviewPage: View {
   @State private var grouping: UsageGrouping
   @State private var dataset: OverviewDataset?
   @State private var daySheet: OverviewDayPick?
+  /// How many charts may draw. They come in one after another, top first; a warm page starts with all.
+  @State private var revealed: Int
+  /// The current read has run longer than `OverviewPhase.patience`.
+  @State private var slow = false
   /// Bumped at local midnight, so an open page rebuilds Today for the new day.
   @State private var dayChanges = 0
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
@@ -283,12 +313,20 @@ struct OverviewPage: View {
     _period = State(initialValue: period == .year ? .week : period)
     _grouping = State(initialValue: grouping)
     _dataset = State(initialValue: OverviewCache.last)
+    _revealed = State(initialValue: OverviewCache.last == nil && AIMMotion.isLive ? 0 : OverviewPhase.chartCount)
   }
 
   private var accounts: [AccountRecord] { model.status?.accounts ?? [] }
-  private var displayedDataset: OverviewDataset? {
-    model.isUsageHistoryLoading && dataset?.totals.tokens == 0 ? nil : dataset
+  /// No answer yet: before the first snapshot, or while a read runs.
+  private var reading: Bool { model.isUsageHistoryLoading || (dataset == nil && !model.isUnavailable) }
+  private var failed: Bool {
+    dataset == nil ? model.isUnavailable
+      : dataset?.yearTokens == 0 && model.usageHistory?.unavailableSources.contains("ledger") == true
   }
+  /// Titles and notes name what the numbers on screen are, so a filter never labels the old charts
+  /// with the new period while the new ones are built.
+  private var shownPeriod: UsagePeriod { dataset?.period ?? period }
+  private var shownGrouping: UsageGrouping { dataset?.grouping ?? grouping }
 
   private struct LoadKey: Equatable {
     var period: UsagePeriod
@@ -309,14 +347,21 @@ struct OverviewPage: View {
         OverviewEmptyCard(model: model)
       } else {
         totalsCard
-        chartCard(period == .today ? "Tokens per hour" : "Tokens per day", height: 200 + OverviewDateAxis.height + 4,
-          bleed: true, hasData: { !$0.series.isEmpty }, footer: true) {
+        chartCard(shownPeriod == .today ? "Tokens per hour" : "Tokens per day", order: 1,
+          height: 200 + OverviewDateAxis.height + 4, bleed: true, hasData: { !$0.series.isEmpty },
+          waiting: (dataset?.yearTokens ?? 0) > 0
+            ? "No saved usage for this period yet. Still reading recent activity."
+            : "Reading your usage history. The first read can take a few minutes.",
+          footer: true) {
           OverviewStreamChart(dataset: $0)
         }
-        chartCard("Activity", note: "(last 12 months, all accounts)", height: nil, hasData: { $0.yearTokens > 0 },
+        chartCard("Activity", note: "(last 12 months, all accounts)", order: 2, height: nil,
+          hasData: { $0.yearTokens > 0 }, waiting: "Your last 12 months will show here.",
           empty: "No activity in the last 12 months.") { OverviewHeatmap(dataset: $0, onSelect: openDay) }
-        chartCard("Trends", height: 300, bleed: true, hasData: { !$0.series.isEmpty }) { OverviewRidgeline(dataset: $0) }
-        chartCard("Share of tokens", height: nil, waffle: true, hasData: { !$0.series.isEmpty }) {
+        chartCard("Trends", order: 3, height: 300, bleed: true, hasData: { !$0.series.isEmpty },
+          waiting: "The trend of each \(noun) will show here.") { OverviewRidgeline(dataset: $0) }
+        chartCard("Share of tokens", order: 4, height: nil, waffle: true, hasData: { !$0.series.isEmpty },
+          waiting: "The share of each \(noun) will show here.") {
           OverviewWaffleChart(dataset: $0)
         }
         RecentBackupsCard(model: model) { navigate(.maintenance) }
@@ -332,7 +377,26 @@ struct OverviewPage: View {
       accounts: accounts.map(\.id), names: accounts.map(\.identity.label), hideEmails: hideEmails, privacyMode: privacyMode, dayChanges: dayChanges)
     ) { if !preparingPage, model.isMainWindowOpen { await rebuild() } }
     .onChange(of: model.usageHistory == nil) { _, empty in
-      if empty { dataset = nil }
+      if empty {
+        dataset = nil
+        revealed = AIMMotion.isLive ? 0 : OverviewPhase.chartCount
+      }
+    }
+    // The first reveal only: totals at once, then one chart at a time, so four draw-ins never start
+    // in the same frame. A filter or a refresh keeps every chart in place.
+    .task(id: dataset != nil) {
+      guard dataset != nil else { return }
+      while revealed < OverviewPhase.chartCount {
+        revealed += 1
+        try? await Task.sleep(for: OverviewPhase.step)
+        if Task.isCancelled { return }
+      }
+    }
+    .task(id: preparingPage ? nil : reading) {
+      slow = false
+      guard !preparingPage, reading else { return }
+      try? await Task.sleep(for: OverviewPhase.patience)
+      if !Task.isCancelled { slow = true }
     }
     // The system posts this at local midnight (and after a clock or time zone change), on any thread.
     .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
@@ -379,11 +443,34 @@ struct OverviewPage: View {
   // MARK: Cards
 
   private var periodNote: String {
-    switch period {
+    switch shownPeriod {
     case .today: "(today)"
     case .week: "(last 7 days)"
     default: "(last 30 days)"
     }
+  }
+
+  private var noun: String {
+    switch shownGrouping {
+    case .account: "account"
+    case .model: "model"
+    case .project: "project"
+    }
+  }
+
+  /// Shows only when saved numbers are on screen and a read runs on. It sits in the empty end of a
+  /// title row, so it moves nothing.
+  private var updateNote: some View {
+    ZStack {
+      if model.usageHistoryRefreshFailed, (dataset?.yearTokens ?? 0) > 0 {
+        Text("Refresh failed. Showing saved usage.").aimText(.secondary).lineLimit(1)
+      } else if model.isUsageHistoryLoading, slow, (dataset?.yearTokens ?? 0) > 0 {
+        Text("Saved usage, updating…").aimText(.secondary).lineLimit(1)
+          .help("These numbers were saved earlier. Switch is reading recent activity and updates them when it finishes.")
+          .transition(.opacity)
+      }
+    }
+    .animation(AIMMotion.fade(OverviewPhase.fade), value: model.isUsageHistoryLoading && slow)
   }
 
   private var totalsCard: some View {
@@ -412,18 +499,22 @@ struct OverviewPage: View {
         }
       }
     ) {
-      let totals = displayedDataset?.totals
+      // A zero found mid-read or after a failed read is not a real zero.
+      let unknown = dataset == nil || ((reading || failed) && dataset?.totals.tokens == 0)
+      let totals = unknown ? nil : dataset?.totals
+      let loading = unknown && reading && !slow
+      let pending: String? = unknown ? (reading ? "Still reading" : "Couldn't be read") : nil
       HStack(alignment: .top, spacing: AIMTheme.tileGap) {
         StatTile(label: "Tokens", value: totals.map { UsagePresentation.formatTokens($0.tokens) },
-          detail: period == .today ? "Today so far" : "In the last \(period.days) days", loading: displayedDataset == nil)
+          detail: pending ?? (shownPeriod == .today ? "Today so far" : "In the last \(shownPeriod.days) days"), loading: loading)
         StatTile(label: "Estimated cost", value: totals?.costUSD.map(UsagePresentation.formatCurrency),
-          detail: "API-rate estimate, not billed", loading: displayedDataset == nil)
+          detail: pending ?? "API-rate estimate, not billed", loading: loading)
         StatTile(label: "Active accounts", value: totals.map { "\($0.activeAccounts)" },
-          detail: period == .today ? "With usage today" : "With usage in this period", loading: displayedDataset == nil)
-        StatTile(label: period == .today ? "Busiest hour" : "Busiest day",
-          value: totals?.busiestDay.map(displayedDataset?.hourly == true ? OverviewHour.label : OverviewDay.short),
-          detail: totals.map { $0.busiestDay == nil ? "No usage yet" : "\(UsagePresentation.formatTokens($0.busiestDayTokens)) tokens" },
-          loading: displayedDataset == nil)
+          detail: pending ?? (shownPeriod == .today ? "With usage today" : "With usage in this period"), loading: loading)
+        StatTile(label: shownPeriod == .today ? "Busiest hour" : "Busiest day",
+          value: totals?.busiestDay.map(shownPeriod == .today ? OverviewHour.label : OverviewDay.short),
+          detail: pending ?? totals.map { $0.busiestDay == nil ? "No usage yet" : "\(UsagePresentation.formatTokens($0.busiestDayTokens)) tokens" },
+          loading: loading)
       }
       .uiLint(.stack)
     }
@@ -434,21 +525,30 @@ struct OverviewPage: View {
   /// marks run from the card's left edge to its right edge (the card clips the corners), while the
   /// legend and axis labels keep the card inset.
   private func chartCard<Chart: View>(
-    _ title: String, note: String? = nil, height: CGFloat?, waffle: Bool = false, bleed: Bool = false,
-    hasData: @escaping (OverviewDataset) -> Bool,
+    _ title: String, note: String? = nil, order: Int, height: CGFloat?, waffle: Bool = false, bleed: Bool = false,
+    hasData: (OverviewDataset) -> Bool, waiting: String,
     empty: String? = nil, footer: Bool = false, @ViewBuilder chart: @escaping (OverviewDataset) -> Chart
   ) -> some View {
-    let groupNote = "(by \(grouping == .account ? "account" : grouping == .model ? "model" : "project"))"
-    let dataset = displayedDataset
-    return AIMCard(title: title, note: note ?? groupNote, divider: true, bottomInset: 0) {
+    // With tokens in the period, an empty grouping is final: its own text explains it, not "still reading".
+    let phase = OverviewPhase.resolve(
+      hasData: dataset.map(hasData), revealed: revealed >= order,
+      reading: reading && (dataset?.totals.tokens ?? 0) == 0, slow: slow, failed: failed,
+      waiting: waiting, empty: empty ?? dataset?.emptyText ?? "")
+    return AIMCard(
+      title: title, note: note ?? "(by \(noun))", divider: true, bottomInset: 0,
+      accessory: { if order == 1 { updateNote } }
+    ) {
       VStack(alignment: .leading, spacing: 10) {
         // Above the legend, so a tooltip near the chart's bottom edge is not drawn under it.
-        OverviewSlot(dataset: dataset, height: height, waffle: waffle, bleed: bleed, hasData: hasData, empty: empty, chart: chart)
+        OverviewSlot(dataset: dataset, phase: phase, height: height, waffle: waffle, bleed: bleed, chart: chart)
           .zIndex(1)
         if footer {
-          if let dataset { OverviewLegend(series: dataset.series).padding(.horizontal, AIMTheme.cardInset) }
-          else { AIMSkeleton().frame(width: 180, height: OverviewLegend.height).padding(.horizontal, AIMTheme.cardInset) }
-          if period == .today {
+          Group {
+            if phase == .skeleton { AIMSkeleton().frame(width: 180, height: OverviewLegend.height) }
+            else { OverviewLegend(series: dataset?.series ?? []) }
+          }
+          .padding(.horizontal, AIMTheme.cardInset)
+          if shownPeriod == .today {
             Text("Codex account totals, Droid, and provider charts have no hourly data.")
               .aimText(.caption).foregroundStyle(.secondary).lineLimit(1)
               .help(OverviewHour.missingNote)
@@ -464,35 +564,36 @@ struct OverviewPage: View {
   }
 }
 
-/// A chart's frame: the chart when it has data, a quiet block while loading, or the reason there
-/// is nothing to draw. All three keep the same size. A nil height sizes the chart itself.
+/// A chart's frame: the chart when it has data, a skeleton for a moment, or a line of text that says
+/// why there is no chart. All three keep the same size and cross-fade in place. A nil height sizes
+/// the chart itself.
 private struct OverviewSlot<Chart: View>: View {
   let dataset: OverviewDataset?
+  let phase: OverviewPhase
   let height: CGFloat?
   var waffle = false
   /// The chart runs edge to edge; everything else (the empty block, a grid chart) keeps the card inset.
   var bleed = false
-  let hasData: (OverviewDataset) -> Bool
-  let empty: String?
   let chart: (OverviewDataset) -> Chart
 
   var body: some View {
-    Group {
-      if let dataset, hasData(dataset) {
-        chart(dataset).padding(.horizontal, bleed ? 0 : AIMTheme.cardInset)
+    ZStack {
+      if let dataset, phase == .chart {
+        chart(dataset).padding(.horizontal, bleed ? 0 : AIMTheme.cardInset).transition(.opacity)
       } else {
-        placeholder.padding(.horizontal, AIMTheme.cardInset)
+        placeholder.padding(.horizontal, AIMTheme.cardInset).transition(.opacity)
       }
     }
+    .animation(AIMMotion.fade(OverviewPhase.fade), value: phase)
     .frame(maxWidth: .infinity)
     .frame(height: height)
   }
 
   @ViewBuilder private var placeholder: some View {
     let block = ZStack {
-      if let dataset {
+      if case .note(let text) = phase {
         RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous).fill(AIMTheme.tileFill)
-        Text(empty ?? dataset.emptyText).aimText(.secondary).multilineTextAlignment(.center)
+        Text(text).aimText(.secondary).multilineTextAlignment(.center)
           .padding(.horizontal, 24)
       } else {
         AIMSkeleton()

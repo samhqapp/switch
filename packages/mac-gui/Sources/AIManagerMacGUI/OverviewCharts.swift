@@ -3,7 +3,7 @@ import SwiftUI
 
 // The four Overview charts, after uiarc.dev: a streamgraph, an activity heatmap, a ridgeline, and
 // a waffle chart. Each is a Canvas inside an Animatable view. A 0...1 clock draws it in on first
-// appear and on every period or grouping change; hovering dims the other series. The data and the
+// appear and on every period or grouping change (the heatmap only once); hovering dims the other series. The data and the
 // colors come from OverviewDataset (OverviewPage.swift).
 
 // MARK: - Motion
@@ -560,7 +560,8 @@ struct OverviewHeatmap: View {
   var body: some View {
     VStack(alignment: .trailing, spacing: Self.legendSpacing) {
       GeometryReader { proxy in
-        OverviewDrawIn(key: dataset.drawKey, duration: OverviewMotion.heatmap) { clock in
+        // The year is the same for every period and grouping, so a filter does not replay it.
+        OverviewDrawIn(key: 0, duration: OverviewMotion.heatmap) { clock in
           OverviewHeatCanvas(
             dataset: dataset, clock: clock, engaged: level == nil ? 0 : 1, level: level ?? lastLevel)
             .equatable()

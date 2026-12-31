@@ -143,6 +143,7 @@ final class AccountViewModel: ObservableObject {
     /// A year of daily usage for the Overview charts. Nil until the first load ends.
     @Published var usageHistory: UsageHistorySnapshot?
     @Published var isUsageHistoryLoading = false
+    @Published var usageHistoryRefreshFailed = false
     /// Counts loads, so a page can tell a new snapshot from the one it drew.
     @Published var usageHistoryVersion = 0
     @Published var claudeShellIntegrationOn = false
