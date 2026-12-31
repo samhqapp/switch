@@ -116,21 +116,23 @@ extension CodexUsageStatisticsCache {
         let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
         let first = ClaudeCostScanner.utcDayName(today - days + 1), last = ClaudeCostScanner.utcDayName(today)
         // Only Codex rows are priced on read, so a ledger without them never asks for prices.
-        let priced = try Self.withDatabase(at: activityDatabaseURL) {
-            try Self.scalarInt($0, "SELECT EXISTS(SELECT 1 FROM usage_day_revision WHERE provider='codex')") != 0
-        }
-        var catalog: [String: ModelRate] = [:]
-        if priced, let pricing { catalog = await pricing() }
-        var table = ModelRateTable(catalog)
+        var unasked = pricing
+        var table = ModelRateTable([:])
         let version = "1:" + AIManagerBuildInfo.version
         var result = DaySummaryRead()
         var rebuilt: [DayKey: (revision: Int64, rates: [String: [Double]], count: Int, points: [UsageHistoryPoint])] = [:]
         var rowsRead = 0
 
-        try Self.withDatabase(at: activityDatabaseURL) { db in
+        // True asks for one more pass, with prices.
+        while try Self.withDatabase(at: activityDatabaseURL, { db -> Bool in
             // One read transaction, so sums, revisions and rows all show the same ledger.
             try Self.execute(db, "BEGIN")
             defer { _ = sqlite3_exec(db, "COMMIT", nil, nil, nil) }
+            // Asked inside it, so Codex rows committed just now are never read without prices.
+            if unasked != nil,
+               try Self.scalarInt(db, "SELECT EXISTS(SELECT 1 FROM usage_day_revision WHERE provider='codex')") != 0 {
+                return true
+            }
             var fresh = Set<DayKey>(), stale: [DayKey: Int64] = [:]
             let state = try Self.prepare(db, """
                 SELECT r.provider,r.day,r.revision,s.revision,s.version,s.rates,s.points
@@ -217,6 +219,10 @@ extension CodexUsageStatisticsCache {
             for row in UsageHistory.selectHistory(UsageHistory.price(slots, table: &table)) {
                 if let quarter = row.quarter { result.slots.append(.init(quarter: quarter, point: row.point)) }
             }
+            return false
+        }) {
+            table = ModelRateTable(await unasked?() ?? [:])
+            unasked = nil
         }
         historyRowsRead += rowsRead
         summaryDaysRebuilt += rebuilt.count

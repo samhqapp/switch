@@ -141,7 +141,7 @@ struct AIManagerCLI {
                 // Stderr lines tell the window which sources are ready. Stdout stays the one JSON result.
                 let failures = try await UsageHistorySourceList.scan(
                     paths: command.paths, manager: AccountManager(paths: command.paths),
-                    scanned: { FileHandle.standardError.write(Data("scanned \($0)\n".utf8)) })
+                    scanned: { _ = try? FileHandle.standardError.write(contentsOf: Data("scanned \($0)\n".utf8)) })
                 FileHandle.standardOutput.write(try JSONEncoder().encode(failures))
                 return
             }

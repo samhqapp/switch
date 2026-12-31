@@ -40,25 +40,28 @@ final class OverviewProgressTests: XCTestCase {
             started += 1
             return await withCheckedContinuation { waiting = $0 }
         }
-        func answer(_ snapshot: UsageHistorySnapshot?) async {
+        func answer(_ snapshot: UsageHistorySnapshot?, file: StaticString = #filePath, line: UInt = #line) async {
             for _ in 0..<5_000 where waiting == nil { try? await Task.sleep(for: .milliseconds(1)) }
-            waiting?.resume(returning: snapshot)
+            guard let read = waiting else { return XCTFail("no read is waiting", file: file, line: line) }
             waiting = nil
+            read.resume(returning: snapshot)
         }
     }
 
     @MainActor func testScanNoticesShareOneReadAtATime() async {
         let slow = SlowRead()
-        var shown: [Int] = []
-        let reads = ScanReads(pause: .zero, read: { await slow.read() }) { shown.append($0.pointCount) }
-        for _ in 0..<5 { reads.notice() }
-        await slow.answer(partial(1))
-        // Four notices arrived before the first read finished, so exactly one more follows.
+        var shown = 0
+        let reads = ScanReads(pause: .zero, read: { await slow.read() }) { _ in shown += 1 }
         reads.notice()
+        for _ in 0..<1_000 where slow.started == 0 { await Task.yield() }
+        for _ in 0..<5 { reads.notice() }
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(slow.started, 1, "notices during a read start no second read beside it")
+        await slow.answer(partial(1))
         await slow.answer(partial(2))
         await reads.task?.value
-        XCTAssertLessThanOrEqual(slow.started, 2)
-        XCTAssertEqual(shown.count, slow.started)
+        XCTAssertEqual(slow.started, 2, "they share exactly one more read")
+        XCTAssertEqual(shown, 2)
     }
 
     @MainActor func testAReadThatOutlivesItsScanIsDropped() async {

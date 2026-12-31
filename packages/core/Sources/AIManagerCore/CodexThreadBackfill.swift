@@ -120,11 +120,11 @@ enum CodexThreadBackfill {
         }
     }
 
-    /// A digest of what a pass reads: the window, the thread database and its log, the saved Codex
-    /// accounts, the rollouts on disk and the revisions of the Codex ledger rows.
+    /// A digest of what a pass reads: the app version, the window, the thread database and its log, the
+    /// saved Codex accounts, the rollouts on disk and the revisions of the Codex ledger rows.
     private static func inputs(_ database: URL, accounts: [AccountRecord], rollouts: [String],
                                ledger: CodexUsageStatisticsCache, now: Date) async throws -> String {
-        var parts = [String(Int(floor(now.timeIntervalSince1970 / 86_400)))]
+        var parts = [AIManagerBuildInfo.version, String(Int(floor(now.timeIntervalSince1970 / 86_400)))]
         for path in [database.path, database.path + "-wal"] {
             var info = stat()
             parts.append(stat(path, &info) == 0
