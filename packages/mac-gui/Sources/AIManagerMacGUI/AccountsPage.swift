@@ -583,25 +583,15 @@ struct AccountMoreMenu: View {
   }
 }
 
-/// Delete confirmation shared by the Overview and the Accounts page. The message names the
-/// replacement default when the deleted account is one.
+/// All account deletion entry points use the same confirmation and delay.
 struct AccountDeletionAlert: ViewModifier {
   @ObservedObject var model: AccountViewModel
   @Binding var pending: AccountRecord?
 
   func body(content: Content) -> some View {
     content.sheet(item: $pending) { account in
-      AIMAppSheet(
-        icon: .provider(account.identity.providerID), title: "Delete \(account.identity.accountLabel)?",
-        subtitle: account.identity.providerID.guiName, actionTitle: "Delete account", tone: .danger,
-        action: {
-          pending = nil
-          Task { await model.deleteAccount(account.id) }
-        },
-        cancel: { pending = nil }
-      ) {
-        AIMSheetMessage(text: Self.message(for: account, model: model))
-      }
+      AccountDeletionConfirmation(model: model, account: account, pending: $pending)
+        .id(account.id)
     }
   }
 

@@ -4,6 +4,17 @@ import XCTest
 @testable import AIManagerMacGUI
 
 final class AccountDeletionViewModelTests: XCTestCase {
+    func testConfirmationRequiresFiveFullSecondsOnEveryPresentation() {
+        let start = ContinuousClock.now
+        let delay = AccountDeletionDelay(start: start)
+        XCTAssertEqual(delay.remaining(at: start), 5)
+        XCTAssertEqual(delay.remaining(at: start.advanced(by: .milliseconds(4999))), 1)
+        let ready = start.advanced(by: .seconds(5))
+        XCTAssertEqual(delay.remaining(at: ready), 0)
+        XCTAssertEqual(delay.remaining(at: ready.advanced(by: .seconds(1))), 0)
+        XCTAssertEqual(AccountDeletionDelay(start: ready).remaining(at: ready), 5)
+    }
+
     private final class FailingStatusRead: FileManager, @unchecked Sendable {
         var removedFile: URL?
 
