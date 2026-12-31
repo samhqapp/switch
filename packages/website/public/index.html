@@ -45,9 +45,9 @@
 </script>
 <!-- The hero wallpaper is the largest paint, but only b.css names it; preload it so it does not wait for the CSS. -->
 <link rel="preload" as="image" href="assets/wall-blossom.webp" type="image/webp" fetchpriority="high">
-<link rel="stylesheet" href="kit.css?v=compare">
-<link rel="stylesheet" href="b.css?v=compare">
-<link rel="stylesheet" href="polish.css">
+<link rel="stylesheet" href="kit.css?v=menus">
+<link rel="stylesheet" href="b.css?v=menus">
+<link rel="stylesheet" href="polish.css?v=menus">
 <link rel="stylesheet" href="sbar.css">
 <script src="kit.js?v=compare" defer></script>
 <script src="meters.js?v=compare" defer></script>
@@ -102,13 +102,13 @@
   </div>
 
   <!-- Only the sections below use these, so the hero paints without waiting for them. polish.css comes again from the cache: it must win over them. -->
-  <link rel="stylesheet" href="speed.css?v=compare">
+  <link rel="stylesheet" href="speed.css?v=menus">
   <link rel="stylesheet" href="meters.css?v=compare">
   <link rel="stylesheet" href="ring.css?v=compare">
   <link rel="stylesheet" href="mzoom.css?v=compare">
-  <link rel="stylesheet" href="polish.css">
+  <link rel="stylesheet" href="polish.css?v=menus">
   <link rel="stylesheet" href="comphead.css">
-  <link rel="stylesheet" href="reports.css">
+  <link rel="stylesheet" href="reports.css?v=menus">
   <div class="grp" data-g="features">
   <div class="sh" id="features" data-reveal><h2>Change accounts <span>and check usage limits</span></h2></div>
   <section class="bento">
@@ -256,7 +256,7 @@
 
 <div class="dmenu" role="menu" aria-label="Download options" hidden>
   <a class="dm-i" role="menuitem" tabindex="-1" data-dl href="#"><i class="dm-o"><svg aria-hidden="true"><use href="#i-apple"/></svg></i><span class="dm-t"><b>Mac</b><small>Apple silicon · macOS 14 or later</small></span></a>
-  <div class="dm-i" role="menuitem" tabindex="-1" data-copy="brew install --cask samhqapp/tap/switch" aria-label="Copy the Homebrew install command"><i class="dm-o"><svg aria-hidden="true"><use href="#i-brew"/></svg></i><span class="dm-t"><b>Homebrew</b><span class="dm-c"><code>brew install --cask samhqapp/tap/switch</code><span class="k-copy"></span></span></span></div>
+  <div class="dm-i" role="menuitem" tabindex="-1" data-copy="brew install --cask samhqapp/tap/switch" aria-label="Copy the Homebrew install command"><i class="dm-o"><svg aria-hidden="true"><use href="#i-brew"/></svg></i><span class="dm-t"><b>Homebrew</b><span class="dm-c"><code><span>brew install --cask</span> <span>samhqapp/tap/switch</span></code><span class="k-copy"></span></span></span></div>
   <div class="dm-sep" role="separator"></div>
   <a class="dm-i" role="menuitem" tabindex="-1" href="https://github.com/samhqapp/switch/releases" target="_blank" rel="noopener"><i class="dm-o"><svg aria-hidden="true"><use href="#i-gh"/></svg></i><span class="dm-t"><b>All releases</b><small>Release notes and older versions</small></span></a>
 </div>

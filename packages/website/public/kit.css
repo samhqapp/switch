@@ -110,7 +110,8 @@ h1, h2, h3, p { margin: 0; }
 :root { interpolate-size: allow-keywords; }
 details.faq::details-content { block-size: 0; overflow: hidden; transition: block-size .26s var(--ease), content-visibility .26s allow-discrete; }
 details.faq[open]::details-content { block-size: auto; }
-details.faq summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+/* The row reaches 12 px past its text, so the keyboard focus fill does not touch the letters. */
+details.faq summary { margin: 0 -12px; padding-inline: 12px; border-radius: 12px; list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 20px; }
 details.faq summary::-webkit-details-marker { display: none; }
 details.faq summary::after { content: ""; width: 10px; height: 10px; flex: none; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: translateY(-3px) rotate(45deg); transition: transform .4s var(--spring); opacity: .55; }
 details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
@@ -123,8 +124,8 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 /* Easy to hit: on a phone the space around small buttons and links takes the tap too. Nothing looks bigger. */
 .tmatrix-foot a { display: inline-block; padding: 4px 0; margin: -4px 0; }
 @media (max-width: 820px) {
-  .brand { min-height: 44px; } .foot .fcols a { padding: 11px 0; } .cmd .k-copy::after, .ghn::after, .mnb::after, .nav .dl::after { content: ""; position: absolute; inset: -4px; } .cmd .k-copy::after { inset: -7px; } .ghn, .mnb, .nav .dl { position: relative; }
-  .tmatrix-foot a { display: inline-block; padding: 11px 0; margin: -11px 0; } .kp-btn, .sw { position: relative; } .kp-btn::after { content: ""; position: absolute; inset: -10px 0; } .setrow .sw::before { content: ""; position: absolute; inset: -12px -6px; }
+  .brand { min-height: 44px; } .foot .fcols a { padding: 11px 8px; } .cmd .k-copy::after, .ghn::after, .mnb::after, .nav .dl::after { content: ""; position: absolute; inset: -4px; } .cmd .k-copy::after { inset: -7px; } .ghn, .mnb, .nav .dl { position: relative; }
+  .tmatrix-foot a { display: inline-block; padding: 11px 0; margin: -11px 0; } .kp-btn, .sw { position: relative; } .kp-btn::after { content: ""; position: absolute; inset: -10px 0; } .setrow .sw::before { content: ""; position: absolute; inset: -16px -8px; }
 }
 /* Homebrew line under a download button: one centered sentence, the command on a thin chip; a click anywhere copies. */
 .brew { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; width: fit-content; max-width: 100%; margin: 12px auto 0; color: var(--ink2); font-size: 13px; text-align: left; cursor: pointer; }
