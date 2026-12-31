@@ -327,7 +327,10 @@ private final class ArchiveDatabase {
     init(_ url: URL, flags: Int32) throws {
         // SQLite checks every path component. Resolve the already validated parent
         // (including macOS /var -> /private/var), never the database itself.
-        let file = url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: url.lastPathComponent)
+        // Foundation shortens /private/var back to /var, which fails SQLITE_OPEN_NOFOLLOW.
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else { throw ArchiveFile.systemError() }
+        defer { free(parent) }
+        let file = URL(fileURLWithPath: String(cString: parent), isDirectory: true).appending(path: url.lastPathComponent)
         guard sqlite3_open_v2(file.path, &handle, flags | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK else { throw error() }
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Int32(ConversationArchive.chunkSize * 2))
     }
