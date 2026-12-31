@@ -186,6 +186,7 @@ struct AIManagerCLI {
         case "usage":
             let code = try await LimitsCommands.usage(input, manager: manager)
             if code != 0 { exit(code) }
+        case "limits": try await LimitsCommands.limits(input, manager: manager)
         case "guard":
             let code = try await LimitsCommands.guardLimit(input, manager: manager)
             if code != 0 { exit(code) }
@@ -1343,6 +1344,8 @@ struct AIManagerCLI {
     Usage:
       switch usage [provider|account-uuid] [--json] [--force]
                                                             Limits for saved accounts (schema switch.limits.v1)
+      switch limits [provider|account-uuid] [--low <0-100>] [--watch [--exec <program>]]
+                                                            Limits for agents: JSON with rate, reset, and age
       switch use <account-uuid> [--yes] [--json]
       switch add [codex|grok-build|claude-code] [--yes] [--json]    Start isolated browser sign-in
       switch add <provider> --field key=value [--field ...] [--stdin] [--json]
@@ -2244,7 +2247,7 @@ struct CommandLineInput {
         var result: [String] = []; var skip = false
         for value in values.prefix(while: { $0 != "--" }) {
             if skip { skip = false; continue }
-            if ["--name", "--mode", "--keep-shared", "--use-imported", "--review-external", "--fingerprint", "--replacement", "--field", "--provider", "--account", "--min-remaining", "--window", "--period", "--group", "--query", "--limit", "--offset", "--role", "--item", "--destination", "--schedule", "--keep"].contains(value) { skip = true; continue }
+            if ["--name", "--mode", "--keep-shared", "--use-imported", "--review-external", "--fingerprint", "--replacement", "--field", "--provider", "--account", "--min-remaining", "--window", "--period", "--group", "--query", "--limit", "--offset", "--role", "--item", "--destination", "--schedule", "--keep", "--low", "--exec"].contains(value) { skip = true; continue }
             if value.hasPrefix("--") { continue }
             result.append(value)
         }
