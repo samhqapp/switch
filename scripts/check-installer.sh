@@ -19,11 +19,14 @@ printf 'fixture app\n' > "$work/app/Switch.app/Contents/Info.plist"
 (cd "$work/assets" && shasum -a 256 Switch-cli-*.tar.gz > checksums.txt && shasum -a 256 Switch-v3.15.2-mac-arm64.zip > checksums-v3.15.2.txt)
 cat > "$work/mock/curl" <<'SH'
 #!/bin/sh
+retry=0 retry_all=0
 while [ "$#" -gt 0 ]; do
-  case "$1" in https://*) url="$1";; -o) shift; output="$1";; esac
+  case "$1" in https://*) url="$1";; -o) shift; output="$1";; --retry) shift; retry="$1";; --retry-all-errors) retry_all=1;; esac
   shift
 done
 [ "${FAIL_DOWNLOAD:-0}" = 0 ] || exit 22
+# A dropped connection (exit 56): curl gets the file again only when it may retry every error.
+if [ "${DROP_DOWNLOAD:-0}" = 1 ] && { [ "$retry" = 0 ] || [ "$retry_all" = 0 ]; }; then exit 56; fi
 cp "$ASSETS/${url##*/}" "$output"
 if [ "${BAD_CHECKSUM:-0}" = 1 ]; then
   case "$url" in *.tar.gz) printf 'bad' >> "$output";; esac
@@ -90,6 +93,9 @@ unset FIXTURE_VERSION
 export FAIL_DOWNLOAD=1
 reject
 unset FAIL_DOWNLOAD
+export DROP_DOWNLOAD=1
+run
+unset DROP_DOWNLOAD
 rm "$HOME/.local/bin/switch"
 printf 'unrelated\n' > "$HOME/.local/bin/switch"
 reject

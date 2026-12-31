@@ -61,7 +61,8 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-download() { curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 "$1" -o "$2"; }
+# A dropped download starts again by itself: five more tries, 31 seconds of waits in all.
+download() { curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --retry 5 --retry-all-errors "$1" -o "$2"; }
 verify() {
   expected=$(awk -v name="$2" '$2 == name {print $1}' "$3")
   [ "${#expected}" -eq 64 ] && [ "$(checksum "$1")" = "$expected" ] || fail "Checksum verification failed: $2"
