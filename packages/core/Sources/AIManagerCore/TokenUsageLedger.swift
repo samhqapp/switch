@@ -445,7 +445,7 @@ extension CodexUsageStatisticsCache {
                 }
                 var old: [[String?]] = []
                 try readRows(db, saved) {
-                    old.append((0..<14).map { i in
+                    old.append((Int32(0)..<14).map { i in
                         // Numbers are compared as numbers: SQLite's text for a double drops digits.
                         sqlite3_column_type(saved, i) == SQLITE_FLOAT
                             ? String(sqlite3_column_double(saved, i)) : text(saved, column: i)
