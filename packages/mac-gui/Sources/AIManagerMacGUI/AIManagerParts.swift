@@ -686,7 +686,7 @@ struct AIMSearchField: View {
           .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
           .accessibilityHidden(true).allowsHitTesting(false)
       } else {
-        Button { text = "" } label: { Image(systemName: "xmark.circle.fill").aimFont(.body) }
+        AIMSmallButton(grow: 6) { text = "" } label: { Image(systemName: "xmark.circle.fill").aimFont(.body) }
           .buttonStyle(.plain).foregroundStyle(.secondary)
           .help("Clear search").accessibilityLabel("Clear search")
       }
@@ -997,16 +997,18 @@ struct AIMStepper: View {
         .foregroundStyle(Color.primary.opacity(enabled ? 1 : 0.3))
         .frame(width: 30, height: AIMTheme.controlHeight).contentShape(Rectangle())
     }
-    .buttonStyle(AIMSegmentFocusStyle()).focusEffectDisabled()
+    .buttonStyle(AIMSegmentFocusStyle(radius: 6)).focusEffectDisabled()
     .disabled(!enabled).help(help)
   }
 }
 
 private struct AIMSegmentFocusStyle: ButtonStyle {
+  /// The corner of the shape the tint fills: a segment's, or the stepper's own edge.
+  var radius: CGFloat = 5
   @Environment(\.isFocused) private var focused
   func makeBody(configuration: Configuration) -> some View {
     configuration.label.overlay {
-      RoundedRectangle(cornerRadius: 5).fill(focused ? AIMTheme.focusTint : Color.clear)
+      RoundedRectangle(cornerRadius: radius, style: .continuous).fill(focused ? AIMTheme.focusTint : Color.clear)
         .allowsHitTesting(false)
     }
   }

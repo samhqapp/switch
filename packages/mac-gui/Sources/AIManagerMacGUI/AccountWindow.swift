@@ -856,7 +856,7 @@ struct WarningCopyButton: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    Button {
+    AIMSmallButton(grow: 4) {
       action()
       withAnimation(reduceMotion ? nil : .easeOut(duration: AIMMotion.state)) { copied = true }
       Task {
@@ -866,14 +866,15 @@ struct WarningCopyButton: View {
       }
     } label: {
       HStack(spacing: 5) {
-        AIMIcon(name: copied ? .check : .copy)
+        // The check is smaller than the copy icon; the hidden one keeps the button's size.
+        AIMIcon(name: .copy).hidden()
+          .overlay { AIMSwapIcon(symbol: (copied ? AIMIcon.Name.check : .copy).symbol) }
         if showsTitle {
           Text(copied ? "Copied" : "Copy warnings")
         }
       }
       .aimFont(.body)
       .foregroundStyle(copied ? AIMTheme.green : AIMTheme.amber)
-      .contentShape(Rectangle())
     }
     .buttonStyle(.borderless)
     .help(label)

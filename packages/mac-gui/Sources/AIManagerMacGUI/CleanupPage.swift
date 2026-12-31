@@ -14,7 +14,8 @@ struct CleanupCheck: View {
 
   var body: some View {
     let box = RoundedRectangle(cornerRadius: 4, style: .continuous)
-    Button(action: action) {
+    // A miss would open or close the row, so the box takes half the gap to its neighbors too.
+    AIMSmallButton(grow: AIMTheme.rowSpacing / 2, action: action) {
       ZStack {
         box.fill(state == .off ? AIMTheme.controlFill : AIMTheme.checkedControlFill)
         Color.clear.aimBorder(state == .off ? AIMTheme.controlBorder : Color.clear, in: box)
@@ -24,7 +25,6 @@ struct CleanupCheck: View {
         }
       }
       .frame(width: 16, height: 16)
-      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .opacity(disabled ? 0.45 : 1)
@@ -53,7 +53,7 @@ struct CleanupRowBox<Content: View>: View {
       .padding(.vertical, 4)
       .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
       .background {
-        RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: AIMTheme.rowFillRadius, style: .continuous)
           .fill(AIMTheme.rowHover).opacity(hovering ? 1 : 0)
           .padding(.horizontal, cleanupHoverInset).padding(.vertical, AIMTheme.highlightInset)
           .animation(AIMMotion.fade(AIMMotion.hover), value: hovering)
@@ -376,6 +376,8 @@ struct CleanupPage: View {
         }
       }
     }
+    // The rows come out from under the row above as the block grows; they never cover the next one.
+    .clipped()
   }
 
   private func projectRows(_ category: CleanupGroup, _ items: [CleanupEntry]) -> some View {
@@ -386,22 +388,25 @@ struct CleanupPage: View {
       ForEach(groups, id: \.path) { group in
         let id = "\(category.id)/\(group.path)"
         let open = expanded.contains(id)
-        CleanupRowBox(indent: 28) {
-          disclosure(open: open) { toggleExpanded(id) }
-          CleanupCheck(state: state(of: group.items), label: projectName(group.path)) { toggle(group.items) }
-          Text(projectName(group.path)).aimText(.body).lineLimit(1).truncationMode(.middle)
-            .help(group.path.isEmpty ? "No project folder" : "\(projectName(group.path))\n\(group.path)")
-          if !group.path.isEmpty {
-            Text((group.path as NSString).abbreviatingWithTildeInPath).aimText(.secondary, monospaced: true)
-              .lineLimit(1).truncationMode(.head)
-              .help((group.path as NSString).abbreviatingWithTildeInPath)
+        VStack(spacing: 0) {
+          CleanupRowBox(indent: 28) {
+            disclosure(open: open) { toggleExpanded(id) }
+            CleanupCheck(state: state(of: group.items), label: projectName(group.path)) { toggle(group.items) }
+            Text(projectName(group.path)).aimText(.body).lineLimit(1).truncationMode(.middle)
+              .help(group.path.isEmpty ? "No project folder" : "\(projectName(group.path))\n\(group.path)")
+            if !group.path.isEmpty {
+              Text((group.path as NSString).abbreviatingWithTildeInPath).aimText(.secondary, monospaced: true)
+                .lineLimit(1).truncationMode(.head)
+                .help((group.path as NSString).abbreviatingWithTildeInPath)
+            }
+            Spacer(minLength: AIMTheme.rowSpacing)
+            countColumn(group.items.count)
+            sizeColumn(group.items.reduce(0) { $0 + $1.bytes })
           }
-          Spacer(minLength: AIMTheme.rowSpacing)
-          countColumn(group.items.count)
-          sizeColumn(group.items.reduce(0) { $0 + $1.bytes })
+          .onTapGesture { toggleExpanded(id) }
+          if open { itemRows(group.items, indent: 56, key: id) }
         }
-        .onTapGesture { toggleExpanded(id) }
-        if open { itemRows(group.items, indent: 56, key: id) }
+        .clipped()
       }
     }
     .transition(.opacity)
@@ -432,7 +437,7 @@ struct CleanupPage: View {
   }
 
   private func disclosure(open: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
+    AIMSmallButton(grow: AIMTheme.rowSpacing / 2, action: action) {
       AIMIcon(name: .chevron).aimFont(.secondary).foregroundStyle(.secondary)
         .rotationEffect(.degrees(open ? 90 : 0))
         .animation(reduceMotion ? nil : AIMMotion.fade(AIMMotion.slide), value: open)
@@ -501,7 +506,9 @@ struct CleanupPage: View {
           .help(MaintenanceStore.size(review.bytes))
       }
       if !review.plans.isEmpty {
-        Button { withAnimation(AIMMotion.move(reduceMotion: reduceMotion)) { showReviewItems.toggle() } } label: {
+        AIMSmallButton(grow: 6) {
+          withAnimation(AIMMotion.move(reduceMotion: reduceMotion)) { showReviewItems.toggle() }
+        } label: {
           HStack(spacing: 6) {
             AIMIcon(name: .chevron).aimFont(.secondary).rotationEffect(.degrees(showReviewItems ? 90 : 0))
             Text(showReviewItems ? "Hide the exact items" : "Show the exact \(review.itemCount.grouped) items")

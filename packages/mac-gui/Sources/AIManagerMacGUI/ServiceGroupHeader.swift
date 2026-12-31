@@ -10,7 +10,6 @@ struct ServiceGroupHeader: View, Equatable {
   var canReorder = true
   @State private var hovered = false
   @FocusState private var eyeFocused: Bool
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(ServiceReorderState.self) private var reorder: ServiceReorderState?
 
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -36,9 +35,8 @@ struct ServiceGroupHeader: View, Equatable {
       Button {
         MenuBarServicePreferences.toggleVisibility(provider)
       } label: {
-        Image(systemName: showsInTray ? "eye" : "eye.slash")
+        AIMSwapIcon(symbol: showsInTray ? "eye" : "eye.slash")
           .aimText(.secondary)
-          .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
           .frame(width: 24, height: 24)
           .contentShape(Rectangle())
       }
@@ -87,21 +85,18 @@ struct AccountTrayEye: View {
   let hovered: Bool
   var hoverFade = Animation.easeOut(duration: 0.18)
   @FocusState private var focused: Bool
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   static let size: CGFloat = 18
 
   var body: some View {
     let help = showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar"
-    Button {
+    AIMSmallButton(grow: 3) {
       MenuBarServicePreferences.toggleAccountVisibility(accountID)
     } label: {
-      Image(systemName: showsInTray ? "eye" : "eye.slash")
+      AIMSwapIcon(symbol: showsInTray ? "eye" : "eye.slash")
         .aimText(.secondary)
         .imageScale(.small)
-        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
         .frame(width: Self.size, height: Self.size)
-        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .focused($focused)
@@ -212,7 +207,11 @@ private struct ServiceInteractionFrame: NSViewRepresentable {
 
   func offset(_ provider: ProviderID) -> CGFloat {
     guard source == provider, let start = originalFrames[provider], let current = frames[provider] else { return 0 }
-    return start.minY + translation - current.minY
+    // Past the first or last place there is nowhere to drop, so the group stretches a little and springs back.
+    let frames = originalOrder.compactMap { originalFrames[$0] }
+    let top = frames.map(\.minY).min() ?? start.minY
+    let bottom = max((frames.map(\.maxY).max() ?? start.maxY) - start.height, top)
+    return AIMMotion.rubberBand(start.minY + translation, in: top...bottom) - current.minY
   }
 
   func end(reduceMotion: Bool, defaults: UserDefaults = .standard) {

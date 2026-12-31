@@ -114,7 +114,7 @@ struct SavedChatsCard: View {
       .padding(.horizontal, AIMTheme.cardInset)
       .frame(height: AIMTheme.titleRowHeight)
       .background {
-        RoundedRectangle(cornerRadius: AIMTheme.tileRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: AIMTheme.rowFillRadius, style: .continuous)
           .fill(AIMTheme.rowHover).opacity(hovering ? 1 : 0)
           .padding(6)
           .animation(AIMMotion.fade(AIMMotion.hover), value: hovering)

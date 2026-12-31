@@ -1301,6 +1301,37 @@ enum ServiceInteractionCheck {
         if NSApp.isActive { break }
       }
     }
+    failures += await hitAreaFailures()
+    return failures
+  }
+
+  /// `AIMSmallButton` makes a 16 pt icon clickable a few points outside its drawing, and no further.
+  private static func hitAreaFailures() async -> [String] {
+    var clicks = 0, failures: [String] = []
+    // The icon spans 42 to 58 of a 100 pt wide window; with 4 pt more it takes clicks from 38 to 62.
+    for (grow, x, wanted) in [(CGFloat(0), CGFloat(50), 1), (0, 60, 0), (4, 60, 1), (4, 40, 1), (4, 65, 0)] {
+      clicks = 0
+      let button = AIMSmallButton(grow: grow) { clicks += 1 } label: { Color.red.frame(width: 16, height: 16) }
+        .buttonStyle(.plain)
+      let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+        styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.alphaValue = 0
+      window.ignoresMouseEvents = true
+      window.contentViewController = NSHostingController(rootView: button.frame(width: 100, height: 100))
+      window.setContentSize(NSSize(width: 100, height: 100))
+      HiddenHarness.orderIn(window)
+      defer { window.close() }
+      try? await Task.sleep(for: .milliseconds(200))
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 50), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+          eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { continue }
+        window.sendEvent(event)
+      }
+      try? await Task.sleep(for: .milliseconds(100))
+      if clicks != wanted { failures.append("hit area \(grow) pt, click at \(x): \(clicks) clicks, wanted \(wanted)") }
+    }
     return failures
   }
 

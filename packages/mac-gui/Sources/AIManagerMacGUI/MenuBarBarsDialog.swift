@@ -173,7 +173,7 @@ struct MenuBarBarsSheet: View {
                    toggle: @escaping () -> Void) -> some View {
     let help = disabled ?? "\(shown ? "Hide" : "Show") \(title) \(view)"
     return Button(action: toggle) {
-      Image(systemName: shown ? "eye" : "eye.slash")
+      AIMSwapIcon(symbol: shown ? "eye" : "eye.slash")
         .foregroundStyle(shown ? Color.accentColor : P.secondaryInk)
         .frame(width: 24, height: 24)
         .contentShape(Rectangle())

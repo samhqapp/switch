@@ -582,12 +582,12 @@ private struct MenuBarReminderDismiss: View {
 
   var body: some View {
     let shown = hover.hoveredID == account.id
-    Button { MenuBarReminder.hide(account) } label: {
+    // A miss would open or close the row.
+    AIMSmallButton(grow: 4) { MenuBarReminder.hide(account) } label: {
       Image(systemName: "xmark").aimFont(.help).fontWeight(.bold).imageScale(.small)
         .foregroundStyle(MenuBarPresentation.quietInk)
         .frame(width: 16, height: 16)
         .background(Circle().fill(Color.primary.opacity(0.08)))
-        .contentShape(Circle())
     }
     .buttonStyle(.plain).focusEffectDisabled()
     .opacity(shown ? 1 : 0).allowsHitTesting(shown)
@@ -801,7 +801,7 @@ struct MenuBarRow: View, Equatable {
     } else {
       HStack(spacing: 6) {
         if let error {
-          Button { store.copy(error) } label: {
+          AIMSmallButton(grow: 3) { store.copy(error) } label: {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
           }
           .buttonStyle(.plain)

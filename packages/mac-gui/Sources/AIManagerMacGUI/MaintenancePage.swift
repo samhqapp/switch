@@ -124,7 +124,7 @@ struct MaintenanceSourcePanel: View {
         TextField("Search sources", text: $query).textFieldStyle(.plain).focused($focused)
           .accessibilityLabel("Search sources")
         if !query.isEmpty {
-          Button { query = "" } label: { Image(systemName: "xmark.circle.fill").aimFont(.body) }
+          AIMSmallButton(grow: 6) { query = "" } label: { Image(systemName: "xmark.circle.fill").aimFont(.body) }
             .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Clear search")
         }
       }
