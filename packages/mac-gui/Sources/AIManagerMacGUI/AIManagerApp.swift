@@ -84,13 +84,17 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         MenuBarChanges.publisher(status: model.$status, providers: model.$providerUsage, price: model.$apiPrice)
             .sink { [weak self] in self?.updateMenuBar() }
             .store(in: &modelObservers)
-        Publishers.CombineLatest3(
-            model.$providerUsage.map { $0.values.contains(where: \.isRefreshing) },
-            model.$usageRefreshAccountID.map { $0 != nil },
+        Publishers.CombineLatest(
+            model.$providerUsage.map { usage in Set(usage.filter { $0.value.isRefreshing }.keys) },
             model.$isRefreshingDroidConversations)
-            .map { $0 || $1 || $2 }
-            .removeDuplicates()
-            .sink { [weak self] in self?.statusItemController?.setBusy($0) }
+            .removeDuplicates { $0 == $1 }
+            .sink { [weak self] refreshing, movingDroidChats in
+                guard let self else { return }
+                var providers = Set(self.model.status?.accounts.filter { refreshing.contains($0.id) }
+                    .map(\.identity.providerID) ?? [])
+                if movingDroidChats { providers.insert(.droid) }
+                self.statusItemController?.setBusy(providers)
+            }
             .store(in: &modelObservers)
         scheduleUsage()
         let menuController = AIManagerMenuController(
