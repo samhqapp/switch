@@ -120,6 +120,7 @@ enum AIManagerBrand {
     "doubao": .full("full-doubao", bg: 0xCAE4FF, glyph: "doubao-mono"),
     "exa": .full("full-exa", bg: 0x1F40ED, glyph: "exa-mono"),
     "fireworks": .full("full-fireworks", bg: 0xF2F2F2, glyph: "fireworks-mono"),
+    "nexus": .full("full-fireworks", bg: 0xF2F2F2, glyph: "fireworks-mono"),
     "nous": .full("full-nous", bg: 0xFFFFFF, glyph: "nousresearch"),
     "mimo": .full("full-mimo", bg: 0x000000, glyph: "xiaomimimo"),
     "devin": .full("full-devin", bg: 0x0E1015, glyph: "devin"),
