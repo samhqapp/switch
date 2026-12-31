@@ -364,20 +364,27 @@ extension AccountManager {
         if !points.isEmpty { try await cache.retainHistoryPoints(points) }
     }
 
+    /// The app's last good usage of each account (`provider-usage-cache.json`); empty when there is none.
+    public static func savedProviderUsage(in applicationSupport: URL) throws -> [UUID: ProviderUsage] {
+        struct SavedUsage: Decodable { let usage: [String: ProviderUsage] }
+        let file = applicationSupport.appending(path: "provider-usage-cache.json")
+        guard CoreSupport.entryExists(file) else { return [:] }
+        let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size <= 32_000_000 else {
+            throw AIManagerError.invalidSource("Saved usage is not a bounded regular file.")
+        }
+        let saved = try JSONDecoder().decode(SavedUsage.self, from: Data(contentsOf: file))
+        return Dictionary(saved.usage.compactMap { key, usage in UUID(uuidString: key).map { ($0, usage) } }) { first, _ in
+            first
+        }
+    }
+
     private func retainLegacyProviderUsage(_ accounts: [AccountRecord]) async throws {
-        struct LegacyUsageCache: Decodable { let usage: [String: ProviderUsage] }
-        let legacy = paths.applicationSupport.appending(path: "provider-usage-cache.json")
-        if CoreSupport.entryExists(legacy) {
-            let values = try legacy.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  let size = values.fileSize, size <= 32_000_000 else {
-                throw AIManagerError.invalidSource("Saved usage is not a bounded regular file.")
-            }
-            let old = try JSONDecoder().decode(LegacyUsageCache.self, from: Data(contentsOf: legacy))
-            for account in accounts {
-                if let usage = old.usage[account.id.uuidString] ?? old.usage[account.id.uuidString.lowercased()] {
-                    try await retainProviderUsage(accountID: account.id, usage: usage)
-                }
+        let saved = try Self.savedProviderUsage(in: paths.applicationSupport)
+        for account in accounts {
+            if let usage = saved[account.id] {
+                try await retainProviderUsage(accountID: account.id, usage: usage)
             }
         }
     }

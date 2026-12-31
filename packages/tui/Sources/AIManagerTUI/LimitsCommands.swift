@@ -169,18 +169,7 @@ enum LimitsCommands {
             throw CLIError.exit(2, "Use at most one provider ID or account UUID.")
         }
         let status = try await manager.status()
-        var accounts = status.accounts
-        if let target = input.positional.first {
-            if let id = UUID(uuidString: target) {
-                accounts = accounts.filter { $0.id == id }
-                guard !accounts.isEmpty else { throw CLIError.exit(2, "No saved account has the ID \(target).") }
-            } else {
-                guard AccountManager.providerCatalog.contains(where: { $0.id.rawValue == target }) else {
-                    throw CLIError.exit(2, "Unknown provider '\(target)'. Run switch providers.")
-                }
-                accounts = accounts.filter { $0.identity.providerID.rawValue == target }
-            }
-        }
+        let accounts = try selected(status.accounts, target: input.positional.first)
 
         let cache = codexCache(input.paths)
         let force = input.values.contains("--force")
@@ -216,6 +205,20 @@ enum LimitsCommands {
             print(plain.joined(separator: "\n\n"))
         }
         return !accounts.isEmpty && fetched.isEmpty ? 4 : 0
+    }
+
+    /// All saved accounts, or those of one provider ID or account UUID.
+    static func selected(_ accounts: [AccountRecord], target: String?) throws -> [AccountRecord] {
+        guard let target else { return accounts }
+        if let id = UUID(uuidString: target) {
+            let match = accounts.filter { $0.id == id }
+            guard !match.isEmpty else { throw CLIError.exit(2, "No saved account has the ID \(target).") }
+            return match
+        }
+        guard AccountManager.providerCatalog.contains(where: { $0.id.rawValue == target }) else {
+            throw CLIError.exit(2, "Unknown provider '\(target)'. Run switch providers.")
+        }
+        return accounts.filter { $0.identity.providerID.rawValue == target }
     }
 
     // MARK: history
@@ -508,13 +511,13 @@ enum LimitsCommands {
 
     // MARK: helpers
 
-    private static func rejectUnknownFlags(_ input: CommandLineInput, allowed: Set<String>, code: Int32) throws {
+    static func rejectUnknownFlags(_ input: CommandLineInput, allowed: Set<String>, code: Int32) throws {
         for value in input.values where value.hasPrefix("--") && !allowed.contains(value) {
             throw CLIError.exit(code, "Unknown option '\(value)'. Run switch help.")
         }
     }
 
-    private static func codexCache(_ paths: ManagerPaths) -> CodexUsageStatisticsCache? {
+    static func codexCache(_ paths: ManagerPaths) -> CodexUsageStatisticsCache? {
         try? CodexUsageStatisticsCache(
             databaseURL: paths.applicationSupport.appending(path: "cache/account-usage.sqlite"),
             activityDatabaseURL: paths.applicationSupport.appending(path: "activity/daily.sqlite"))
@@ -533,7 +536,10 @@ enum LimitsCommands {
             return usage
         }
         let result = await manager.checkAccount(accountID: account.id)
-        guard let snapshot = result.usage else { throw CLIError.message(result.verification.detail) }
+        guard let snapshot = result.usage else {
+            if result.verification.state == .needsSignIn { throw ProviderError.unauthorized(result.verification.detail) }
+            throw CLIError.message(result.verification.detail)
+        }
         try? await cache?.upsertSuccess(accountID: account.id, snapshot: snapshot)
         guard let usage = codexUsage(snapshot, account: account) else {
             throw CLIError.message("Codex returned no limits for this account.")
