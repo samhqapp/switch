@@ -212,7 +212,7 @@ public struct UsageHistorySnapshot: Sendable, Codable {
     /// Usage per 15-minute slot since the start of yesterday (UTC), for `.today`.
     public let slots: [UsageSlotPoint]
     private var charts: [UsageSummary]?
-    private var originalCount: Int?
+    var originalCount: Int?
     public var pointCount: Int { originalCount ?? points.count }
 
     /// Keep local-hour bucketing in the app, but leave the year's individual ledger rows in the helper.
@@ -514,6 +514,21 @@ public actor UsageHistory {
         return UsageHistorySnapshot(points: points, today: today, unavailableSources: unavailable, slots: slots)
     }
 
+    /// What `snapshot(ingest: false).forOverview()` returns, rebuilding only the days whose ledger
+    /// rows, app version or prices changed since they were last saved.
+    public func overviewSnapshot(now: Date = Date()) async -> UsageHistorySnapshot {
+        let sources = self.sources
+        let today = ClaudeCostScanner.utcDayName(Int((now.timeIntervalSince1970 / 86_400).rounded(.down)))
+        if let ledger = sources.ledger,
+           let read = try? await ledger.daySummaries(days: Self.windowDays, now: now, pricing: sources.pricing) {
+            var snapshot = UsageHistorySnapshot(points: read.points, today: today, slots: read.slots)
+            snapshot.originalCount = read.count
+            return snapshot.forOverview()
+        }
+        // Saved sums that cannot be read must not hide history the ledger can still give.
+        return await snapshot(now: now, ingest: false).forOverview()
+    }
+
     /// One point per UTC day of the last `days`, for the account activity cards. A provider with local
     /// logs gets `sharedAccount(provider)` points over every account, counted like the Overview's day
     /// totals; any other provider gets each account's own reports. Reads the ledger only; run it off the main actor.
@@ -630,7 +645,11 @@ public actor UsageHistory {
         var table: ModelRateTable
         if let shared { table = shared } else { table = ModelRateTable(await pricing?() ?? [:]) }
         defer { shared = table }
-        return rows.map { original in
+        return price(rows, table: &table)
+    }
+
+    static func price(_ rows: [StoredTokenUsage], table: inout ModelRateTable) -> [StoredTokenUsage] {
+        rows.map { original in
             var row = original
             if let billed = row.billed {
                 row.point.costUSD = Self.codexCost(
@@ -646,16 +665,17 @@ public actor UsageHistory {
     /// models the LiteLLM catalog lacks.
     private static func codexCost(model: String?, input: Double, cached: Double, output: Double,
                                   table: inout ModelRateTable) -> Double? {
-        guard let model, input + cached + output > 0 else { return nil }
-        let rates: (input: Double, cached: Double, output: Double)
+        guard let model, input + cached + output > 0, let rates = codexRate(model, table: &table) else { return nil }
+        return (input * rates[0] + cached * rates[1] + output * rates[2]) / 1_000_000
+    }
+
+    /// Per-million input, cached input and output rates of a Codex model.
+    static func codexRate(_ model: String, table: inout ModelRateTable) -> [Double]? {
         if let rate = table.resolve(model) {
-            rates = (rate.inputPerMillion, rate.cacheReadPerMillion, rate.outputPerMillion)
-        } else if let list = CodexRequestPricing.listPrice(model) {
-            rates = (list.inputPerMillion, list.cachedInputPerMillion ?? list.inputPerMillion, list.outputPerMillion)
-        } else {
-            return nil
+            return [rate.inputPerMillion, rate.cacheReadPerMillion, rate.outputPerMillion]
         }
-        return (input * rates.input + cached * rates.cached + output * rates.output) / 1_000_000
+        guard let list = CodexRequestPricing.listPrice(model) else { return nil }
+        return [list.inputPerMillion, list.cachedInputPerMillion ?? list.inputPerMillion, list.outputPerMillion]
     }
 
     // MARK: Sessions of one day

@@ -42,6 +42,188 @@ final class HistoryCacheTests: XCTestCase {
         snapshot.summary(period: .year, grouping: .model).totals.tokens
     }
 
+    // MARK: Saved day sums
+
+    private let accountA = "aaaaaaaa-0000-0000-0000-000000000001"
+    private let accountB = "bbbbbbbb-0000-0000-0000-000000000002"
+    private let rates = ["gpt-5.1-codex": ModelRate(input: 1, output: 10, cacheRead: 0.1)]
+
+    /// Every lane and overlap rule: shared and account rows, API reports beside transcripts, charts,
+    /// old whole-project rows, unknown counters, copied events across days, and today's quarters.
+    private func seed(_ store: CodexUsageStatisticsCache) async throws {
+        let quarter = Int64(now.timeIntervalSince1970 / 900) - 2
+        func save(_ provider: String, _ source: String, _ account: String?, _ rows: [TokenUsageRow]) async throws {
+            let saved = try await store.replaceTokenUsage(
+                provider: provider, accountID: account, source: source, rows: rows,
+                cursor: .init(size: 1, modified: now, offset: 0), replacing: nil, observedAt: now)
+            XCTAssertTrue(saved)
+        }
+        for age in [0, 1, 6, 20, 45, 200, 364, 400] {
+            let full = TokenUsageCounts(input: 10, output: 5, cacheRead: 3, cacheWrite: 2, total: 20)
+            try await save("claude-code", "c-shared-\(age)", nil, [
+                .init(day: day(age), model: "claude-x", project: "/Projects/alpha", counts: full, costUSD: 0.1),
+                .init(day: day(age), model: "claude-x", project: "/Projects/alpha", counts: full, costUSD: 0.2,
+                      eventID: "second"),
+                .init(day: day(age), model: "claude-y", project: "/Projects/beta", counts: .init(total: 7),
+                      coverage: "partial-utc"),
+                .init(day: day(age), model: "claude-z", project: "/Projects/beta", counts: .init(total: 0)),
+            ])
+            try await save("claude-code", "c-own-\(age)", accountA, [
+                .init(day: day(age), model: "claude-x", project: "/Projects/alpha",
+                      counts: .init(input: 4, output: 1, total: 5))])
+            try await save("pi", "a-\(age)", nil, [
+                .init(day: day(age), model: "m1", project: "/Projects/beta", counts: .init(total: 30),
+                      eventID: "copied-\(age)")])
+            try await save("pi", "b-\(age)", nil, [
+                .init(day: day(age + 1), model: "m1", project: "/Projects/beta", counts: .init(total: 30),
+                      eventID: "copied-\(age)")])
+            var activity = CodexTranscriptActivity(
+                threadID: "t\(age)", project: "/Projects/alpha", firstEvent: "\(day(age))T01:00:00Z:100",
+                eventCount: 1, totalTokens: 100, days: [day(age): 100], complete: true)
+            activity.models[day(age) + "\u{1F}gpt-5.1-codex"] = .init(tokens: 90, input: 70, cached: 40, output: 20)
+            if age == 0 { activity.quarters["\(quarter)\u{1F}gpt-5.1-codex"] = .init(tokens: 9, input: 7, cached: 4, output: 2) }
+            _ = try await store.recordTranscriptActivity(activity, fallbackID: "t\(age)")
+        }
+        try await store.upsertTokenUsage(provider: "codex", accountID: UUID(uuidString: accountA), rows: [
+            .init(day: day(1), counts: .init(total: 40), coverage: "provider-day"),
+            .init(day: day(6), counts: .init(total: 500), coverage: "provider-day")], observedAt: now)
+        try await store.upsertTokenUsage(provider: "codex", accountID: UUID(uuidString: accountB), rows: [
+            .init(day: day(20), model: "gpt-5.1-codex", counts: .init(total: 80), costUSD: 2,
+                  coverage: "provider-day")], observedAt: now)
+        try await store.retainHistoryPoints([
+            .scan(.init(day: day(6), service: "openrouter", accountID: accountB, tokens: 0, costUSD: 1.5), observedAt: now),
+            .scan(.init(day: day(6), service: "openrouter", accountID: accountB, tokens: 12), observedAt: now),
+            .scan(.init(day: day(1), service: "claude-code", accountID: nil, model: "claude-x",
+                        project: "/Projects/alpha", tokens: 90, costUSD: 3), observedAt: now),
+        ])
+    }
+
+    private func history(_ store: CodexUsageStatisticsCache, _ rates: [String: ModelRate]? = nil) -> UsageHistory {
+        let table = rates ?? self.rates
+        return UsageHistory(sources: .init(ledger: store, pricing: { table }))
+    }
+
+    /// Every period and grouping of both reads, with costs equal to nine decimal places.
+    private func assertMatchesFullRebuild(_ history: UsageHistory, _ label: String,
+                                          file: StaticString = #filePath, line: UInt = #line) async throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let saved = await history.overviewSnapshot(now: now)
+        let full = await history.snapshot(now: now, ingest: false).forOverview()
+        XCTAssertEqual(saved.unavailableSources, [], label, file: file, line: line)
+        XCTAssertEqual(saved.pointCount, full.pointCount, label, file: file, line: line)
+        XCTAssertGreaterThan(saved.pointCount, 0, label, file: file, line: line)
+        for period in UsagePeriod.allCases {
+            for grouping in UsageGrouping.allCases {
+                func text(_ snapshot: UsageHistorySnapshot) throws -> String {
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+                    let data = try encoder.encode(snapshot.summary(period: period, grouping: grouping,
+                                                                   now: now, calendar: utc))
+                    var object = try JSONSerialization.jsonObject(with: data)
+                    func rounded(_ value: Any) -> Any {
+                        if let object = value as? [String: Any] { return object.mapValues(rounded) }
+                        if let list = value as? [Any] { return list.map(rounded) }
+                        if let number = value as? Double { return (number * 1e9).rounded() / 1e9 }
+                        return value
+                    }
+                    object = rounded(object)
+                    return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+                                  as: UTF8.self)
+                }
+                XCTAssertEqual(try text(saved), try text(full), "\(label): \(period) by \(grouping)",
+                               file: file, line: line)
+            }
+        }
+    }
+
+    func testSavedDaySumsEqualAFullRebuild() async throws {
+        let store = try ledger()
+        try await seed(store)
+        let history = history(store)
+        try await assertMatchesFullRebuild(history, "first read")
+        let built = await store.summaryDaysRebuilt
+        XCTAssertGreaterThan(built, 0)
+
+        _ = await history.overviewSnapshot(now: now)
+        let again = await store.summaryDaysRebuilt
+        XCTAssertEqual(again, built, "an unchanged second read rebuilds no day")
+        let rows = await store.historyRowsRead
+        _ = await history.overviewSnapshot(now: now)
+        let slotRows = await store.historyRowsRead
+        XCTAssertEqual(slotRows - rows, 1, "only today's quarter row is read")
+
+        // A new helper process reads the same saved sums.
+        let restarted = try ledger()
+        try await assertMatchesFullRebuild(self.history(restarted), "after restart")
+        let fresh = await restarted.summaryDaysRebuilt
+        XCTAssertEqual(fresh, 0)
+    }
+
+    func testOnlyChangedDaysAreRebuilt() async throws {
+        let store = try ledger()
+        try await seed(store)
+        let history = history(store)
+        _ = await history.overviewSnapshot(now: now)
+
+        func rebuilt(_ label: String, after change: () async throws -> Void) async throws -> Int {
+            let before = await store.summaryDaysRebuilt
+            try await change()
+            try await assertMatchesFullRebuild(history, label)
+            return await store.summaryDaysRebuilt - before
+        }
+
+        let added = try await rebuilt("insert") { try await put(store, "new", 5, age: 2) }
+        XCTAssertEqual(added, 1)
+        let updated = try await rebuilt("replaced source") { try await put(store, "new", 6, age: 2) }
+        XCTAssertEqual(updated, 1)
+        let removed = try await rebuilt("removed source") { try await put(store, "new", 0, age: 2) }
+        XCTAssertEqual(removed, 1)
+        // Removing the winning copy makes the copy on the next day count.
+        let copy = try await rebuilt("removed copy") { try await put(store, "a-20", 0, age: 20) }
+        XCTAssertEqual(copy, 2)
+        let moved = try await rebuilt("new owner") {
+            try await store.assignTokenSources(provider: "claude-code", ["c-shared-45": accountB])
+        }
+        XCTAssertEqual(moved, 1)
+        let same = try await rebuilt("identical report and chart") {
+            try await store.upsertTokenUsage(provider: "codex", accountID: UUID(uuidString: accountA), rows: [
+                .init(day: day(1), counts: .init(total: 40), coverage: "provider-day")],
+                observedAt: now.addingTimeInterval(60))
+            try await store.retainHistoryPoints([
+                .scan(.init(day: day(6), service: "openrouter", accountID: accountB, tokens: 12), observedAt: now)])
+        }
+        XCTAssertEqual(same, 0)
+        let slots = try await rebuilt("expired quarters") { try await store.pruneTokenSlots(before: .max) }
+        XCTAssertEqual(slots, 0)
+    }
+
+    func testNewPricesRebuildTheDaysTheyPrice() async throws {
+        let store = try ledger()
+        try await seed(store)
+        _ = await history(store).overviewSnapshot(now: now)
+        let before = await store.summaryDaysRebuilt
+        let dearer = history(store, ["gpt-5.1-codex": ModelRate(input: 2, output: 20, cacheRead: 0.2)])
+        try await assertMatchesFullRebuild(dearer, "new prices")
+        let rebuilt = await store.summaryDaysRebuilt - before
+        XCTAssertEqual(rebuilt, 7, "the seven Codex days with a model inside the year")
+    }
+
+    func testAMovingWindowDropsOldDays() async throws {
+        let store = try ledger()
+        try await seed(store)
+        let history = history(store)
+        _ = await history.overviewSnapshot(now: now)
+        let later = now.addingTimeInterval(10 * 86_400)
+        let saved = await history.overviewSnapshot(now: later)
+        let full = await history.snapshot(now: later, ingest: false).forOverview()
+        XCTAssertEqual(saved.pointCount, full.pointCount)
+        for period in [UsagePeriod.week, .month, .year] {
+            XCTAssertEqual(saved.summary(period: period, grouping: .model).totals.tokens,
+                           full.summary(period: period, grouping: .model).totals.tokens)
+        }
+    }
+
     // MARK: First display and completion
 
     func testASlowProviderDoesNotHoldBackTheFirstDisplay() async throws {

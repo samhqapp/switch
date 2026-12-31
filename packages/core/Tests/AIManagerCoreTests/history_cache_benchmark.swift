@@ -100,7 +100,7 @@ final class HistoryCacheBenchmark: XCTestCase {
     }
 
     private func overview(_ history: UsageHistory) async throws -> Int {
-        try JSONEncoder().encode(await history.snapshot(now: now, ingest: false).forOverview()).count
+        try JSONEncoder().encode(await history.overviewSnapshot(now: now)).count
     }
 
     /// One appended line, then a freshly started helper scans 2,000 logs of 100 records.
