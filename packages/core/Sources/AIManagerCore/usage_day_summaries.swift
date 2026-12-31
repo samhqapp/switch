@@ -78,6 +78,23 @@ extension CodexUsageStatisticsCache {
         }
     }
 
+    /// Changes when any day row of the provider is added, changed or removed.
+    func revisions(provider: String) throws -> String {
+        guard let activityDatabaseURL else { return "" }
+        return try Self.withDatabase(at: activityDatabaseURL) { db in
+            let q = try Self.prepare(db, "SELECT count(*), total(revision) FROM usage_day_revision WHERE provider=?")
+            defer { sqlite3_finalize(q) }
+            Self.bind(provider, to: q, at: 1)
+            var result = ""
+            try Self.readRows(db, q) { result = "\(sqlite3_column_int64(q, 0)):\(sqlite3_column_int64(q, 1))" }
+            return result
+        }
+    }
+
+    func noteBackfillPass() {
+        backfillPasses += 1
+    }
+
     /// The Overview's points for `days` UTC days ending today, plus quarter slots since yesterday.
     /// Unchanged days come from their saved sums; the others are rebuilt from ledger rows and saved.
     func daySummaries(days: Int, now: Date, pricing: ClaudeCostScanner.Pricing?) async throws -> DaySummaryRead {

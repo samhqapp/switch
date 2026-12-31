@@ -224,6 +224,78 @@ final class HistoryCacheTests: XCTestCase {
         }
     }
 
+    // MARK: Source checks
+
+    private func codexPaths(_ home: URL) -> ManagerPaths {
+        ManagerPaths(applicationSupport: root, defaultHome: home, sharedRoot: home,
+                     orcaAccountsRoot: root.appending(path: "orca"), isolationRoot: root)
+    }
+
+    private func rollout(_ id: String, total: Int) -> Data {
+        Data("""
+            {"type":"session_meta","payload":{"id":"\(id)","cwd":"/Projects/alpha"}}
+            {"timestamp":"\(day(1))T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1}}}}
+            {"timestamp":"\(day(1))T11:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":\(total)}}}}
+
+            """.utf8)
+    }
+
+    func testAQuietCodexScanSkipsTheThreadBackfill() async throws {
+        let store = try ledger()
+        let home = root.appending(path: "codex")
+        try FileManager.default.createDirectory(at: home.appending(path: "sessions"), withIntermediateDirectories: true)
+        let file = home.appending(path: "sessions/a.jsonl")
+        try rollout("a", total: 100).write(to: file)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(home.appending(path: "state_5.sqlite").path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, """
+            CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL, tokens_used INTEGER NOT NULL DEFAULT 0, model TEXT, cwd TEXT NOT NULL,
+              title TEXT NOT NULL DEFAULT '', creator_user_id TEXT, creator_account_id TEXT);
+            INSERT INTO threads(id,rollout_path,created_at,updated_at,tokens_used,cwd)
+              VALUES('a','\(file.path)',\(Int(Date().timeIntervalSince1970)),\(Int(Date().timeIntervalSince1970)),100,'/Projects/alpha');
+            """, nil, nil, nil), SQLITE_OK)
+        let paths = codexPaths(home)
+        func scan() async throws -> Int {
+            try await CodexTokenScanner.scan(paths: paths, accounts: [], ledger: store)
+            return await store.backfillPasses
+        }
+        _ = try await scan()
+        let settled = try await scan()
+        let quiet = try await scan()
+        XCTAssertEqual(quiet, settled, "nothing changed, so no pass")
+
+        try FileManager.default.removeItem(at: file)
+        let removed = try await scan()
+        XCTAssertEqual(removed, settled + 1, "a removed rollout brings a pass")
+    }
+
+    func testARewriteThatKeptSizeAndModificationTimeIsRead() async throws {
+        let store = try ledger()
+        let home = root.appending(path: "codex")
+        try FileManager.default.createDirectory(at: home.appending(path: "sessions"), withIntermediateDirectories: true)
+        let file = home.appending(path: "sessions/a.jsonl")
+        try rollout("a", total: 100).write(to: file)
+        let stamp = Date(timeIntervalSince1970: 1_773_000_000)
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: file.path)
+        try await CodexTokenScanner.scan(home: home, ledger: store)
+        func tokens() async throws -> Int64 {
+            total(await UsageHistory(sources: .init(ledger: store)).overviewSnapshot(now: now))
+        }
+        let before = try await tokens()
+        XCTAssertEqual(before, 100)
+
+        // Same inode, size and modification time: only the change time differs.
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: rollout("a", total: 900))
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: file.path)
+        try await CodexTokenScanner.scan(home: home, ledger: store)
+        let after = try await tokens()
+        XCTAssertEqual(after, 900)
+    }
+
     // MARK: First display and completion
 
     func testASlowProviderDoesNotHoldBackTheFirstDisplay() async throws {

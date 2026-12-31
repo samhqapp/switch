@@ -27,16 +27,24 @@ public enum CodexTokenScanner {
         let groups = Dictionary(grouping: accounts.filter { $0.identity.providerID == .codex }) {
             CoreSupport.canonical($0.home)
         }
-        var scanned: [URL] = []
-        if paths.allowsRead(shared) { try await scan(home: shared, ledger: ledger); scanned.append(shared) }
+        var homes: [(home: URL, owner: String?)] = paths.allowsRead(shared) ? [(shared, nil)] : []
         for (home, owners) in groups.sorted(by: { $0.key.path < $1.key.path }) {
             guard !CoreSupport.sameLocation(home, shared), paths.allowsRead(home) else { continue }
-            let owner = owners.count == 1 ? owners[0].id.uuidString.lowercased() : nil
-            try await scan(home: home, ledger: ledger, accountID: owner)
-            scanned.append(home)
+            homes.append((home, owners.count == 1 ? owners[0].id.uuidString.lowercased() : nil))
+        }
+        // One read of the saved file headers and one walk of each home serve the whole scan.
+        let headers = try await ledger.tokenCursors(provider: "codex", includingState: false)
+        var walked: [(home: URL, rollouts: [String])] = []
+        for (home, owner) in homes {
+            let home = CoreSupport.canonical(home)
+            let files = try candidates(in: home)
+            try await scan(files, home: home, ledger: ledger, accountID: owner, headers: headers)
+            walked.append((home, files.map(\.url.path)))
         }
         // After the logs, so a thread they counted is never added again.
-        for home in scanned { try await CodexThreadBackfill.ingest(home: home, accounts: accounts, ledger: ledger) }
+        for (home, rollouts) in walked {
+            try await CodexThreadBackfill.ingest(home: home, accounts: accounts, ledger: ledger, rollouts: rollouts)
+        }
     }
 
     public static func scan(home: URL, ledger: CodexUsageStatisticsCache,
@@ -46,9 +54,11 @@ public enum CodexTokenScanner {
     }
 
     static func scan(_ files: [Candidate], home: URL, ledger: CodexUsageStatisticsCache,
-                     accountID: String?) async throws {
+                     accountID: String?, headers known: [String: TokenUsageCursor]? = nil) async throws {
         guard !files.isEmpty else { return }
-        let headers = try await ledger.tokenCursors(provider: "codex", includingState: false)
+        let headers: [String: TokenUsageCursor]
+        if let known { headers = known }
+        else { headers = try await ledger.tokenCursors(provider: "codex", includingState: false) }
         let plain = Set(files.lazy.filter { !$0.compressed }.map(\.rolloutName))
         var firstError: Error?
         for file in files {
@@ -268,9 +278,13 @@ public enum CodexTokenScanner {
         let owner = (attributes[.referenceCount] as? NSNumber)?.intValue == 1 ? accountID : nil
         let prefix = (owner ?? "shared") + ":" + inode.stringValue + ":"
         let size = file.signature.byteCount, modified = file.signature.modifiedAt
+        guard let identity = Self.identity(source) else { throw AIManagerError.sourceChanged }
         func unchanged(_ cursor: TokenUsageCursor?) -> Bool {
-            cursor?.version == 1 && cursor?.boundary?.hasPrefix(prefix) == true
-                && cursor?.size == size && cursor?.modified == modified
+            guard cursor?.version == 1, cursor?.size == size, cursor?.modified == modified,
+                  let saved = cursor?.boundary, saved.hasPrefix(prefix) else { return false }
+            // Four parts: saved before the file identity was kept, and trusted as before.
+            let parts = saved.split(separator: ":")
+            return parts.count == 4 || parts.last.map(String.init) == identity
         }
         if !preserving, unchanged(header) { return }
         for _ in 0..<2 {
@@ -280,7 +294,8 @@ public enum CodexTokenScanner {
             if !preserving, unchanged(old) { return }
             var state = State(), offset: Int64 = 0
             if !compressed, !preserving, let old, sameFile, size > old.size, old.offset >= 0, old.offset <= old.size,
-               let stored = old.state, old.boundary == prefix + (try boundary(url, offset: old.offset)) + ":" + CoreSupport.digest(stored),
+               let stored = old.state,
+               old.boundary?.hasPrefix(prefix + (try boundary(url, offset: old.offset)) + ":" + CoreSupport.digest(stored)) == true,
                let resumed = try? JSONDecoder().decode(State.self, from: stored) {
                 state = resumed
                 offset = old.offset
@@ -314,7 +329,8 @@ public enum CodexTokenScanner {
             let after = try FileManager.default.attributesOfItem(atPath: source)
             guard (after[.size] as? NSNumber)?.int64Value == size,
                   (after[.modificationDate] as? Date)?.timeIntervalSince1970 == modified.timeIntervalSince1970,
-                  (after[.systemFileNumber] as? NSNumber) == inode else { throw AIManagerError.sourceChanged }
+                  (after[.systemFileNumber] as? NSNumber) == inode,
+                  Self.identity(source) == identity else { throw AIManagerError.sourceChanged }
             if state.threadID == nil, state.totals.count == 0, let previous = old?.state,
                let retained = try? JSONDecoder().decode(State.self, from: previous) {
                 // A file truncated before its metadata still belongs to its retained thread.
@@ -323,7 +339,8 @@ public enum CodexTokenScanner {
             }
             let encoded = try JSONEncoder().encode(state)
             let cursor = TokenUsageCursor(size: size, modified: modified, offset: offset,
-                                         boundary: prefix + digest + ":" + CoreSupport.digest(encoded), state: encoded)
+                                         boundary: prefix + digest + ":" + CoreSupport.digest(encoded) + ":" + identity,
+                                         state: encoded)
             let saved = try await ledger.recordTranscriptActivity(state.activity(accountID: owner), fallbackID: fallback,
                                                                   source: source, cursor: cursor, replacing: old)
             guard saved else { continue }
@@ -336,6 +353,14 @@ public enum CodexTokenScanner {
             return
         }
         throw AIManagerError.sourceChanged
+    }
+
+    /// Device, link count and change time. With inode, size and modification time they also catch
+    /// a rewrite that kept both of those.
+    private static func identity(_ path: String) -> String? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        return "\(info.st_dev).\(info.st_nlink).\(info.st_ctimespec.tv_sec).\(info.st_ctimespec.tv_nsec)"
     }
 
     private static func boundary(_ url: URL, offset: Int64) throws -> String {

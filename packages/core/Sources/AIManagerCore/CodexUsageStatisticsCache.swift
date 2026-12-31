@@ -218,6 +218,7 @@ public actor CodexUsageStatisticsCache {
     /// Ledger rows read for history, and saved day sums built again, over this cache's life.
     var historyRowsRead = 0
     var summaryDaysRebuilt = 0
+    var backfillPasses = 0
     private let databaseURL: URL
     let activityDatabaseURL: URL?
     private let policy: CodexUsageStatisticsCachePolicy
