@@ -204,6 +204,8 @@ final class AccountViewModel: ObservableObject {
 
     /// The account whose Rename dialog is open.
     @Published var renamingAccountID: UUID?
+    /// The Compare Resets sheet is open.
+    @Published var comparingResets = false
 
     init(
         paths: ManagerPaths,

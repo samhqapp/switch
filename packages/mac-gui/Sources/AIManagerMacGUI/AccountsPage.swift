@@ -80,6 +80,9 @@ struct AccountsPage: View {
     .environment(\.aimPageFadeKey, query)
     .accountDeletionAlert(model: model, pending: $pendingDeletion)
     .accountRenameAlert(model: model)
+    .sheet(isPresented: $model.comparingResets) {
+      ResetTimelineSheet(model: model) { model.comparingResets = false }
+    }
     // The page restores its selection once per launch, then remembers each change.
     .onChange(of: model.hasLoaded, initial: true) { _, loaded in
       guard loaded, !AIMPlace.accountsFocusRestored else { return }
@@ -512,6 +515,7 @@ struct AccountMenuItems: View {
     Divider()
     Button("Refresh Usage") { Task { await model.refreshAnyUsage(accountID: account.id) } }
       .disabled(model.isBusy)
+    Button("Compare Resets") { model.comparingResets = true }
     PauseUsageToggle(accountID: account.id)
     if Self.canSignInAgain(account.identity.providerID) {
       Button("Sign in again") { Task { await model.beginSignIn(for: account.id) } }
