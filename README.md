@@ -138,8 +138,11 @@ switch --version
 switch providers
 switch usage --json
 switch guard --provider codex --min-remaining 10
+switch limits
 switch help
 ```
+
+`switch limits` prints JSON for coding agents: how much of each limit is left, how fast it is being used, when it resets, and how old the number is. `switch limits --watch` prints one line when a limit runs low, is used up, or resets. The Mac app also adds a `switch_limits` skill to `~/.agents/skills` so agents know how to use it.
 
 The npm package supports Apple Silicon Macs only.
 
