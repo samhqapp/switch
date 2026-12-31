@@ -264,6 +264,8 @@ final class ProvidersAuditAPIsATests: XCTestCase {
         XCTAssertEqual(DoubaoUsage.resetDate("1d2h3m4s", now: now), now.addingTimeInterval(86400 + 7200 + 180 + 4))
         XCTAssertEqual(DoubaoUsage.resetDate("30", now: now), now.addingTimeInterval(30))
         XCTAssertNil(DoubaoUsage.resetDate("soon", now: now))
+        XCTAssertEqual(DoubaoUsage.resetDate("500ms", now: now), now.addingTimeInterval(0.5))
+        XCTAssertEqual(DoubaoUsage.resetDate("1m30.5s", now: now), now.addingTimeInterval(90.5))
     }
 }
 

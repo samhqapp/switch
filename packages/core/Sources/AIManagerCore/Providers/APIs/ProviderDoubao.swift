@@ -153,13 +153,13 @@ enum DoubaoUsage {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty { return nil }
         if let date = Fmt.iso(value) { return date }
-        let units: [Character: Double] = ["d": 86400, "h": 3600, "m": 60, "s": 1]
+        let units = ["d": 86400, "h": 3600, "m": 60, "s": 1, "ms": 0.001]
         var seconds = 0.0
-        if let regex = try? NSRegularExpression(pattern: #"(\d+)([dhms])"#) {
+        if let regex = try? NSRegularExpression(pattern: #"(\d+(?:\.\d+)?)(ms|[dhms])"#) {
             let range = NSRange(value.startIndex..., in: value)
             for match in regex.matches(in: value, range: range) {
                 if let n = Range(match.range(at: 1), in: value).flatMap({ Double(value[$0]) }),
-                   let u = Range(match.range(at: 2), in: value).flatMap({ value[$0].first }) {
+                   let u = Range(match.range(at: 2), in: value).map({ String(value[$0]) }) {
                     seconds += n * (units[u] ?? 0)
                 }
             }
@@ -180,7 +180,7 @@ enum DoubaoUsage {
         return ProviderUsage(windows: [window], fetchedAt: now)
     }
 
-    private static let probeModels = ["doubao-seed-2.0-code", "doubao-1.5-pro-32k", "doubao-lite-32k"]
+    private static let probeModels = ["ark-code-latest", "doubao-seed-2.0-code", "doubao-1.5-pro-32k", "doubao-lite-32k"]
 
     private static func probeOnce(key: String, model: String) async throws -> Probe {
         let body: [String: Any] = ["model": model, "max_tokens": 1, "messages": [["role": "user", "content": "hi"]]]
