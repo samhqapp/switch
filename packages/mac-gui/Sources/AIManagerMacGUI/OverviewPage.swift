@@ -1,9 +1,9 @@
 import AIManagerCore
 import SwiftUI
 
-// The Overview page: a usage dashboard. A period control and a grouping control drive a totals
-// card and four charts (OverviewCharts.swift), then the Maintenance card. Account switching lives
-// on Accounts. The history loads off the main actor (AccountViewModel.loadUsageHistory).
+// The Overview page: a usage dashboard on one open page, with no cards. A period control and a
+// grouping control drive the totals and four charts (OverviewCharts.swift); the next resets and the
+// recent backups are in overview_resets.swift. Account switching lives on Accounts. The history loads off the main actor (AccountViewModel.loadUsageHistory).
 
 // MARK: - Colors
 
@@ -275,12 +275,14 @@ enum OverviewPhase: Equatable {
 
 struct OverviewPage: View {
   @Environment(\.preparingPage) private var preparingPage
+  @Environment(\.aimPageHeader) private var header
   private static let periodKey = "overviewPeriod"
   private static let groupingKey = "overviewGrouping"
 
   @ObservedObject var model: AccountViewModel
-  /// Goes to another page; the Maintenance card's "Open Backup" uses it.
+  /// Goes to another page; "Open Backup" uses it.
   let navigate: (AIManagerPage) -> Void
+  @State private var highlight = OverviewHighlight()
   @State private var period: UsagePeriod
   @State private var grouping: UsageGrouping
   @State private var dataset: OverviewDataset?
@@ -346,27 +348,14 @@ struct OverviewPage: View {
         && (model.usageHistory?.pointCount ?? 0) == 0 {
         OverviewEmptyCard(model: model)
       } else {
-        totalsCard
-        chartCard(shownPeriod == .today ? "Tokens per hour" : "Tokens per day", order: 1,
-          height: 200 + OverviewDateAxis.height + 4, bleed: true, hasData: { !$0.series.isEmpty },
-          waiting: (dataset?.yearTokens ?? 0) > 0
-            ? "No saved usage for this period yet. Still reading recent activity."
-            : "Reading your usage history. The first read can take a few minutes.",
-          footer: true) {
-          OverviewStreamChart(dataset: $0)
-        }
-        chartCard("Activity", note: "(last 12 months, all accounts)", order: 2, height: nil,
-          hasData: { $0.yearTokens > 0 }, waiting: "Your last 12 months will show here.",
-          empty: "No activity in the last 12 months.") { OverviewHeatmap(dataset: $0, onSelect: openDay) }
-        chartCard("Trends", order: 3, height: 300, bleed: true, hasData: { !$0.series.isEmpty },
-          waiting: "The trend of each \(noun) will show here.") { OverviewRidgeline(dataset: $0) }
-        chartCard("Share of tokens", order: 4, height: nil, waffle: true, hasData: { !$0.series.isEmpty },
-          waiting: "The share of each \(noun) will show here.") {
-          OverviewWaffleChart(dataset: $0)
-        }
-        RecentBackupsCard(model: model) { navigate(.maintenance) }
+        openPage
       }
     }
+    // The header draws above the scrolling part, on the same color, so no seam shows between them.
+    .environment(\.aimPageHeader, AnyView(
+      header.frame(maxWidth: .infinity)
+        .background { OverviewOpen.page.padding(.horizontal, -AIMTheme.pageMargin) }))
+    .background(OverviewOpen.page)
     // Keyed on hasLoaded: a cold launch shows this page before the accounts load, and the load
     // guard refuses until then; an unkeyed task would not run again until a page change.
     .task(id: preparingPage || !model.isMainWindowOpen ? nil : model.hasLoaded) {
@@ -440,14 +429,58 @@ struct OverviewPage: View {
     OverviewCache.last = built
   }
 
-  // MARK: Cards
+  // MARK: Sections
 
-  private var periodNote: String {
-    switch shownPeriod {
-    case .today: "(today)"
-    case .week: "(last 7 days)"
-    default: "(last 30 days)"
+  /// One open page: no cards, one left and one right line for all text, and the two time charts from
+  /// edge to edge. The gaps alone group the parts.
+  private var openPage: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      head.padding(.horizontal, OverviewOpen.innerInset)
+      noteLine.padding(.horizontal, OverviewOpen.innerInset)
+      // Above the parts after it, so a tooltip never draws under them.
+      slot(order: 1, height: OverviewStreamChart.height, bleed: true, hasData: { !$0.series.isEmpty },
+        waiting: (dataset?.yearTokens ?? 0) > 0
+          ? "No saved usage for this period yet. Still reading recent activity."
+          : "Reading your usage history. The first read can take a few minutes.") {
+        OverviewStreamChart(dataset: $0, highlight: highlight)
+      }
+      .zIndex(2)
+      // Its line's fill reaches the page margin; the text inside keeps the text line.
+      OverviewResets(model: model, highlight: highlight).padding(.top, 14).zIndex(1)
+      section("Activity", note: "last 12 months, all accounts", top: 28) {
+        slot(order: 2, height: nil, hasData: { $0.yearTokens > 0 },
+          waiting: "Your last 12 months will show here.", empty: "No activity in the last 12 months.") {
+          OverviewHeatmap(dataset: $0, onSelect: openDay)
+        }
+      }
+      section("Trends", note: "by \(noun), each to its own peak", top: 40) {
+        slot(order: 3, height: 300, bleed: true, hasData: { !$0.series.isEmpty },
+          waiting: "The trend of each \(noun) will show here.") { OverviewRidgeline(dataset: $0) }
+      }
+      section("Share of tokens", note: "by \(noun)", top: 40) {
+        slot(order: 4, height: nil, waffle: true, hasData: { !$0.series.isEmpty },
+          waiting: "The share of each \(noun) will show here.") { OverviewWaffleChart(dataset: $0) }
+      }
+      OverviewBackups(model: model) { navigate(.maintenance) }
+        .padding(.horizontal, OverviewOpen.innerInset).padding(.top, 40)
     }
+    // The scroll page adds 12 pt above and 20 pt below: 4 and 44 in total.
+    .padding(.top, -8)
+    .padding(.bottom, 24)
+  }
+
+  private func section<Content: View>(
+    _ title: String, note: String, top: CGFloat, @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text(title).aimText(.section).accessibilityAddTraits(.isHeader)
+        Text(note).aimText(.secondary)
+      }
+      .padding(.horizontal, OverviewOpen.innerInset)
+      content()
+    }
+    .padding(.top, top)
   }
 
   private var noun: String {
@@ -458,8 +491,21 @@ struct OverviewPage: View {
     }
   }
 
-  /// Shows only when saved numbers are on screen and a read runs on. It sits in the empty end of a
-  /// title row, so it moves nothing.
+  /// The gap between the totals and the chart. It keeps its height, so the notes in it move nothing.
+  private var noteLine: some View {
+    HStack(spacing: AIMTheme.sectionSpacing) {
+      if shownPeriod == .today {
+        Text("Codex account totals, Droid, and provider charts have no hourly data.")
+          .aimText(.secondary).lineLimit(1)
+          .help(OverviewHour.missingNote)
+      }
+      Spacer(minLength: 0)
+      updateNote
+    }
+    .frame(height: 18)
+  }
+
+  /// Shows only when saved numbers are on screen and a read runs on.
   private var updateNote: some View {
     ZStack {
       if model.usageHistoryRefreshFailed, (dataset?.yearTokens ?? 0) > 0 {
@@ -473,94 +519,96 @@ struct OverviewPage: View {
     .animation(AIMMotion.fade(OverviewPhase.fade), value: model.isUsageHistoryLoading && slow)
   }
 
-  private var totalsCard: some View {
-    AIMCard(
-      title: "Usage", note: periodNote, well: true, bottomInset: 0,
-      accessory: {
-        HStack(spacing: AIMTheme.rowSpacing) {
-          AIMSegmentedPicker(
-            options: [UsagePeriod.today, .week, .month], selection: $period, accessibilityLabel: "Period"
-          ) {
-            switch $0 {
-            case .today: "Today"
-            case .week: "Week"
-            default: "Month"
-            }
+  /// The totals on the left and the two filters on the right, on one line.
+  private var head: some View {
+    // A zero found mid-read or after a failed read is not a real zero.
+    let unknown = dataset == nil || ((reading || failed) && dataset?.totals.tokens == 0)
+    let totals = unknown ? nil : dataset?.totals
+    let loading = unknown && reading && !slow
+    let pending: String? = unknown ? (reading ? "Still reading" : "Couldn't be read") : nil
+    return OverviewHeadLayout {
+      HStack(alignment: .top, spacing: OverviewHeadLayout.factGap) {
+        OverviewFact(label: "Tokens", value: totals.map { UsagePresentation.formatTokens($0.tokens) },
+          detail: pending ?? (shownPeriod == .today ? "Today so far" : "In the last \(shownPeriod.days) days"),
+          minWidth: 56, loading: loading)
+        OverviewFact(label: "Estimated cost", value: totals?.costUSD.map(UsagePresentation.formatCurrency),
+          detail: pending ?? "API-rate estimate, not billed", minWidth: 84, loading: loading)
+        OverviewFact(label: "Active accounts", value: totals.map { "\($0.activeAccounts)" },
+          detail: pending ?? (shownPeriod == .today ? "With usage today" : "With usage in this period"),
+          minWidth: 84, loading: loading)
+        OverviewFact(label: shownPeriod == .today ? "Busiest hour" : "Busiest day",
+          value: totals?.busiestDay.map(shownPeriod == .today ? OverviewHour.label : OverviewDay.short),
+          detail: pending ?? totals.map { $0.busiestDay == nil ? "No usage yet" : "\(UsagePresentation.formatTokens($0.busiestDayTokens)) tokens" } ?? "",
+          minWidth: 68, loading: loading)
+      }
+      HStack(spacing: AIMTheme.rowSpacing) {
+        AIMSegmentedPicker(
+          options: [UsagePeriod.today, .week, .month], selection: $period, accessibilityLabel: "Period"
+        ) {
+          switch $0 {
+          case .today: "Today"
+          case .week: "Week"
+          default: "Month"
           }
-          AIMSegmentedPicker(
-            options: UsageGrouping.allCases, selection: $grouping, accessibilityLabel: "Group by"
-          ) {
-            switch $0 {
-            case .account: "Accounts"
-            case .model: "Models"
-            case .project: "Projects"
-            }
+        }
+        AIMSegmentedPicker(
+          options: UsageGrouping.allCases, selection: $grouping, accessibilityLabel: "Group by"
+        ) {
+          switch $0 {
+          case .account: "Accounts"
+          case .model: "Models"
+          case .project: "Projects"
           }
         }
       }
-    ) {
-      // A zero found mid-read or after a failed read is not a real zero.
-      let unknown = dataset == nil || ((reading || failed) && dataset?.totals.tokens == 0)
-      let totals = unknown ? nil : dataset?.totals
-      let loading = unknown && reading && !slow
-      let pending: String? = unknown ? (reading ? "Still reading" : "Couldn't be read") : nil
-      HStack(alignment: .top, spacing: AIMTheme.tileGap) {
-        StatTile(label: "Tokens", value: totals.map { UsagePresentation.formatTokens($0.tokens) },
-          detail: pending ?? (shownPeriod == .today ? "Today so far" : "In the last \(shownPeriod.days) days"), loading: loading)
-        StatTile(label: "Estimated cost", value: totals?.costUSD.map(UsagePresentation.formatCurrency),
-          detail: pending ?? "API-rate estimate, not billed", loading: loading)
-        StatTile(label: "Active accounts", value: totals.map { "\($0.activeAccounts)" },
-          detail: pending ?? (shownPeriod == .today ? "With usage today" : "With usage in this period"), loading: loading)
-        StatTile(label: shownPeriod == .today ? "Busiest hour" : "Busiest day",
-          value: totals?.busiestDay.map(shownPeriod == .today ? OverviewHour.label : OverviewDay.short),
-          detail: pending ?? totals.map { $0.busiestDay == nil ? "No usage yet" : "\(UsagePresentation.formatTokens($0.busiestDayTokens)) tokens" },
-          loading: loading)
-      }
-      .uiLint(.stack)
     }
   }
 
-  /// A chart card: a title row, a divider, then the chart in a slot of fixed height, so loading
-  /// and an empty group never move the cards. A `bleed` chart is a series that spans the card: its
-  /// marks run from the card's left edge to its right edge (the card clips the corners), while the
-  /// legend and axis labels keep the card inset.
-  private func chartCard<Chart: View>(
-    _ title: String, note: String? = nil, order: Int, height: CGFloat?, waffle: Bool = false, bleed: Bool = false,
+  /// A chart in a slot of fixed height, so loading and an empty group never move the page. A `bleed`
+  /// chart spans the window's content from edge to edge; its labels keep the text margin.
+  private func slot<Chart: View>(
+    order: Int, height: CGFloat?, waffle: Bool = false, bleed: Bool = false,
     hasData: (OverviewDataset) -> Bool, waiting: String,
-    empty: String? = nil, footer: Bool = false, @ViewBuilder chart: @escaping (OverviewDataset) -> Chart
+    empty: String? = nil, @ViewBuilder chart: @escaping (OverviewDataset) -> Chart
   ) -> some View {
     // With tokens in the period, an empty grouping is final: its own text explains it, not "still reading".
     let phase = OverviewPhase.resolve(
       hasData: dataset.map(hasData), revealed: revealed >= order,
       reading: reading && (dataset?.totals.tokens ?? 0) == 0, slow: slow, failed: failed,
       waiting: waiting, empty: empty ?? dataset?.emptyText ?? "")
-    return AIMCard(
-      title: title, note: note ?? "(by \(noun))", divider: true, bottomInset: 0,
-      accessory: { if order == 1 { updateNote } }
-    ) {
-      VStack(alignment: .leading, spacing: 10) {
-        // Above the legend, so a tooltip near the chart's bottom edge is not drawn under it.
-        OverviewSlot(dataset: dataset, phase: phase, height: height, waffle: waffle, bleed: bleed, chart: chart)
-          .zIndex(1)
-        if footer {
-          Group {
-            if phase == .skeleton { AIMSkeleton().frame(width: 180, height: OverviewLegend.height) }
-            else { OverviewLegend(series: dataset?.series ?? []) }
-          }
-          .padding(.horizontal, AIMTheme.cardInset)
-          if shownPeriod == .today {
-            Text("Codex account totals, Droid, and provider charts have no hourly data.")
-              .aimText(.caption).foregroundStyle(.secondary).lineLimit(1)
-              .help(OverviewHour.missingNote)
-              .padding(.horizontal, AIMTheme.cardInset)
-          }
-        }
-      }
-      // Canvas charts hold no text, so the block itself marks the card's content edge for the inset check.
+    return OverviewSlot(dataset: dataset, phase: phase, height: height, waffle: waffle, bleed: bleed, chart: chart)
+      // Out of the scroll page's margin, or in to the text margin.
+      .padding(.horizontal, bleed ? -AIMTheme.pageMargin : OverviewOpen.innerInset)
       .uiLint(.item)
-      // The title text sits 14 pt below the top edge; the content ends 14 pt above the bottom.
-      .padding(.vertical, 14)
-    }
+  }
+}
+
+/// The totals and the filters share one line, their bottoms level; a narrow page puts the filters
+/// under the totals. The width alone decides, so a new number never moves the filters.
+private struct OverviewHeadLayout: Layout {
+  static let factGap: CGFloat = 34
+  private static let height: CGFloat = 48, gap: CGFloat = 24, rowGap: CGFloat = 12
+  /// The least the four totals need.
+  private static let factsWidth: CGFloat = 394
+
+  private func stacks(_ width: CGFloat, _ filters: CGSize) -> Bool {
+    width < Self.factsWidth + Self.gap + filters.width
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? 916, filters = subviews[1].sizeThatFits(.unspecified)
+    return CGSize(width: width, height: Self.height + (stacks(width, filters) ? Self.rowGap + filters.height : 0))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let filters = subviews[1].sizeThatFits(.unspecified), stacked = stacks(bounds.width, filters)
+    let room = stacked ? bounds.width : bounds.width - filters.width - Self.gap
+    subviews[0].place(
+      at: CGPoint(x: bounds.minX, y: bounds.minY + Self.height), anchor: .bottomLeading,
+      proposal: ProposedViewSize(width: room, height: nil))
+    subviews[1].place(
+      at: CGPoint(x: stacked ? bounds.minX : bounds.maxX, y: bounds.maxY),
+      anchor: stacked ? .bottomLeading : .bottomTrailing, proposal: .unspecified)
   }
 }
 
@@ -572,16 +620,16 @@ private struct OverviewSlot<Chart: View>: View {
   let phase: OverviewPhase
   let height: CGFloat?
   var waffle = false
-  /// The chart runs edge to edge; everything else (the empty block, a grid chart) keeps the card inset.
+  /// The chart runs edge to edge; the block that stands in for it keeps the text margin.
   var bleed = false
   let chart: (OverviewDataset) -> Chart
 
   var body: some View {
     ZStack {
       if let dataset, phase == .chart {
-        chart(dataset).padding(.horizontal, bleed ? 0 : AIMTheme.cardInset).transition(.opacity)
+        chart(dataset).transition(.opacity)
       } else {
-        placeholder.padding(.horizontal, AIMTheme.cardInset).transition(.opacity)
+        placeholder.padding(.horizontal, bleed ? OverviewOpen.inset : 0).transition(.opacity)
       }
     }
     .animation(AIMMotion.fade(OverviewPhase.fade), value: phase)
@@ -615,33 +663,32 @@ private struct OverviewSlot<Chart: View>: View {
   }
 }
 
-private struct StatTile: View {
+/// One total: its name, then the number. What the number means is in the tooltip and in VoiceOver.
+private struct OverviewFact: View {
   let label: String
   let value: String?
-  let detail: String?
-  var loading = false
+  let detail: String
+  /// Room for a usual number, so a new one does not push the totals after it.
+  let minWidth: CGFloat
+  let loading: Bool
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: 3) {
       Text(label).aimText(.secondary).lineLimit(1)
-        .help(label)
       Text(value ?? "–").aimText(.title).monospacedDigit().lineLimit(1)
-        .help(value ?? "–")
         // Mount the first real number directly. Roll only between two available values.
         .aimRolling(value).id(value != nil).uiLint(.number)
         .opacity(loading ? 0 : 1)
         .overlay(alignment: .leading) {
-          if loading { AIMSkeleton().frame(width: 100, height: 17) }
-        }
-      Text(detail ?? " ").aimText(.secondary).lineLimit(1)
-        .help(detail ?? "")
-        .opacity(loading ? 0 : 1)
-        .overlay(alignment: .leading) {
-          if loading { AIMSkeleton().frame(width: 120, height: 10) }
+          if loading { AIMSkeleton().frame(width: 52, height: 15) }
         }
     }
-    .accessibilityElement(children: .combine)
-    .aimTile()
+    .frame(minWidth: minWidth, alignment: .leading)
+    .contentShape(Rectangle())
+    .help(value.map { "\($0). \(detail)" } ?? detail)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(label)
+    .accessibilityValue(loading ? "Loading" : [value ?? "Not available", detail].filter { !$0.isEmpty }.joined(separator: ", "))
   }
 }
 
@@ -651,15 +698,14 @@ private struct OverviewEmptyCard: View {
   @ObservedObject var model: AccountViewModel
 
   var body: some View {
-    AIMPanel {
-      VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
-        Text("Add your first account").aimText(.section)
-        Text(AccountViewModel.noLiveLoginText).aimText(.secondary)
-        AIMButton(title: "Add Account", icon: .plus, tone: .primary, disabled: model.isBusy) {
-          Task { await model.beginAddAccount() }
-        }
+    VStack(alignment: .leading, spacing: AIMTheme.rowSpacing) {
+      Text("Add your first account").aimText(.section).accessibilityAddTraits(.isHeader)
+      Text(AccountViewModel.noLiveLoginText).aimText(.secondary)
+      AIMButton(title: "Add Account", icon: .plus, tone: .primary, disabled: model.isBusy) {
+        Task { await model.beginAddAccount() }
       }
-      .aimRow()
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, OverviewOpen.innerInset)
   }
 }
