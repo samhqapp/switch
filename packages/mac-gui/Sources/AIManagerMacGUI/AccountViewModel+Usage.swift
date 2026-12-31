@@ -3,6 +3,35 @@ import Darwin
 import AIManagerCore
 import SwitchAppModel
 
+/// A disposable copy of the compact Overview response. No transcripts or individual ledger rows.
+enum OverviewDiskCache {
+    static let maxBytes = 16 * 1024 * 1024
+
+    static func load(_ url: URL, today: String) -> UsageHistorySnapshot? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_nlink == 1, info.st_mode & 0o077 == 0, info.st_size <= maxBytes,
+              let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(UsageHistorySnapshot.self, from: data),
+              snapshot.today == today, snapshot.points.isEmpty, snapshot.pointCount > 0,
+              !snapshot.unavailableSources.contains("ledger") else { return nil }
+        return snapshot
+    }
+
+    @discardableResult
+    static func save(_ snapshot: UsageHistorySnapshot, to url: URL) -> DispatchGroup? {
+        guard snapshot.points.isEmpty, !snapshot.unavailableSources.contains("ledger") else { return nil }
+        return SnapshotFileWriter.shared.submit(to: url) {
+            let data = try JSONEncoder().encode(snapshot)
+            if data.count <= maxBytes {
+                try PrivateFiles.write(data, to: url)
+            } else if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+}
+
 extension AccountViewModel {
     var historyHelper: URL? {
         // An isolated home must never start a process against the user's real data.
@@ -364,6 +393,7 @@ extension AccountViewModel {
         isDroidActivityLoading = false
         isTokenActivityLoading = false
         usageHistory = nil
+        usageHistoryRefreshFailed = false
         usageEngine = nil
         usageHistoryLoadedAt = nil
         needsUsageHistoryReload = false
@@ -395,11 +425,32 @@ extension AccountViewModel {
         if let loadedAt = usageHistoryLoadedAt, Date().timeIntervalSince(loadedAt) < maxAge { return }
         let generation = windowGeneration
         isUsageHistoryLoading = true
+        usageHistoryRefreshFailed = false
         defer {
             isUsageHistoryLoading = false
             if needsUsageHistoryReload || (generation != windowGeneration && isMainWindowOpen) {
                 needsUsageHistoryReload = false
                 Task { await self.loadUsageHistory(maxAge: 0) }
+            }
+        }
+        let cacheURL = paths.applicationSupport.appending(path: "cache/overview_v1.json")
+        let reads = windowReads
+        if usageHistory == nil, let helper = historyHelper {
+            let today = ClaudeActivitySummary.dayName(Date())
+            var saved = await Task.detached(priority: .userInitiated) {
+                OverviewDiskCache.load(cacheURL, today: today)
+            }.value
+            guard generation == windowGeneration else { return }
+            if saved == nil {
+                // The first open after upgrading has no snapshot yet. Read committed totals
+                // before scanning the tool homes, even when a background scan is running.
+                saved = try? await Self.readUsage(helper, ["_window-overview"], reads)
+                if let saved, !reads.isCancelled { OverviewDiskCache.save(saved, to: cacheURL) }
+            }
+            guard generation == windowGeneration else { return }
+            if let saved, saved.pointCount > 0, !saved.unavailableSources.contains("ledger") {
+                usageHistory = saved
+                usageHistoryVersion += 1
             }
         }
         let failures = await ingestTokenUsage()
@@ -426,15 +477,22 @@ extension AccountViewModel {
                 snapshot = read
             } catch {
                 // A helper failure must not erase the last usable chart.
-                guard generation == windowGeneration, usageHistory == nil else { return }
+                guard generation == windowGeneration else { return }
+                usageHistoryRefreshFailed = true
+                guard usageHistory == nil else { return }
                 snapshot = .init(points: [], today: ClaudeActivitySummary.dayName(Date()),
                                  unavailableSources: unavailable + ["ledger"])
             }
         } else {
             snapshot = await engine.snapshot(nativeFailures: failures)
         }
-        // Closed meanwhile: drop the result. Otherwise publish everything in one main-actor turn.
+        // A failed refresh must leave the saved chart usable.
         guard generation == windowGeneration else { return }
+        if snapshot.unavailableSources.contains("ledger") {
+            usageHistoryRefreshFailed = true
+            if usageHistory != nil { return }
+        }
+        if historyHelper != nil { OverviewDiskCache.save(snapshot, to: cacheURL) }
         usageHistory = snapshot
         usageEngine = engine
         usageHistoryVersion += 1
@@ -481,12 +539,14 @@ extension AccountViewModel {
 
     // Serialize page reads. The single shared ingest can run independently of a waiting day sheet.
     private nonisolated static let historyQueue = DispatchQueue(label: "Switch.history", qos: .utility)
+    private nonisolated static let overviewQueue = DispatchQueue(label: "Switch.overview", qos: .userInitiated)
 
     nonisolated static func readUsage<Value: Decodable & Sendable>(
         _ executable: URL, _ arguments: [String], _ reads: Progress? = nil
     ) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            let queue = reads == nil ? DispatchQueue.global(qos: .utility) : historyQueue
+            let queue = reads == nil ? DispatchQueue.global(qos: .utility)
+                : arguments.first == "_window-overview" ? overviewQueue : historyQueue
             queue.async {
                 guard reads?.isCancelled != true else {
                     continuation.resume(throwing: CancellationError())
@@ -494,7 +554,7 @@ extension AccountViewModel {
                 }
                 let result = autoreleasepool {
                     Result { () throws -> Value in
-                        let data = try usageData(executable, arguments)
+                        let data = try usageData(executable, arguments, reads)
                         if reads?.isCancelled == true { throw CancellationError() }
                         return try JSONDecoder().decode(Value.self, from: data)
                     }
@@ -505,17 +565,21 @@ extension AccountViewModel {
         }
     }
 
-    private nonisolated static func usageData(_ executable: URL, _ arguments: [String]) throws -> Data {
+    private nonisolated static func usageData(_ executable: URL, _ arguments: [String], _ reads: Progress?) throws -> Data {
         let process = Process(), output = Pipe()
         process.executableURL = executable
         process.arguments = arguments
-        process.qualityOfService = .utility
+        let overview = arguments.first == "_window-overview"
+        process.qualityOfService = overview ? .userInitiated : .utility
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         process.standardOutput = output
         try process.run()
         let watchdog = Task {
-            do { try await Task.sleep(for: .seconds(600)) } catch { return }
+            for _ in 0..<(overview ? 30 : 600) {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if reads?.isCancelled == true { break }
+            }
             if process.isRunning { process.terminate() }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -540,12 +604,12 @@ extension AccountViewModel {
         let engine = usageEngine
         return await Task.detached(priority: .userInitiated) { [historyHelper, windowReads] in
             var dayPoints = (points ?? []).filter { $0.day == day }
-            guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
             if let historyHelper,
                let detail: UsageDayDetail = try? await Self.readUsage(historyHelper, ["_window-day", day], windowReads) {
                 return OverviewDayInput(points: detail.points, sessions: detail.sessions)
             }
             guard !windowReads.isCancelled else { return OverviewDayInput(points: [], sessions: nil) }
+            guard let engine else { return OverviewDayInput(points: dayPoints, sessions: nil) }
             // The compact chart has no raw rows. Retry only the selected day if the helper failed.
             if dayPoints.isEmpty {
                 dayPoints = (try? await engine.dayPoints(day: day)) ?? []

@@ -93,6 +93,43 @@ final class TokenUsageLedgerTests: XCTestCase {
         XCTAssertEqual(points.count, 3)
     }
 
+    /// The duplicate check must look an event up by its index. When it walked every earlier source of the
+    /// provider instead, a large ledger kept the activity cards waiting for minutes (#212).
+    func testActivityDaysFindsCopiedEventsWithoutScanningEverySource() async throws {
+        let db = try ledger()
+        let days = [day, "2026-03-09", "2026-02-12"]
+        let sources = 60, events = 100, copied = 300
+        func row(_ event: Int, tokens: Int64, cost: Double) -> TokenUsageRow {
+            .init(day: days[event % days.count], model: "m", project: "/p",
+                  counts: .init(input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens),
+                  costUSD: cost, eventID: "e\(event)")
+        }
+        let cursor = TokenUsageCursor(size: 1, modified: now, offset: 1)
+        var updates = (0..<sources).map { source in
+            TokenUsageSourceUpdate(
+                accountID: nil, source: String(format: "s%03d", source),
+                rows: (0..<events).map { row(source * events + $0, tokens: 10, cost: 0.5) },
+                cursor: cursor, previous: nil)
+        }
+        // A later source repeats old events with other numbers: the first source's numbers count.
+        updates.append(.init(accountID: nil, source: "z-copy",
+                             rows: (0..<copied).map { row($0, tokens: 999, cost: 9) }, cursor: cursor, previous: nil))
+        let saved = try await db.replaceTokenUsage(provider: "pi", updates: updates, observedAt: now)
+        XCTAssertTrue(saved)
+
+        let start = Date()
+        let points = try await UsageHistory.activityDays(ledger: db, days: 30, now: now)
+        let elapsed = Date().timeIntervalSince(start)
+        print("activity days: \(sources * events + copied) logged events in \(Int(elapsed * 1000)) ms")
+        XCTAssertLessThan(elapsed, 1)
+        XCTAssertEqual(Set(points.map(\.day)), Set(days))
+        XCTAssertEqual(points.count, days.count)
+        XCTAssertEqual(points.map(\.tokens), Array(repeating: Int64(sources * events / days.count * 10), count: days.count))
+        XCTAssertEqual(points.compactMap(\.costUSD).reduce(0, +), Double(sources * events) * 0.5, accuracy: 1e-6)
+        let snapshot = await UsageHistory(sources: .init(ledger: db)).snapshot(now: now, ingest: false)
+        XCTAssertEqual(snapshot.points.map(\.tokens).reduce(0, +), Int64(sources * events * 10))
+    }
+
     func testSharedHomeInLastBatchCoversEarlierAccountReports() async throws {
         let db = try ledger()
         let older = "2026-02-12"

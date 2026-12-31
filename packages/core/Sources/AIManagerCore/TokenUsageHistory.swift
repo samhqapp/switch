@@ -30,6 +30,8 @@ extension CodexUsageStatisticsCache {
         return try Self.withDatabase(at: activityDatabaseURL) { db in
             let grain = quarters == nil ? "u.quarter=-1" : "(u.quarter=-1 OR u.quarter BETWEEN ?3 AND ?4)"
             let sessions = (sessionsOnly ? "AND u.session!=''" : "") + (provider == nil ? "" : " AND u.provider=?5")
+            // `d.event!=''` lets SQLite use the partial index token_usage_event. Without it the duplicate
+            // check walks every earlier source of the provider for each row.
             let q = try Self.prepare(
                 db,
                 """
@@ -39,7 +41,7 @@ extension CodexUsageStatisticsCache {
                 FROM token_usage u LEFT JOIN activity_threads t ON u.provider='codex' AND u.session=t.thread_id
                 WHERE u.day BETWEEN ?1 AND ?2 AND \(grain) \(sessions)
                   AND (u.provider NOT IN ('grok-build','pi','antigravity-cli') OR u.event='' OR NOT EXISTS(
-                      SELECT 1 FROM token_usage d WHERE d.provider=u.provider AND d.event=u.event AND d.lane=u.lane
+                      SELECT 1 FROM token_usage d WHERE d.provider=u.provider AND d.event=u.event AND d.event!='' AND d.lane=u.lane
                         AND (d.quarter<0)=(u.quarter<0) AND d.source<u.source))
                 """)
             defer { sqlite3_finalize(q) }
