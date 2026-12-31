@@ -459,6 +459,13 @@ final class ClaudeCostScanTests: XCTestCase {
         XCTAssertEqual(parsed, 1)
     }
 
+    func testAssistantLineAboveOneMegabyteIsStillCounted() async throws {
+        let input = String(repeating: "a", count: 2 * 1_048_576)
+        try write([line(usageExtra: #","pad":"\#(input)""#)])
+        let days = try await scanner().daily(now: now)
+        XCTAssertEqual(days.first?.inputTokens, 1000)
+    }
+
     func testProjectCanSpanAReadBoundaryInsideAnOversizedRecord() async throws {
         let prefix = #"{"padding":""#
         let padding = String(repeating: "a", count: ClaudeLogParser.maxLineBytes + 128 * 1024 - prefix.utf8.count - 5)
