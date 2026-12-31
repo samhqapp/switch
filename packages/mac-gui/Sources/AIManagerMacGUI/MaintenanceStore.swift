@@ -169,7 +169,9 @@ final class MaintenanceStore: ObservableObject {
   static let allSourcesID = "all"
   var cleanupAll: Bool { sourceID == Self.allSourcesID && !cleanupSources.isEmpty }
   /// What Cleanup scans: every tool for "All tools", else the one picked.
-  var cleanupTargets: [CleanupSource] { cleanupAll ? cleanupSources : (cleanupSource.map { [$0] } ?? []) }
+  var cleanupTargets: [CleanupSource] {
+    (cleanupAll ? cleanupSources : (cleanupSource.map { [$0] } ?? [])).flatMap(\.cleanupLocations)
+  }
 
   func refreshSources() {
     #if AI_MANAGER_PREVIEW

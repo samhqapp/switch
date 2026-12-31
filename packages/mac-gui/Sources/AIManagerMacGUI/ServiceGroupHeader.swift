@@ -24,7 +24,7 @@ struct ServiceGroupHeader: View, Equatable {
     HStack(spacing: 8) {
       ProviderMark(providerID: provider, size: 16)
       Text(provider.guiName)
-        .aimText(.secondary, tint: count == nil ? MenuBarPresentation.secondaryInk : .primary)
+        .aimText(.secondary, tint: count == nil ? MenuBarPresentation.quietInk : .primary)
         .fontWeight(.semibold).lineLimit(1)
         .help(provider.guiName)
         .uiLint(.align(count == nil ? "menuBarGroupHeaderInk" : "accountGroupHeaderInk", .start))
@@ -83,6 +83,7 @@ struct AccountTrayEye: View {
   let name: String
   let showsInTray: Bool
   let hovered: Bool
+  var hoverFade = Animation.easeOut(duration: 0.18)
   @FocusState private var focused: Bool
 
   static let size: CGFloat = 18
@@ -102,7 +103,7 @@ struct AccountTrayEye: View {
     .focusEffectDisabled()
     .foregroundStyle(.secondary)
     .opacity(hovered || focused ? 1 : showsInTray ? 0 : 0.5)
-    .animation(.easeOut(duration: 0.18), value: hovered || focused)
+    .animation(hoverFade, value: hovered || focused)
     .animation(.easeOut(duration: 0.18), value: showsInTray)
     .help(help)
     .accessibilityLabel("\(help): \(name)")

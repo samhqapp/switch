@@ -13,6 +13,7 @@ enum AccountTab: String, CaseIterable {
 struct AccountsPage: View {
   @ObservedObject var model: AccountViewModel
   let query: String
+  var openCleanup: () -> Void = {}
   @State private var pendingDeletion: AccountRecord?
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
@@ -41,6 +42,7 @@ struct AccountsPage: View {
             contextMenu: { AnyView(accountContextMenu(for: $0)) },
             maxRowsHeight: max(AIMTheme.rowHeight * 3, pageHeight / 2 - Self.tableTitleHeight))
         }
+        SavedChatsCard(model: model, openCleanup: openCleanup)
         AccountsSettingsMatches(query: query, accountCount: accounts.count)
         if let account = model.selectedAccount {
           // The Overview's focused-account card, for the selected account.
@@ -78,6 +80,9 @@ struct AccountsPage: View {
     .environment(\.aimPageFadeKey, query)
     .accountDeletionAlert(model: model, pending: $pendingDeletion)
     .accountRenameAlert(model: model)
+    .sheet(isPresented: $model.comparingResets) {
+      ResetTimelineSheet(model: model) { model.comparingResets = false }
+    }
     // The page restores its selection once per launch, then remembers each change.
     .onChange(of: model.hasLoaded, initial: true) { _, loaded in
       guard loaded, !AIMPlace.accountsFocusRestored else { return }
@@ -510,6 +515,7 @@ struct AccountMenuItems: View {
     Divider()
     Button("Refresh Usage") { Task { await model.refreshAnyUsage(accountID: account.id) } }
       .disabled(model.isBusy)
+    Button("Compare Resets") { model.comparingResets = true }
     PauseUsageToggle(accountID: account.id)
     if Self.canSignInAgain(account.identity.providerID) {
       Button("Sign in again") { Task { await model.beginSignIn(for: account.id) } }

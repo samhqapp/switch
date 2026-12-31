@@ -16,8 +16,18 @@ enum MenuBarPresentation {
   /// How far the hover fill reaches above the first line of a row: midway between the earlier
   /// 10 pt and 2 pt. The fill then starts at the row's own top edge, never in the group header.
   static let hoverReach: CGFloat = 6
-  /// Popover text that is not primary: the system secondary label color, never tertiary.
+  /// Quiet text of the Choose Bars dialog: the system secondary label color, never tertiary.
   static let secondaryInk = Color(nsColor: .secondaryLabelColor)
+  /// Quiet text of the popover (service names, limit names, resets): darker than the system
+  /// secondary color in Light, lighter in Dark (owner pick "Clearer text", #208).
+  static let quietInk = AIMTheme.dynamic(light: NSColor(hex: 0x66666B), dark: NSColor(hex: 0xB0B0B5))
+  /// The popover's percentages and pool headings.
+  static let strongInk = Color(nsColor: .labelColor)
+  /// One fade for everything the pointer lights. It starts slowly, so rows the pointer only crosses
+  /// barely light, and a row's fade out mirrors the next row's fade in. Nothing moves, so Reduce
+  /// Motion keeps it.
+  static let hoverDuration = 0.15
+  static let hoverFade = Animation.easeInOut(duration: hoverDuration)
   static let tileSize: CGFloat = 16
   static let tileSpacing: CGFloat = 8
   static let headerHeight: CGFloat = 18
@@ -132,6 +142,7 @@ enum MenuBarPresentation {
     /// Shown in the collapsed row; only Choose Bars picks set it false.
     var atGlance = true
     var sourceWindow: UsageWindow? = nil
+    var limitsHelp: String? = nil
   }
 
   /// A window title split into its extra pool and its full period word.
@@ -275,6 +286,9 @@ enum MenuBarPresentation {
   static func content(for account: MenuBarAccountSnapshot, expanded: Bool = true) -> Content {
     guard !account.showsPrompt else { return .signIn }
     guard let usage = account.usage else {
+      if account.showsUsage, let help = account.limitsHelp {
+        return .lines([Line(label: nil, used: nil, resetsAt: nil, minutes: nil, balance: nil, limitsHelp: help)])
+      }
       return .lines([])
     }
     if let providerWindows = usage.providerWindows, !providerWindows.isEmpty {
@@ -454,6 +468,7 @@ enum MenuBarPresentation {
       }
     case .lines(let lines):
       for line in lines where !line.isHeading {
+        if let help = line.limitsHelp { parts.append(help); continue }
         let value = line.balance.map { "Balance \($0)" }
           ?? line.used.map { UsagePercentagePreferences.label(forUsed: $0, showsUsed: showsUsed) }
           ?? "Usage unknown"
@@ -469,6 +484,127 @@ enum MenuBarPresentation {
   }
 }
 
+/// Where each account row sits in the popover list, from the constants the rows are built with.
+struct MenuBarRowLayout: Equatable {
+  struct Entry: Equatable {
+    let id: UUID
+    let minY: CGFloat
+    /// The end of the row's hover: the next row's top, or the end of the fill under a group's last row.
+    let hoverEnd: CGFloat
+  }
+  static let edgeInset: CGFloat = 12
+  private(set) var entries: [Entry] = []
+
+  /// `expansion` is the height a row has reserved below its collapsed content.
+  init(_ accounts: [MenuBarAccountSnapshot] = [], expansion: (MenuBarAccountSnapshot) -> CGFloat = { _ in 0 }) {
+    typealias P = MenuBarPresentation
+    var y = Self.edgeInset
+    for (index, group) in P.groups(accounts).enumerated() {
+      y += (index > 0 ? P.groupGap : 0) + P.groupHeaderHeight
+      for (position, account) in group.enumerated() {
+        let isLast = position == group.count - 1
+        let end = y + P.rowHeight(account) + expansion(account)
+        entries.append(Entry(id: account.id, minY: y, hoverEnd: end + (isLast ? P.hoverOverhang : P.accountGap)))
+        y = end + (isLast ? 0 : P.accountGap)
+      }
+    }
+  }
+
+  /// The row at a y in the list; nil over a service header or past the last row.
+  func row(atY y: CGFloat) -> UUID? {
+    entries.last { $0.minY <= y }.flatMap { y < $0.hoverEnd ? $0.id : nil }
+  }
+}
+
+/// The one row under the pointer. The list owns the pointer, not each row, so two rows are never lit
+/// at once and the gap between two rows does not blink. Only the small views below read it, so
+/// crossing rows never lays out their text again.
+@MainActor @Observable final class MenuBarRowHover {
+  private(set) var hoveredID: UUID?
+  /// The pointer in the visible list, kept so a scroll or a row that opens finds the row now under it.
+  @ObservationIgnored private var pointer: CGPoint?
+  @ObservationIgnored private var scrollOffset: CGFloat = 0
+  @ObservationIgnored private var layout = MenuBarRowLayout()
+
+  func point(_ pointer: CGPoint?) {
+    self.pointer = pointer
+    resolve()
+  }
+
+  func scroll(to offset: CGFloat) {
+    scrollOffset = offset
+    resolve()
+  }
+
+  func update(_ layout: MenuBarRowLayout) {
+    self.layout = layout
+    resolve()
+  }
+
+  private func resolve() {
+    let id = pointer.flatMap { layout.row(atY: $0.y + scrollOffset) }
+    if hoveredID != id { hoveredID = id }
+  }
+}
+
+private struct MenuBarRowFill: View {
+  let hover: MenuBarRowHover
+  let id: UUID
+  let canExpand: Bool
+  let isFocused: Bool
+  let previewHovered: Bool
+
+  var body: some View {
+    let hovered = hover.hoveredID == id || previewHovered
+    RoundedRectangle(cornerRadius: 6)
+      .fill(isFocused ? MenuBarPresentation.rowHighlight : MenuBarPresentation.rowHover)
+      .opacity(canExpand && (isFocused || hovered) ? 1 : 0)
+      .animation(MenuBarPresentation.hoverFade, value: hovered)
+  }
+}
+
+private struct MenuBarRowEye: View {
+  let hover: MenuBarRowHover
+  let account: MenuBarAccountSnapshot
+  let showsInTray: Bool
+  let forced: Bool
+
+  var body: some View {
+    AccountTrayEye(accountID: account.id, name: account.identity, showsInTray: showsInTray,
+      hovered: hover.hoveredID == account.id || forced, hoverFade: MenuBarPresentation.hoverFade)
+  }
+}
+
+/// The × of the reminder line, shown while the pointer is on the row.
+private struct MenuBarReminderDismiss: View {
+  let hover: MenuBarRowHover
+  let account: MenuBarAccountSnapshot
+
+  var body: some View {
+    let shown = hover.hoveredID == account.id
+    // A miss would open or close the row.
+    AIMSmallButton(grow: 4) { MenuBarReminder.hide(account) } label: {
+      Image(systemName: "xmark").aimFont(.help).fontWeight(.bold).imageScale(.small)
+        .foregroundStyle(MenuBarPresentation.quietInk)
+        .frame(width: 16, height: 16)
+        .background(Circle().fill(Color.primary.opacity(0.08)))
+    }
+    .buttonStyle(.plain).focusEffectDisabled()
+    .opacity(shown ? 1 : 0).allowsHitTesting(shown)
+    .animation(MenuBarPresentation.hoverFade, value: shown)
+    .help("Hide until reset")
+    .accessibilityLabel("Hide reminder until reset")
+  }
+}
+
+/// A row's click area: the row and the part of its fill that hangs below it.
+private struct MenuBarRowHitShape: Shape {
+  func path(in rect: CGRect) -> Path {
+    Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width,
+      height: rect.height + MenuBarPresentation.hoverOverhang))
+  }
+}
+
 struct MenuBarRow: View, Equatable {
   let account: MenuBarAccountSnapshot
   let now: Date
@@ -480,6 +616,7 @@ struct MenuBarRow: View, Equatable {
   let canSwitch: Bool
   let isRefreshingUsage: Bool
   let store: MenuBarPopoverStore
+  let hover: MenuBarRowHover
   var previewHovered = false
   var showsInTray = true
 
@@ -488,13 +625,11 @@ struct MenuBarRow: View, Equatable {
       && lhs.isSwitching == rhs.isSwitching && lhs.isFocused == rhs.isFocused && lhs.error == rhs.error
       && lhs.expanded == rhs.expanded
       && lhs.canSwitch == rhs.canSwitch && lhs.isRefreshingUsage == rhs.isRefreshingUsage
-      && lhs.store === rhs.store && lhs.previewHovered == rhs.previewHovered
+      && lhs.store === rhs.store && lhs.hover === rhs.hover && lhs.previewHovered == rhs.previewHovered
       && lhs.showsInTray == rhs.showsInTray
   }
 
   @AppStorage(ResetDisplay.hourFormatKey) private var hourFormat = HourFormat.auto.rawValue
-  @State private var hovered = false
-  @State private var pointerInside = false
   @State private var barsVisible = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -547,8 +682,8 @@ struct MenuBarRow: View, Equatable {
     }
     .uiLint(.align("menuBarRows", .start), .align("menuBarRowsEnd", .end))
     .background {
-      RoundedRectangle(cornerRadius: 6)
-        .fill(!canExpand ? .clear : isFocused ? P.rowHighlight : hovered || previewHovered ? P.rowHover : .clear)
+      MenuBarRowFill(hover: hover, id: account.id, canExpand: canExpand, isFocused: isFocused,
+        previewHovered: previewHovered)
         .uiLint(.align("menuBarHoverFill", .start))
         .padding(.leading, P.rowPaddingH - 4)
         .padding(.trailing, P.rowPaddingH - 4 - AIMScroller.gutter)
@@ -574,14 +709,7 @@ struct MenuBarRow: View, Equatable {
           .accessibilityLabel(allow ? "Allow access to \(account.identity)" : "Sign in to \(account.identity)")
       }
     }
-    .contentShape(Rectangle())
-    .onHover {
-      pointerInside = $0
-      hovered = canExpand && $0
-    }
-    // A closed popover sends no hover exit, so the row under the pointer would stay filled next time.
-    .onDisappear { hovered = false; pointerInside = false }
-    .animation(.easeOut(duration: 0.12), value: hovered)
+    .contentShape(MenuBarRowHitShape())
     .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.9), value: account.isActive)
     .onAppear { withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .easeOut(duration: 0.3)) { barsVisible = true } }
     .onTapGesture { store.toggleExpanded(account) }
@@ -619,18 +747,7 @@ struct MenuBarRow: View, Equatable {
       Text(UsageReminder.lineText(hit, now: now)).aimText(.secondary, tint: AIMTheme.amber)
         .monospacedDigit().lineLimit(1)
       Spacer(minLength: 0)
-      // A miss would open or close the row.
-      AIMSmallButton(grow: 4) { MenuBarReminder.hide(account) } label: {
-        Image(systemName: "xmark").aimFont(.help).fontWeight(.bold).imageScale(.small)
-          .foregroundStyle(P.secondaryInk)
-          .frame(width: 16, height: 16)
-          .background(Circle().fill(Color.primary.opacity(0.08)))
-      }
-      .buttonStyle(.plain).focusEffectDisabled()
-      .opacity(pointerInside ? 1 : 0).allowsHitTesting(pointerInside)
-      .animation(.easeOut(duration: 0.12), value: pointerInside)
-      .help("Hide until reset")
-      .accessibilityLabel("Hide reminder until reset")
+      MenuBarReminderDismiss(hover: hover, account: account)
     }
     .foregroundStyle(AIMTheme.amber)
     .frame(height: P.lineHeight)
@@ -667,7 +784,7 @@ struct MenuBarRow: View, Equatable {
       }
       .frame(width: P.tileSize, height: P.headerHeight)
       Text(account.identity)
-        .aimText(.body)
+        .aimText(.body).fontWeight(.medium)
         .lineLimit(1).truncationMode(.tail)
         .frame(maxWidth: .infinity, alignment: .leading)
         .help(account.identity)
@@ -693,8 +810,8 @@ struct MenuBarRow: View, Equatable {
           .accessibilityLabel("Copy account error")
         }
         if account.showsUsage {
-          AccountTrayEye(accountID: account.id, name: account.identity, showsInTray: showsInTray,
-            hovered: pointerInside || previewHovered || isFocused)
+          MenuBarRowEye(hover: hover, account: account, showsInTray: showsInTray,
+            forced: previewHovered || isFocused)
         }
       }
     }
@@ -704,7 +821,7 @@ struct MenuBarRow: View, Equatable {
     switch P.content(for: account, expanded: true) {
     case .signIn:
       Text(P.promptSubtitle(for: account))
-        .aimText(.secondary, tint: P.secondaryInk).lineLimit(1)
+        .aimText(.secondary, tint: P.quietInk).lineLimit(1)
         .help(P.promptHelp(for: account))
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: P.signInHeight)
@@ -773,7 +890,7 @@ struct MenuBarLine: View {
   private typealias P = MenuBarPresentation
 
   static func labelText(_ label: String, help: String? = nil, width: CGFloat) -> some View {
-    Text(label).aimText(.secondary, tint: P.secondaryInk)
+    Text(label).aimText(.secondary, tint: P.quietInk)
       .fixedSize(horizontal: true, vertical: false)
       .uiLint(.align("menuBarUsageLabelInk", .start))
       .frame(width: width, alignment: .leading)
@@ -782,7 +899,7 @@ struct MenuBarLine: View {
 
   /// A value without a bar: it starts at the bar column's left edge, one line, tail-truncated.
   static func valueText(_ value: String, _ account: MenuBarAccountSnapshot) -> some View {
-    Text(value).aimText(.secondary, tint: P.secondaryInk).monospacedDigit()
+    Text(value).aimText(.secondary, tint: P.quietInk).monospacedDigit()
       .lineLimit(1).truncationMode(.tail)
       .frame(maxWidth: .infinity, alignment: .leading)
       .uiLint(.align(P.valueGroup(account), .start))
@@ -797,15 +914,19 @@ struct MenuBarLine: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      if line.isHeading, let pool = line.label {
+      if let help = line.limitsHelp {
+        Label(AntigravityLimits.short, systemImage: "questionmark.circle")
+          .aimText(.secondary, tint: P.quietInk).help(help).accessibilityLabel(help)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else if line.isHeading, let pool = line.label {
         // A pool heading spans the row; it never widens the label column.
-        Text(pool).aimText(.caption, tint: P.secondaryInk).lineLimit(1).truncationMode(.tail)
+        Text(pool).aimText(.caption).fontWeight(.medium).foregroundStyle(P.strongInk).lineLimit(1).truncationMode(.tail)
           .help(pool)
           .frame(maxWidth: .infinity, alignment: .leading)
           .uiLint(.align("menuBarUsageLabels", .start))
           .accessibilityAddTraits(.isHeader)
       } else if let label = P.displayLabel(line) { labelText(label, help: line.helpTitle) }
-      if line.isHeading {
+      if line.isHeading || line.limitsHelp != nil {
         EmptyView()
       } else if let balance = line.balance {
         valueText(balance)
@@ -824,7 +945,7 @@ struct MenuBarLine: View {
         Text(line.used.map {
           "\(UsagePercentagePreferences.displayedPercentage(forUsed: $0, showsUsed: showsUsed))%"
         } ?? "—")
-          .aimText(.secondary, tint: P.secondaryInk).monospacedDigit()
+          .aimText(.secondary, tint: P.strongInk).monospacedDigit()
           .contentTransition(reduceMotion ? .opacity : .numericText())
           .animation(.easeOut(duration: 0.24), value: line.used)
           .animation(.easeOut(duration: 0.24), value: showsUsed)
@@ -835,7 +956,7 @@ struct MenuBarLine: View {
         Text(line.resetsAt.map {
           P.resetText($0, now: now, exact: exact, hourFormat: format, used: line.used)
         } ?? "")
-          .aimText(.secondary, tint: P.secondaryInk).monospacedDigit().lineLimit(1)
+          .aimText(.secondary, tint: P.quietInk).monospacedDigit().lineLimit(1)
           .frame(width: P.resetWidth, alignment: .trailing)
           .help(help ?? "")
           .accessibilityLabel(help ?? "")
@@ -930,7 +1051,7 @@ struct MenuBarFooter: View {
       } label: {
         HStack(spacing: 8) {
           Text("Open Switch").aimText(.body)
-          Text("⌘O").aimText(.secondary, tint: P.secondaryInk)
+          Text("⌘O").aimText(.secondary, tint: P.quietInk)
         }
       }
       .buttonStyle(MenuBarButtonStyle())
@@ -1030,7 +1151,7 @@ private struct MenuBarButtonStyle: ButtonStyle {
       .contentShape(RoundedRectangle(cornerRadius: 5))
       .opacity(isEnabled ? 1 : 0.45)
       .onHover { hovered = $0 }
-      .animation(.easeOut(duration: 0.12), value: hovered)
+      .animation(MenuBarPresentation.hoverFade, value: hovered)
       .animation(.easeOut(duration: AIMMotion.state), value: configuration.isPressed)
       .uiLint(.control)
   }

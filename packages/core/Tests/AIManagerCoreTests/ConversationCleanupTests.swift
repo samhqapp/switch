@@ -37,6 +37,77 @@ final class ConversationCleanupTests: XCTestCase {
 
     private func category(_ scan: CleanupScan, _ id: String) -> CleanupCategory? { scan.categories.first { $0.id == id } }
 
+    func testLinkedClaudeProjectsArchiveReopensWithoutAccountAndRestores() async throws {
+        let projects = root.appending(path: "external/projects")
+        let chat = projects.appending(path: "-lab/one.jsonl")
+        let extra = projects.appending(path: "-lab/one/subagents/child.jsonl")
+        let org = UUID().uuidString.lowercased()
+        let owner = #"{"type":"session-owner","organizationUuid":"\#(org)"}"# + "\n"
+        let content = Data((owner + String(repeating: "{\"type\":\"user\",\"message\":\"fixture\"}\n", count: 30000)).utf8)
+        try CoreSupport.atomicWrite(content, to: chat, fileManager: files)
+        try CoreSupport.atomicWrite(Data("child".utf8), to: extra, fileManager: files)
+        try files.createSymbolicLink(at: home.appending(path: "projects"), withDestinationURL: projects)
+        try files.createSymbolicLink(at: projects.appending(path: "-linked"), withDestinationURL: chat.deletingLastPathComponent())
+        let locations = source(.claude).cleanupLocations
+        XCTAssertEqual(locations.count, 2)
+        let linked = try XCTUnwrap(locations.last)
+        let cleanup = ConversationCleanup(home: linked.home, userHome: user)
+        func move() throws -> ConversationCleanupBatch {
+            let scan = try CleanupScanner(source: linked, now: later).scan()
+            let items = try XCTUnwrap(category(scan, "conversations")).selectable
+            XCTAssertEqual(items.count, 1)
+            return try cleanup.moveToTrash(cleanup.review(items))
+        }
+        let batch = try move()
+        print("ARCHIVE_FIXTURE original=\(content.count + 5) stored=\(batch.bytes) saved=\(batch.savedBytes)")
+        XCTAssertGreaterThan(batch.savedBytes, Int64(content.count / 2))
+        XCTAssertFalse(files.fileExists(atPath: chat.path))
+        XCTAssertFalse(files.fileExists(atPath: extra.path))
+        let manager = try AccountManager(paths: paths, writerCheck: { _ in .inactive })
+        let reopened = try await manager.cleanupTrash(linked)
+        XCTAssertEqual(reopened.first?.unmatchedOrganizationIDs, [org])
+        XCTAssertEqual(reopened.first?.savedBytes, batch.savedBytes)
+        let folder = projects.appending(path: ".switch-trash/\(batch.id.uuidString)")
+        let plain = folder.appending(path: "0/-lab/one.jsonl")
+        let database = try XCTUnwrap(batch.items.first).storedURL(folder, "-lab/one.jsonl")
+        XCTAssertEqual(database.pathExtension, "sqlite")
+        try Data("new chat".utf8).write(to: chat)
+        XCTAssertThrowsError(try cleanup.restore(batch.id))
+        XCTAssertEqual(try Data(contentsOf: chat), Data("new chat".utf8))
+        try files.removeItem(at: chat)
+        // A crash just after the archive journal was committed left both copies.
+        try content.write(to: plain)
+        try cleanup.restore(batch.id)
+        XCTAssertEqual(try Data(contentsOf: chat), content)
+        XCTAssertEqual(try Data(contentsOf: extra), Data("child".utf8))
+        XCTAssertFalse(files.fileExists(atPath: database.path))
+        let second = try move()
+        let secondFolder = projects.appending(path: ".switch-trash/\(second.id.uuidString)")
+        try content.write(to: secondFolder.appending(path: "0/-lab/one.jsonl"))
+        try cleanup.permanentlyRemove(second.id)
+        XCTAssertTrue(try cleanup.batches().isEmpty)
+        XCTAssertFalse(files.fileExists(atPath: secondFolder.appending(path: "0/-lab/one.jsonl").path))
+        XCTAssertFalse(try files.contentsOfDirectory(atPath: secondFolder.path).contains { $0.hasSuffix(".sqlite") })
+    }
+
+    func testInterruptedArchivePurgeDoesNotHideOtherBatches() throws {
+        let cleanup = ConversationCleanup(home: home, userHome: user)
+        func move(_ name: String) throws -> ConversationCleanupBatch {
+            try CoreSupport.atomicWrite(Data(repeating: 65, count: 96_000),
+                to: home.appending(path: "projects/-test/\(name).jsonl"), fileManager: files)
+            return try cleanup.moveToTrash(cleanup.review(XCTUnwrap(category(scan(.claude), "conversations")).selectable))
+        }
+        var first = try move("first")
+        let second = try move("second")
+        let folder = home.appending(path: ".switch-trash/\(first.id.uuidString)")
+        first.phase = "removing"
+        try JSONEncoder().encode(first).write(to: folder.appending(path: "manifest.json"))
+        let item = try XCTUnwrap(first.items.first)
+        try files.removeItem(at: item.storedURL(folder, item.path))
+        XCTAssertEqual(try cleanup.batches().map(\.id), [second.id])
+        try cleanup.restore(second.id)
+    }
+
     func testLinkedFilesCannotHideSiblingConversationFolders() throws {
         let external = root.appending(path: "outside.jsonl")
         try Data("Do not follow this linked transcript.\n".utf8).write(to: external)

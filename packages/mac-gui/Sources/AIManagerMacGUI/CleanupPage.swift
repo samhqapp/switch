@@ -144,6 +144,7 @@ struct CleanupPage: View {
   @State private var useSamples = false
   @State private var anchor = Date()
   @State private var loading = false
+  @State private var imagePass: UUID?
   @State private var error: String?
   @State private var review: CleanupReview?
   @State private var showReviewItems = false
@@ -179,7 +180,9 @@ struct CleanupPage: View {
   /// Old app versions and the like are not dated by use, so every range shows them.
   private func visible(_ category: CleanupGroup) -> [CleanupEntry] {
     let items = category.ageBased ? category.selectable.filter { matches($0.updatedAt) } : category.selectable
-    return ["conversations", "archived", "agents"].contains(category.kind) ? items.filter { conversationFilter.matches($0.item) } : items
+    guard ["conversations", "archived", "agents"].contains(category.kind) else { return items }
+    let filter = conversationFilter
+    return items.filter { filter.matches($0.item) }
   }
   private var projects: Set<String> {
     get { Set((try? JSONDecoder().decode([String].self, from: projectsData)) ?? []) }
@@ -192,7 +195,8 @@ struct CleanupPage: View {
     (groups ?? []).filter { ["conversations", "archived", "agents"].contains($0.kind) }.flatMap(\.items)
   }
   private var matchingConversations: [CleanupEntry] {
-    conversations.filter { matches($0.updatedAt) && conversationFilter.matches($0.item) }
+    let filter = conversationFilter
+    return conversations.filter { matches($0.updatedAt) && filter.matches($0.item) }
   }
   private var visibleSamples: [CleanupUsageSample] { samples.filter { matches($0.fetchedAt) } }
   private var shownCategories: [CleanupGroup] { (groups ?? []).filter { !visible($0).isEmpty } }
@@ -223,6 +227,10 @@ struct CleanupPage: View {
     .task(id: preparingPage || !model.isMainWindowOpen ? nil : targetKey) {
       guard !preparingPage, model.isMainWindowOpen, !Task.isCancelled else { return }
       if groups == nil || scannedKey != targetKey { await reload() }
+    }
+    .task(id: preparingPage || !model.isMainWindowOpen ? nil : imagePass) {
+      guard !preparingPage, model.isMainWindowOpen, let pass = imagePass else { return }
+      await loadImages(pass)
     }
     .onChange(of: rangeRaw) { _, _ in resetSelection() }
     .onChange(of: fromTime) { _, _ in resetSelection() }
@@ -268,7 +276,7 @@ struct CleanupPage: View {
           AIMDateField(title: "Through", selection: Binding(get: { through }, set: { through = $0 }), after: from)
         }
         Spacer(minLength: 0)
-        if loading { ProgressView().controlSize(.small) }
+        if loading || imagePass != nil { ProgressView().controlSize(.small) }
         AIMButton(title: "Reload", icon: .refresh, disabled: busy) { Task { await reload() } }
       }
     }
@@ -532,7 +540,7 @@ struct CleanupPage: View {
   }
 
   private func reviewNote(_ review: CleanupReview) -> String {
-    var note = "Items move to Switch's recoverable trash inside the tool folder. Moving does not free disk space until you remove them for good."
+    var note = "Switch compresses conversations in recoverable trash when it saves space. Restore brings them back. Remove for good deletes the archived copy too."
     if review.groups.contains(where: { $0.kind == "images" }) {
       note += " A chat that loses its pasted images keeps a copy without them; the original waits in the trash."
     }
@@ -589,6 +597,7 @@ struct CleanupPage: View {
   private func reload() async {
     let sources = targets, key = targetKey, labeled = all
     guard !sources.isEmpty else { return }
+    imagePass = nil
     loading = true
     defer { loading = false }
     error = nil
@@ -598,7 +607,7 @@ struct CleanupPage: View {
     for source in sources {
       guard !Task.isCancelled, model.isMainWindowOpen else { return }
       do {
-        let scan = try await model.cleanupScan(source)
+        let scan = try await model.cleanupScan(source, includeImages: false)
         let batches = try await model.cleanupTrash(source)
         scanned += 1
         nextGroups += scan.categories.map { CleanupGroup(source: source, category: $0, labeled: labeled) }
@@ -629,6 +638,25 @@ struct CleanupPage: View {
     untouchedText = notes.isEmpty ? nil : notes.joined(separator: " ")
     scannedKey = key
     resetSelection()
+    if sources.contains(where: { [.claude, .codex].contains($0.tool) }) { imagePass = UUID() }
+  }
+
+  /// Measuring embedded pictures reads entire transcripts. Let the first pass be usable
+  /// while this runs, and never reset a selection made during the scan.
+  private func loadImages(_ pass: UUID) async {
+    let key = targetKey
+    for source in targets where [.codex, .claude].contains(source.tool) {
+      let chats = conversations.filter { $0.source.id == source.id }.map(\.item)
+      guard !chats.isEmpty else { continue }
+      let job = Task.detached(priority: .utility) { AccountManager.cleanupImages(source, transcripts: chats) }
+      let category = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+      guard !Task.isCancelled, model.isMainWindowOpen, pass == imagePass, key == targetKey else { return }
+      if let category {
+        let group = CleanupGroup(source: source, category: category, labeled: all)
+        if groups?.contains(where: { $0.id == group.id }) == false { groups?.append(group) }
+      }
+    }
+    if pass == imagePass { imagePass = nil }
   }
 
   private func makeReview() async {
@@ -814,7 +842,12 @@ extension CleanupPage {
             if all { ProviderMark(providerID: entry.source.providerID, size: 20) }
             VStack(alignment: .leading, spacing: 2) {
               Text("\(all ? entry.source.title + " · " : "")\(items(batch.items.count)) · \(MaintenanceStore.size(batch.bytes))").aimText(.body)
-              Text("Moved \(batch.createdAt.formatted(date: .abbreviated, time: .shortened))").aimText(.secondary).monospacedDigit()
+              Text(batch.savedBytes > 0
+                ? "Saved \(MaintenanceStore.size(batch.savedBytes)) · \(batch.createdAt.formatted(date: .abbreviated, time: .shortened))"
+                : "Moved \(batch.createdAt.formatted(date: .abbreviated, time: .shortened))").aimText(.secondary).monospacedDigit()
+              if let count = batch.unmatchedOrganizationIDs?.count, count > 0 {
+                Text(count == 1 ? "1 organization without a login" : "\(count) organizations without a login").aimText(.secondary)
+              }
             }
             Spacer()
             AIMButton(title: "Restore", icon: .refresh, disabled: busy) { Task { await restore(entry) } }

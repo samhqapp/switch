@@ -78,9 +78,9 @@ struct AIManagerCLI {
     private static func readWindowData(_ arguments: [String], input: CommandLineInput) async throws -> Data {
         let paths = input.paths
         let manager = try AccountManager(paths: paths)
-        if arguments.first == "_window-cleanup", arguments.count == 2 {
+        if ["_window-cleanup", "_window-cleanup-first"].contains(arguments.first ?? ""), arguments.count == 2 {
             let source = try await MaintenanceCommands.source(arguments[1], input: input, manager: manager)
-            return try JSONEncoder().encode(AccountManager.scanCleanup(source))
+            return try JSONEncoder().encode(AccountManager.scanCleanup(source, includeImages: arguments.first == "_window-cleanup"))
         }
         let ledger = try await manager.usageHistoryCache()
         let pricing = ClaudePricingSource(cacheURL: paths.applicationSupport.appending(path: "cache/model-pricing.json"))

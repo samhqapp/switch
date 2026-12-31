@@ -231,6 +231,15 @@ final class ProvidersIDETests: XCTestCase {
         XCTAssertNil(AntigravityCLIUsage.signedInEmail(logs: logs, since: started))
         try Data("I1204 auth email=New@Gmail.com".utf8).write(to: new)
         XCTAssertEqual(AntigravityCLIUsage.signedInEmail(logs: logs, since: started), "new@gmail.com")
+        let concurrent = logs.appending(path: "cli-concurrent.log")
+        try Data("auth email=new@gmail.com".utf8).write(to: concurrent)
+        XCTAssertEqual(AntigravityCLIUsage.signedInEmail(logs: logs, since: started), "new@gmail.com")
+        try Data("auth email=other@example.test".utf8).write(to: concurrent)
+        XCTAssertNil(AntigravityCLIUsage.signedInEmail(logs: logs, since: started))
+        try Data("starting".utf8).write(to: concurrent)
+        XCTAssertNil(AntigravityCLIUsage.signedInEmail(logs: logs, since: started))
+        XCTAssertEqual(AntigravityCLIUsage.signedInEmail(logs: logs, since: started,
+            excluding: [concurrent.lastPathComponent]), "new@gmail.com")
 
         XCTAssertEqual(AntigravityLimits.help(for: AntigravityLimits.notSignedIn), AntigravityLimits.notSignedIn)
         XCTAssertNil(AntigravityLimits.help(for: "agy could not read Antigravity limits."))

@@ -596,6 +596,42 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertLessThan(each, max(0.1, buildTime))
     }
 
+    /// The year is read in 27 fortnight batches. Each rate table normalizes the whole price catalog,
+    /// so one load asks for the catalog and builds its table once, not once per batch.
+    func testYearLoadsBuildTheRateTableOnce() async throws {
+        final class Calls: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func bump() { lock.withLock { count += 1 } }
+            var value: Int { lock.withLock { count } }
+        }
+        let ledger = try ledger()
+        var days: [String: Int64] = [:]
+        var models: [String: CodexModelUsage] = [:]
+        for offset in stride(from: -364, through: 0, by: 14) {
+            days[utcDay(offset)] = 100
+            models[utcDay(offset) + "\u{1F}gpt-5.1-codex"] = .init(tokens: 100, input: 60, cached: 20, output: 40)
+        }
+        XCTAssertEqual(days.count, 27, "one priced day in every batch")
+        try await ledger.recordTranscriptActivity(.init(
+            threadID: "t", project: "/Projects/p", firstEvent: "e", eventCount: days.count,
+            totalTokens: Int64(days.count * 100), days: days, complete: true, models: models), fallbackID: "f")
+        let expected = 27 * (40 * 1 + 20 * 0.1 + 40 * 10) / 1e6
+
+        let snapshotCalls = Calls()
+        let history = UsageHistory(sources: .init(
+            ledger: ledger, pricing: { [rates] in snapshotCalls.bump(); return rates }))
+        let snap = await history.snapshot(now: now, ingest: false)
+        XCTAssertEqual(snapshotCalls.value, 1)
+        XCTAssertEqual(snap.points.compactMap(\.costUSD).reduce(0, +), expected, accuracy: 1e-9)
+
+        let activityCalls = Calls()
+        let activity = try await UsageHistory.activityDays(
+            ledger: ledger, days: 366, now: now, pricing: { [rates] in activityCalls.bump(); return rates })
+        XCTAssertEqual(activityCalls.value, 1)
+        XCTAssertEqual(activity.compactMap(\.costUSD).reduce(0, +), expected, accuracy: 1e-9)
+    }
+
     func testLedgerYearReadsWithinBudgetAfterTheFirstScan() async throws {
         let ledger = try ledger()
         for thread in 0..<30 {
