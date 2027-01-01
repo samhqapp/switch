@@ -2,78 +2,19 @@ import AIManagerCore
 import AppKit
 import SwiftUI
 
-enum CleanupCheckState { case off, mixed, on }
-
-/// A checkbox with a third "some" state, drawn like the shared checkbox.
-struct CleanupCheck: View {
-  let state: CleanupCheckState
-  let label: String
-  var disabled = false
-  let action: () -> Void
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    let box = RoundedRectangle(cornerRadius: 4, style: .continuous)
-    // A miss would open or close the row, so the box takes half the gap to its neighbors too.
-    AIMSmallButton(grow: AIMTheme.rowSpacing / 2, action: action) {
-      ZStack {
-        box.fill(state == .off ? AIMTheme.controlFill : AIMTheme.checkedControlFill)
-        Color.clear.aimBorder(state == .off ? AIMTheme.controlBorder : Color.clear, in: box)
-        if state != .off {
-          Image(systemName: state == .on ? "checkmark" : "minus").aimFont(.caption).fontWeight(.bold)
-            .foregroundStyle(Color.white)
-        }
-      }
-      .frame(width: 16, height: 16)
-    }
-    .buttonStyle(.plain)
-    .opacity(disabled ? 0.45 : 1)
-    .disabled(disabled)
-    .animation(reduceMotion ? nil : AIMMotion.fade(AIMMotion.state), value: state)
-    .accessibilityLabel(label)
-    .accessibilityValue(state == .on ? "Checked" : (state == .mixed ? "Some checked" : "Unchecked"))
-    .accessibilityAddTraits(.isToggle)
-  }
-}
-
-/// How far a row's hover fill sits from the card's edges and the hairline under the title: the same on every side.
-private let cleanupHoverInset: CGFloat = 6
-
-/// One row of the cleanup list: a hover fill, then the content on the card's inset.
-struct CleanupRowBox<Content: View>: View {
-  var indent: CGFloat = 0
-  var minHeight: CGFloat = AIMTheme.rowHeight
-  @ViewBuilder var content: Content
-  @State private var hovering = false
-
-  var body: some View {
-    HStack(spacing: AIMTheme.rowSpacing) { content }
-      .padding(.leading, AIMTheme.cardInset + indent)
-      .padding(.trailing, AIMTheme.cardInset)
-      .padding(.vertical, 4)
-      .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
-      .background {
-        RoundedRectangle(cornerRadius: AIMTheme.rowFillRadius, style: .continuous)
-          .fill(AIMTheme.rowHover).opacity(hovering ? 1 : 0)
-          .padding(.horizontal, cleanupHoverInset).padding(.vertical, AIMTheme.highlightInset)
-          .animation(AIMMotion.fade(AIMMotion.hover), value: hovering)
-          .allowsHitTesting(false)
-      }
-      .contentShape(Rectangle())
-      .onHover { hovering = $0 }
-  }
-}
-
 /// A reviewed cleanup: exact items and bytes, waiting for one confirmation.
 /// "All tools" reviews each tool on its own, so it holds one plan per tool.
-struct CleanupReview {
+struct CleanupReview: Identifiable {
   struct Group: Identifiable {
-    let id: String; let kind: String; let source: CleanupSource; let title: String; let count: Int; let bytes: Int64
+    let id: String; let kind: String; let source: CleanupSource; let title: String
+    let risk: CleanupCategory.Risk; let items: [CleanupEntry]
+    var count: Int { items.count }
+    var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
   }
+  let id = UUID()
   let plans: [(source: CleanupSource, plan: ConversationCleanupPlan)]
   let groups: [Group]
   let samples: [CleanupUsageSample]
-  var entries: [CleanupEntry] { plans.flatMap { part in part.plan.items.map { CleanupEntry(source: part.source, item: $0) } } }
   var itemCount: Int { plans.reduce(0) { $0 + $1.plan.items.count } }
   var bytes: Int64 { plans.reduce(0) { $0 + $1.plan.bytes } }
 }
@@ -119,6 +60,8 @@ struct CleanupTrashEntry: Identifiable {
   var id: String { source.id + "|" + batch.id.uuidString }
 }
 
+/// Cleanup as a file browser: categories on the left, single files on the right.
+/// It fills the height it gets, and each side scrolls by itself.
 struct CleanupPage: View {
   @Environment(\.preparingPage) private var preparingPage
   @ObservedObject var model: AccountViewModel
@@ -126,9 +69,10 @@ struct CleanupPage: View {
   @AppStorage(MaintenancePlace.rangeKey) private var rangeRaw = CleanupDateRange.olderMonth.rawValue
   @AppStorage(MaintenancePlace.fromKey) private var fromTime = Date().addingTimeInterval(-30 * 86_400).timeIntervalSince1970
   @AppStorage(MaintenancePlace.throughKey) private var throughTime = Date().timeIntervalSince1970
-  @AppStorage(MaintenancePlace.expandedKey) private var expandedRaw = ""
   @AppStorage("cleanupProjects") private var projectsData = Data()
   @AppStorage("cleanupTitle") private var titleQuery = ""
+  /// The open place on the left: a category id, or one of the fixed places below.
+  @AppStorage("cleanupPlace") private var place = ""
   @FocusState private var titleFocused: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Nil until the first scan ends.
@@ -147,15 +91,28 @@ struct CleanupPage: View {
   @State private var imagePass: UUID?
   @State private var error: String?
   @State private var review: CleanupReview?
-  @State private var showReviewItems = false
-  @State private var confirming = false
   @State private var removingBatch: CleanupTrashEntry?
+  @State private var restoring: BackupRestoreRequest?
+
+  // A category can be named "backups" too, so the fixed places carry a prefix.
+  private static let usagePlace = "place:usage"
+  private static let backupsPlace = "place:backups"
+  private static let trashPlace = "place:trash"
+  private static let conversationKinds: Set<String> = ["conversations", "archived", "agents"]
+
+  /// A category with the items that the filters leave, worked out once for each draw.
+  private struct Shown: Identifiable {
+    let group: CleanupGroup
+    let items: [CleanupEntry]
+    var id: String { group.id }
+    var safe: Bool { group.risk == .safe }
+    var bytes: Int64 { items.reduce(0) { $0 + $1.bytes } }
+  }
 
   private var targets: [CleanupSource] { store.cleanupTargets }
   private var all: Bool { store.cleanupAll }
   private var targetKey: String { targets.map(\.id).joined(separator: ",") }
   private var toolName: String { all ? "All tools" : targets.first?.title ?? "This tool" }
-  private var hasCodex: Bool { targets.contains { $0.tool == .codex } }
   private var busy: Bool { loading || model.isBusy }
   private var range: CleanupDateRange {
     get { CleanupDateRange(rawValue: rangeRaw) ?? .olderMonth }
@@ -169,10 +126,6 @@ struct CleanupPage: View {
     get { Date(timeIntervalSince1970: throughTime) }
     nonmutating set { throughTime = newValue.timeIntervalSince1970 }
   }
-  private var expanded: Set<String> {
-    get { Set(expandedRaw.split(separator: "\n").map(String.init)) }
-    nonmutating set { expandedRaw = newValue.sorted().joined(separator: "\n") }
-  }
 
   // MARK: Derived data
 
@@ -180,7 +133,7 @@ struct CleanupPage: View {
   /// Old app versions and the like are not dated by use, so every range shows them.
   private func visible(_ category: CleanupGroup) -> [CleanupEntry] {
     let items = category.ageBased ? category.selectable.filter { matches($0.updatedAt) } : category.selectable
-    guard ["conversations", "archived", "agents"].contains(category.kind) else { return items }
+    guard Self.conversationKinds.contains(category.kind) else { return items }
     let filter = conversationFilter
     return items.filter { filter.matches($0.item) }
   }
@@ -191,39 +144,69 @@ struct CleanupPage: View {
   private var conversationFilter: ConversationCleanupFilter {
     ConversationCleanupFilter(projects: projects, title: titleQuery)
   }
+  private var hasConversationFilter: Bool { !projects.isEmpty || !titleQuery.isEmpty }
   private var conversations: [CleanupEntry] {
-    (groups ?? []).filter { ["conversations", "archived", "agents"].contains($0.kind) }.flatMap(\.items)
-  }
-  private var matchingConversations: [CleanupEntry] {
-    let filter = conversationFilter
-    return conversations.filter { matches($0.updatedAt) && filter.matches($0.item) }
+    (groups ?? []).filter { Self.conversationKinds.contains($0.kind) }.flatMap(\.items)
   }
   private var visibleSamples: [CleanupUsageSample] { samples.filter { matches($0.fetchedAt) } }
-  private var shownCategories: [CleanupGroup] { (groups ?? []).filter { !visible($0).isEmpty } }
+  /// Safe files first, then the owner's work. Conversations stay listed while a filter hides all of them.
+  private var shownCategories: [Shown] {
+    let list = (groups ?? []).map { Shown(group: $0, items: visible($0)) }.filter {
+      !$0.items.isEmpty || (hasConversationFilter && Self.conversationKinds.contains($0.group.kind))
+    }
+    return list.filter(\.safe) + list.filter { !$0.safe }
+  }
   /// A chat picked for removal drops its own pasted-images row, so one file is never handled twice.
-  private var selectedItems: [CleanupEntry] {
-    let picked = (groups ?? []).flatMap { visible($0) }.filter { selection.contains($0.id) }
+  private func selectedItems(_ shown: [Shown]) -> [CleanupEntry] {
+    let picked = shown.flatMap(\.items).filter { selection.contains($0.id) }
     let removed = Set(picked.filter { !$0.isRewrite }.map { $0.source.id + "|" + $0.path })
     return picked.filter { !$0.isRewrite || !removed.contains($0.source.id + "|" + $0.path) }
   }
-  private var hasSelection: Bool { !selection.isEmpty || (useSamples && !visibleSamples.isEmpty) }
+  private var picksSamples: Bool { useSamples && !visibleSamples.isEmpty }
+
+  /// The Backup checklist rows of the open tools, each once.
+  private var backupSources: [CleanupSource] {
+    var seen: Set<String> = []
+    return targets.compactMap { CleanupBackupFirst.checklistSource($0, in: store) }.filter { seen.insert($0.id).inserted }
+  }
+  private var backupSets: [BackupSet] { backupSources.compactMap { store.set(for: $0) } }
+  private var backups: [BackupHistoryRow] {
+    let keys = Set(backupSources.map(\.id))
+    return store.history.filter { keys.contains($0.set.toolKey) }
+  }
+  private func isWaiting(_ set: BackupSet) -> Bool {
+    if case .waiting? = store.status(for: set)?.state { return true }
+    return false
+  }
+
+  // MARK: Body
 
   var body: some View {
-    VStack(spacing: AIMTheme.cardGap) {
-      controls
-      if targets.isEmpty && (!store.isLoaded || !model.hasLoaded) {
-        AIMSection { AIMSectionLoadingRows() }
-      } else if targets.isEmpty {
-        AIMSection { Text("No supported tool was found on this Mac.").aimText(.secondary) }
-      } else if groups == nil && error == nil {
-        AIMSection("Files") { AIMSectionLoadingRows() }
-      } else if groups == nil {
-        EmptyView()
-      } else {
-        cleanupCards
+    let shown = shownCategories
+    let picked = selectedItems(shown)
+    VStack(spacing: 0) {
+      header(picked)
+      AIMHairline()
+      if let error {
+        Notice(text: error, tone: AIMTheme.amber)
+          .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 10)
+          .transition(.opacity)
+        AIMHairline()
       }
-      errorCard
+      if targets.isEmpty && (!store.isLoaded || !model.hasLoaded) {
+        AIMLoadingRows().padding(.top, 8)
+      } else if targets.isEmpty {
+        message("No supported tool was found on this Mac.")
+      } else if groups == nil && error == nil {
+        AIMLoadingRows().padding(.top, 8)
+      } else {
+        browser(shown).disabled(busy)
+      }
+      Spacer(minLength: 0)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    .focusEffectDisabled(!AIMFocus.showsSystemRings)
+    .animation(reduceMotion ? nil : AIMMotion.fade(AIMMotion.state), value: error)
     .task(id: preparingPage || !model.isMainWindowOpen ? nil : targetKey) {
       guard !preparingPage, model.isMainWindowOpen, !Task.isCancelled else { return }
       if groups == nil || scannedKey != targetKey { await reload() }
@@ -237,17 +220,21 @@ struct CleanupPage: View {
     .onChange(of: throughTime) { _, _ in resetSelection() }
     .onChange(of: projectsData) { _, _ in resetSelection() }
     .onChange(of: titleQuery) { _, _ in resetSelection() }
-    .sheet(isPresented: $confirming) {
-      AIMAppSheet(
-        icon: .app, title: "Move \(review?.itemCount.grouped ?? "0") items to the trash?", actionTitle: "Move to trash",
-        action: {
-          confirming = false
-          Task { await apply() }
+    .sheet(item: $review) { request in
+      CleanupReviewSheet(
+        review: request, store: store,
+        confirm: { first in
+          review = nil
+          Task { await apply(request, backUpFirst: first) }
         },
-        cancel: { confirming = false }
-      ) {
-        AIMSheetMessage(text: "\(MaintenanceStore.size(review?.bytes ?? 0)) (\((review?.bytes ?? 0).grouped) bytes) move to Switch's recoverable trash. Restore brings them back. Nothing is deleted for good.")
-      }
+        cancel: { review = nil })
+        .environment(\.aimCopyPath, model.copyPathAction)
+        .tint(AIMTheme.passiveIcon)
+    }
+    .sheet(item: $restoring) { request in
+      BackupRestoreSheet(request: request, store: store) { restoring = nil }
+        .environment(\.aimCopyPath, model.copyPathAction)
+        .tint(AIMTheme.passiveIcon)
     }
     .sheet(item: $removingBatch) { batch in
       AIMAppSheet(
@@ -263,298 +250,249 @@ struct CleanupPage: View {
     }
   }
 
-  // MARK: Controls
+  // MARK: Header
 
-  private var controls: some View {
-    AIMSection {
-      HStack(spacing: AIMTheme.sectionSpacing) {
-        CleanupRangeSelect(selection: Binding(get: { range }, set: { range = $0 })).disabled(busy)
-        if range == .before {
-          AIMDateField(title: "Before", selection: Binding(get: { from }, set: { from = $0 }))
-        } else if range == .custom {
-          AIMDateField(title: "From", selection: Binding(get: { from }, set: { from = $0 }))
-          AIMDateField(title: "Through", selection: Binding(get: { through }, set: { through = $0 }), after: from)
+  private func header(_ picked: [CleanupEntry]) -> some View {
+    let sets = backupSets
+    let last = backupSources.compactMap { store.lastBackup(of: $0) }.max()
+    let used = groups == nil ? "Reading files…" : "\(MaintenanceStore.size(totalBytes)) used"
+    let detail = last.map { "\(used) · backed up \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "\(used) · never backed up"
+    return HStack(spacing: AIMTheme.rowSpacing) {
+      if all { AllToolsMark(size: 28) }
+      else if let source = targets.first { ProviderMark(providerID: source.providerID, size: 28) }
+      VStack(alignment: .leading, spacing: 2) {
+        Text(toolName).aimText(.section).lineLimit(1).help(toolName)
+        Text(detail).aimText(.secondary).monospacedDigit().lineLimit(1).help(detail)
+      }
+      Spacer(minLength: AIMTheme.rowSpacing)
+      if store.isBackingUp {
+        ProgressView().controlSize(.small).accessibilityLabel("Backing up")
+        Text("Backing up · \((store.progress?.files ?? 0).grouped) files").aimText(.secondary).monospacedDigit()
+        AIMButton(title: "Stop backup") { store.cancelBackup() }
+      } else {
+        Text(selectedText(picked)).aimText(.secondary).monospacedDigit().lineLimit(1).help(selectedText(picked))
+        AIMButton(title: "Back up now", disabled: busy || sets.isEmpty || sets.contains(where: isWaiting) || store.isRestoring) {
+          store.backUpNow(sets)
         }
-        Spacer(minLength: 0)
-        if loading || imagePass != nil { ProgressView().controlSize(.small) }
-        AIMButton(title: "Reload", icon: .refresh, disabled: busy) { Task { await reload() } }
+        .help(sets.isEmpty ? "Turn on backup for \(all ? "a tool" : toolName) first"
+          : sets.contains(where: isWaiting) ? "The backup drive is not connected" : "Back up \(toolName)")
+      }
+      AIMButton(title: "Review", tone: .primary, disabled: busy || (picked.isEmpty && !picksSamples)) {
+        Task { await makeReview() }
       }
     }
+    .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 10)
   }
 
-  // MARK: Categories
+  private func selectedText(_ picked: [CleanupEntry]) -> String {
+    if picked.isEmpty { return picksSamples ? "Usage readings selected" : "Nothing selected" }
+    return "\(MaintenanceStore.size(picked.reduce(0) { $0 + $1.bytes })) selected"
+  }
 
-  private var conversationCard: some View {
-    let items = matchingConversations
-    let choices = Set(conversations.map { $0.project ?? "" }).sorted()
-    return AIMSection("Delete conversations by filter", accessory: {
-      Text("\(items.count.grouped) conversations · \(MaintenanceStore.size(items.reduce(0) { $0 + $1.bytes }))")
-        .aimText(.secondary).monospacedDigit()
-    }) {
-      HStack(spacing: AIMTheme.rowSpacing) {
-        Menu {
-          Button("All projects") { projects = [] }
-          ForEach(choices, id: \.self) { path in
-            Button {
-              var next = projects
-              if !next.insert(path).inserted { next.remove(path) }
-              projects = next
-            } label: {
-              Label(path.isEmpty ? "No project" : path, systemImage: projects.contains(path) ? "checkmark" : "folder")
-            }
-          }
-        } label: { Text(projects.isEmpty ? "All projects" : "\(projects.count) projects") }
-        .menuStyle(.borderlessButton).fixedSize()
-        Text("Title").aimText(.secondary)
-        TextField("Match title text", text: $titleQuery).textFieldStyle(.plain).focused($titleFocused)
-          .aimFieldChrome(focused: titleFocused).accessibilityLabel("Conversation title contains")
-          .frame(minWidth: 300)
-      }
-      Text("Use the app picker above and the date range to narrow this list. Active and protected conversations stay untouched.")
-        .aimText(.secondary)
-      if items.isEmpty {
-        Text("No conversations match. Change the filters or choose another app.").aimText(.secondary)
-      } else {
-        AIMVirtualList(items: items, fixedRowHeight: 48) { item in
-          AnyView(HStack {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(item.title).aimText(.body).lineLimit(1)
-                .help(item.title)
-              let place = all ? "\(item.source.title) · \(item.project ?? "No project")" : item.project ?? "No project"
-              Text(place).aimText(.secondary).lineLimit(1).truncationMode(.middle)
-                .help(place)
-            }
-            Spacer()
-            Text(item.updatedAt.formatted(date: .abbreviated, time: .shortened)).aimText(.secondary).monospacedDigit()
-            sizeColumn(item.bytes)
-          }.padding(.horizontal, 4))
+  // MARK: Browser
+
+  private func browser(_ shown: [Shown]) -> some View {
+    let fixed = [Self.backupsPlace, Self.trashPlace] + (samples.isEmpty ? [] : [Self.usagePlace])
+    let open = fixed.contains(place) || shown.contains { $0.id == place } ? place : shown.first?.id ?? ""
+    return HStack(spacing: 0) {
+      sidebar(shown, open: open).frame(width: CleanupBrowser.sidebarWidth)
+      AIMHairline(vertical: true)
+      VStack(spacing: 0) {
+        if open != Self.backupsPlace && open != Self.trashPlace {
+          filters(conversations: shown.contains { $0.id == open && Self.conversationKinds.contains($0.group.kind) })
         }
-        .frame(height: min(CGFloat(items.count), 5) * 48)
+        pane(shown, open: open).id(open).transition(.opacity)
       }
-      HStack {
-        Text("Conversation dates are the last file update.").aimText(.secondary)
-        Spacer()
-        AIMButton(title: "Review \(items.count.grouped) conversations", disabled: busy || items.isEmpty) {
-          selection = Set(items.map(\.id))
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      .animation(reduceMotion ? nil : AIMMotion.fade(AIMMotion.state), value: open)
+    }
+    .frame(maxHeight: .infinity)
+  }
+
+  private func sidebar(_ shown: [Shown], open: String) -> some View {
+    // A pasted-images row shrinks a chat that its Conversations row already counts, so safe totals skip it.
+    let safe = shown.filter { $0.safe && $0.group.kind != "images" }
+    let safeBytes = safe.reduce(0) { $0 + $1.bytes }
+    return VStack(spacing: 0) {
+      AIMScrollView {
+        VStack(spacing: 2) {
+          ForEach(shown) { category in
+            CleanupPlaceRow(
+              symbol: CleanupBrowser.symbol(category.group.kind), title: category.group.title,
+              value: MaintenanceStore.size(category.bytes),
+              picked: category.items.reduce(0) { $0 + (selection.contains($1.id) ? 1 : 0) },
+              selected: open == category.id) { place = category.id }
+          }
+          if !samples.isEmpty {
+            CleanupPlaceRow(
+              symbol: "chart.bar", title: "Usage readings", value: MaintenanceStore.size(sizes.usageBytes),
+              picked: picksSamples ? visibleSamples.count : 0, selected: open == Self.usagePlace) { place = Self.usagePlace }
+          }
+          CleanupPlaceRow(
+            symbol: "externaldrive", title: "Backups", value: backups.count.grouped,
+            selected: open == Self.backupsPlace) { place = Self.backupsPlace }
+          CleanupPlaceRow(
+            symbol: "trash", title: "Trash", value: MaintenanceStore.size(trash.reduce(0) { $0 + $1.batch.bytes }),
+            selected: open == Self.trashPlace) { place = Self.trashPlace }
+        }
+        .padding(8)
+      }
+      AIMHairline()
+      VStack(alignment: .leading, spacing: 8) {
+        AIMButton(title: safeBytes > 0 ? "Clear \(MaintenanceStore.size(safeBytes)) safely" : "Nothing safe to clear",
+                  icon: .cleanup, disabled: busy || safeBytes == 0) {
+          selection = Set(safe.flatMap(\.items).map(\.id))
           selectionRevision &+= 1
           useSamples = false
           Task { await makeReview() }
         }
-      }
-    }
-    .disabled(busy)
-  }
-
-  private func categoryBlock(_ category: CleanupGroup) -> some View {
-    let items = visible(category)
-    let open = expanded.contains(category.id)
-    let tier: CleanupTier = category.risk == .safe ? .safe : .work
-    return VStack(spacing: 0) {
-      CleanupRowBox(minHeight: 52) {
-        disclosure(open: open) { toggleExpanded(category.id) }
-        CleanupCheck(state: state(of: items), label: category.title) { toggle(items) }
-        Image(systemName: tier.rowSymbol).aimFont(.section).foregroundStyle(tier.color)
-          .frame(width: 18).help(tier.title).accessibilityLabel(tier.title)
-        if all { ProviderMark(providerID: category.source.providerID, size: 20) }
-        VStack(alignment: .leading, spacing: 2) {
-          Text(category.title).aimText(.body).lineLimit(1)
-            .help(category.title)
-          Text(category.detail).aimText(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            .help(category.detail)
-        }
-        Spacer(minLength: AIMTheme.rowSpacing)
-        countColumn(items.count)
-        sizeColumn(items.reduce(0) { $0 + $1.bytes })
-      }
-      .drawingGroup()
-      .onTapGesture { toggleExpanded(category.id) }
-      if open {
-        if category.byProject {
-          projectRows(category, items)
-        } else {
-          itemRows(items, indent: 28, key: category.id)
+        .help("Logs, caches and old copies. The tools make them again when needed.")
+        if let untouchedText {
+          Text(untouchedText).aimText(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(untouchedText)
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 12).padding(.vertical, 10)
     }
-    // The rows come out from under the row above as the block grows; they never cover the next one.
-    .clipped()
   }
 
-  private func projectRows(_ category: CleanupGroup, _ items: [CleanupEntry]) -> some View {
-    let groups = Dictionary(grouping: items, by: { $0.project ?? "" })
-      .map { (path: $0.key, items: $0.value) }
-      .sorted { ($0.items.map(\.updatedAt).max() ?? .distantPast) > ($1.items.map(\.updatedAt).max() ?? .distantPast) }
-    return VStack(spacing: 0) {
-      ForEach(groups, id: \.path) { group in
-        let id = "\(category.id)/\(group.path)"
-        let open = expanded.contains(id)
-        VStack(spacing: 0) {
-          CleanupRowBox(indent: 28) {
-            disclosure(open: open) { toggleExpanded(id) }
-            CleanupCheck(state: state(of: group.items), label: projectName(group.path)) { toggle(group.items) }
-            Text(projectName(group.path)).aimText(.body).lineLimit(1).truncationMode(.middle)
-              .help(group.path.isEmpty ? "No project folder" : "\(projectName(group.path))\n\(group.path)")
-            if !group.path.isEmpty {
-              Text((group.path as NSString).abbreviatingWithTildeInPath).aimText(.secondary, monospaced: true)
-                .lineLimit(1).truncationMode(.head)
-                .help((group.path as NSString).abbreviatingWithTildeInPath)
-            }
-            Spacer(minLength: AIMTheme.rowSpacing)
-            countColumn(group.items.count)
-            sizeColumn(group.items.reduce(0) { $0 + $1.bytes })
-          }
-          .onTapGesture { toggleExpanded(id) }
-          if open { itemRows(group.items, indent: 56, key: id) }
-        }
-        .clipped()
+  private func filters(conversations showsConversationFilter: Bool) -> some View {
+    HStack(spacing: AIMTheme.rowSpacing) {
+      CleanupRangeSelect(selection: Binding(get: { range }, set: { range = $0 }))
+      if range == .before {
+        AIMDateField(title: "Before", selection: Binding(get: { from }, set: { from = $0 }))
+      } else if range == .custom {
+        AIMDateField(title: "From", selection: Binding(get: { from }, set: { from = $0 }))
+        AIMDateField(title: "Through", selection: Binding(get: { through }, set: { through = $0 }), after: from)
       }
-    }
-    .transition(.opacity)
-  }
-
-  @ViewBuilder private func itemRows(_ items: [CleanupEntry], indent: CGFloat, key: String) -> some View {
-    if items.count <= 12 {
-      VStack(spacing: 0) { ForEach(items) { itemRow($0, indent: indent) } }.transition(.opacity)
-    } else {
-      AIMVirtualList(items: items, fixedRowHeight: AIMTheme.rowHeight, contentRevision: selectionRevision) { item in
-        AnyView(itemRow(item, indent: indent))
+      if showsConversationFilter {
+        projectMenu
+        TextField("Title contains", text: $titleQuery).textFieldStyle(.plain).focused($titleFocused)
+          .aimFieldChrome(focused: titleFocused).accessibilityLabel("Conversation title contains")
+          .frame(minWidth: 90, maxWidth: 220)
       }
-      .frame(height: min(CGFloat(items.count), 8) * AIMTheme.rowHeight)
-      .transition(.opacity)
+      Spacer(minLength: 0)
+      if loading || imagePass != nil { ProgressView().controlSize(.small).accessibilityLabel("Reading files") }
+      AIMIconButton(icon: .refresh, label: "Reload", disabled: busy) { Task { await reload() } }
     }
+    .padding(.horizontal, AIMTheme.cardInset).padding(.top, 10).padding(.bottom, 6)
   }
 
-  private func itemRow(_ item: CleanupEntry, indent: CGFloat) -> some View {
-    CleanupRowBox(indent: indent) {
-      CleanupCheck(state: selection.contains(item.id) ? .on : .off, label: item.title) { toggle([item]) }
-      Text(item.title).aimText(.body).lineLimit(1).truncationMode(.middle).help("\(item.title)\n\(item.path)")
-      Spacer(minLength: AIMTheme.rowSpacing)
-      Text(item.updatedAt.formatted(date: .abbreviated, time: .omitted)).aimText(.secondary).monospacedDigit()
-        .frame(width: Self.countWidth, alignment: .trailing)
-        .help(item.updatedAt.formatted(date: .abbreviated, time: .omitted))
-      sizeColumn(item.bytes)
-    }
-  }
-
-  private func disclosure(open: Bool, action: @escaping () -> Void) -> some View {
-    AIMSmallButton(grow: AIMTheme.rowSpacing / 2, action: action) {
-      AIMIcon(name: .chevron).aimFont(.secondary).foregroundStyle(.secondary)
-        .rotationEffect(.degrees(open ? 90 : 0))
-        .animation(reduceMotion ? nil : AIMMotion.fade(AIMMotion.slide), value: open)
-        .frame(width: 12, height: 16)
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(open ? "Collapse" : "Expand")
-  }
-
-  private static let countWidth: CGFloat = 96
-  private static let sizeWidth: CGFloat = 80
-
-  private func countColumn(_ count: Int) -> some View {
-    Text("\(count.grouped) \(count == 1 ? "item" : "items")").aimText(.secondary).monospacedDigit().frame(width: Self.countWidth, alignment: .trailing)
-      .help("\(count.grouped) \(count == 1 ? "item" : "items")")
-  }
-  private func sizeColumn(_ bytes: Int64) -> some View {
-    Text(MaintenanceStore.size(bytes)).aimText(.body).monospacedDigit().lineLimit(1)
-      .frame(width: Self.sizeWidth, alignment: .trailing)
-      .help(MaintenanceStore.size(bytes))
-  }
-  private func projectName(_ path: String) -> String {
-    path.isEmpty ? "No project" : URL(fileURLWithPath: path).lastPathComponent
-  }
-
-  // MARK: Switch cache (Codex)
-
-  private var cacheCard: some View {
-    AIMSection("Switch's own cache", accessory: {
-      Text(MaintenanceStore.size(sizes.usageBytes)).aimText(.secondary).monospacedDigit()
-    }) {
-      Toggle("Usage readings · \(visibleSamples.count.grouped) in this range", isOn: Binding(
-        get: { useSamples && !visibleSamples.isEmpty }, set: { useSamples = $0; review = nil }))
-        .toggleStyle(AIMCheckboxToggleStyle()).disabled(visibleSamples.isEmpty)
-      Text("These caches rebuild when needed. Daily activity totals stay saved.").aimText(.secondary)
-    }
-    .disabled(busy)
-  }
-
-  // MARK: Selection and review
-
-  private func reviewCard(_ review: CleanupReview) -> some View {
-    AIMSection("Review before cleanup") {
-      ForEach(review.groups) { group in
-        HStack {
-          Text(group.title).aimText(.body)
-          Spacer()
-          countColumn(group.count)
-          sizeColumn(group.bytes)
-        }
-      }
-      if !review.samples.isEmpty {
-        HStack {
-          Text("Usage readings").aimText(.body)
-          Spacer()
-          countColumn(review.samples.count)
-          sizeColumn(review.samples.reduce(0) { $0 + $1.bytes })
-        }
-      }
-      HStack {
-        Text("Total").aimText(.body).fontWeight(.semibold)
-        Spacer()
-        countColumn(review.itemCount)
-        Text(MaintenanceStore.size(review.bytes)).aimText(.body).fontWeight(.semibold).monospacedDigit()
-          .frame(width: Self.sizeWidth, alignment: .trailing)
-          .help(MaintenanceStore.size(review.bytes))
-      }
-      if !review.plans.isEmpty {
-        AIMSmallButton(grow: 6) {
-          withAnimation(AIMMotion.move(reduceMotion: reduceMotion)) { showReviewItems.toggle() }
+  private var projectMenu: some View {
+    let choices = Set(conversations.map { $0.project ?? "" }).sorted()
+    let title = projects.isEmpty ? "All projects" : "\(projects.count) \(projects.count == 1 ? "project" : "projects")"
+    return Menu {
+      Button("All projects") { projects = [] }
+      ForEach(choices, id: \.self) { path in
+        Button {
+          var next = projects
+          if !next.insert(path).inserted { next.remove(path) }
+          projects = next
         } label: {
-          HStack(spacing: 6) {
-            AIMIcon(name: .chevron).aimFont(.secondary).rotationEffect(.degrees(showReviewItems ? 90 : 0))
-            Text(showReviewItems ? "Hide the exact items" : "Show the exact \(review.itemCount.grouped) items")
-          }
-          .aimText(.body).foregroundStyle(AIMTheme.linkColor)
-        }
-        .buttonStyle(.plain)
-        if showReviewItems {
-          let entries = review.entries
-          AIMVirtualList(items: entries, fixedRowHeight: 30) { item in
-            AnyView(HStack {
-              AIMCopyablePath(path: item.path).help(all ? "\(item.source.title) · \(item.title)" : item.title)
-              Spacer()
-              Text(MaintenanceStore.size(item.bytes)).aimText(.secondary).monospacedDigit()
-            }.padding(.horizontal, 4))
-          }
-          .frame(height: min(CGFloat(entries.count), 8) * 30)
-          .transition(.opacity)
+          Label(path.isEmpty ? "No project" : path, systemImage: projects.contains(path) ? "checkmark" : "folder")
         }
       }
-      Text(reviewNote(review)).aimText(.secondary)
-      HStack {
-        AIMButton(title: "Cancel") { self.review = nil }
-        Spacer()
-        AIMButton(title: "Move to trash", icon: .trash, tone: .primary, disabled: busy) { confirming = true }
+    } label: {
+      HStack(spacing: 6) {
+        Text(title).help(title)
+        Image(systemName: "chevron.up.chevron.down").aimFont(.secondary).foregroundStyle(.secondary)
       }
     }
-    .transition(.opacity)
+    .menuStyle(.button).buttonStyle(AIMPushButtonStyle()).menuIndicator(.hidden).fixedSize()
+    .accessibilityLabel("Projects").accessibilityValue(title)
   }
 
-  private func reviewNote(_ review: CleanupReview) -> String {
-    var note = "Switch compresses conversations in recoverable trash when it saves space. Restore brings them back. Remove for good deletes the archived copy too."
-    if review.groups.contains(where: { $0.kind == "images" }) {
-      note += " A chat that loses its pasted images keeps a copy without them; the original waits in the trash."
+  @ViewBuilder private func pane(_ shown: [Shown], open: String) -> some View {
+    if open == Self.backupsPlace {
+      backupList
+    } else if open == Self.trashPlace {
+      trashList
+    } else if open == Self.usagePlace {
+      usageReadings
+    } else if let category = shown.first(where: { $0.id == open }) {
+      files(category)
+    } else if groups != nil {
+      VStack(alignment: .leading, spacing: 10) {
+        Text(range.nothingText(tool: all ? "All tools together" : toolName, total: totalBytes)).aimText(.secondary)
+        if range != .all { AIMButton(title: "Show all time") { range = .all } }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(AIMTheme.cardInset)
     }
-    if review.groups.contains(where: { ["conversations", "archived"].contains($0.kind) }) {
-      note += " Switch keeps its own copy of usage stats, so removed chats keep their totals."
-    }
-    return note
   }
 
-  @ViewBuilder private var errorCard: some View {
-    if let error {
-      AIMSection { Notice(text: error, tone: AIMTheme.amber) }
-        .transition(.opacity)
+  @ViewBuilder private func files(_ category: Shown) -> some View {
+    let items = category.items
+    if items.isEmpty {
+      message("No conversations match. Change the filters.")
+    } else {
+      VStack(spacing: 0) {
+        CleanupSelectAllRow(
+          title: items.count == 1 ? "Select the item" : "Select all \(items.count.grouped)",
+          detail: category.safe ? category.group.detail : "Your work. \(category.group.detail)",
+          size: MaintenanceStore.size(category.bytes), state: state(of: items)) { toggle(items) }
+        AIMVirtualList(items: items, fixedRowHeight: CleanupBrowser.rowHeight, contentRevision: selectionRevision) { item in
+          AnyView(CleanupItemRow(entry: item, checked: selection.contains(item.id)) { toggle([item]) })
+        }
+        .frame(maxHeight: .infinity)
+      }
+      .padding(.horizontal, 8).padding(.bottom, 8)
     }
+  }
+
+  /// Switch's own usage samples (Codex only).
+  private var usageReadings: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Toggle("Usage readings · \(visibleSamples.count.grouped) in this range", isOn: Binding(
+        get: { picksSamples }, set: { useSamples = $0 }))
+        .toggleStyle(AIMCheckboxToggleStyle()).disabled(visibleSamples.isEmpty)
+      Text("Switch's own cache. It rebuilds when needed, and daily totals stay saved.").aimText(.secondary)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 18).padding(.vertical, 8)
+  }
+
+  @ViewBuilder private var backupList: some View {
+    let rows = backups
+    if rows.isEmpty {
+      message(backupSets.contains(where: isWaiting) ? "Backups appear again when the drive is connected." : "No backups yet.")
+    } else {
+      AIMScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(rows) { row in
+            CleanupBackupRow(
+              row: row, showsTool: all,
+              disabled: store.isBackingUp || store.isRestoring || isWaiting(row.set)) {
+                restoring = BackupRestoreRequest(snapshot: row.snapshot, set: row.set)
+              }
+          }
+        }
+        .padding(8)
+      }
+    }
+  }
+
+  @ViewBuilder private var trashList: some View {
+    if trash.isEmpty {
+      message("The trash is empty.")
+    } else {
+      AIMScrollView {
+        LazyVStack(spacing: 0) {
+          ForEach(trash) { entry in
+            CleanupTrashRow(
+              entry: entry, showsTool: all, disabled: busy,
+              restore: { Task { await restore(entry) } }, remove: { removingBatch = entry })
+          }
+        }
+        .padding(8)
+      }
+    }
+  }
+
+  private func message(_ text: String) -> some View {
+    Text(text).aimText(.secondary)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(AIMTheme.cardInset)
   }
 
   // MARK: Selection helpers
@@ -568,15 +506,6 @@ struct CleanupPage: View {
     let ids = items.map(\.id)
     if state(of: items) == .on { selection.subtract(ids) } else { selection.formUnion(ids) }
     selectionRevision &+= 1
-    review = nil
-  }
-
-  private func toggleExpanded(_ id: String) {
-    withAnimation(AIMMotion.move(reduceMotion: reduceMotion)) {
-      var next = expanded
-      if next.contains(id) { next.remove(id) } else { next.insert(id) }
-      expanded = next
-    }
   }
 
   private func defaultSelection() -> Set<String> {
@@ -665,27 +594,43 @@ struct CleanupPage: View {
     defer { loading = false }
     error = nil
     do {
-      let items = selectedItems
+      let shown = shownCategories
+      let items = selectedItems(shown)
+      let picks = Set(items.map(\.id))
+      let usage = useSamples ? visibleSamples : []
       // Each tool reviews its own items against its own home, the same as when it is picked alone.
       var plans: [(source: CleanupSource, plan: ConversationCleanupPlan)] = []
       for source in targets {
         let mine = items.filter { $0.source.id == source.id }.map(\.item)
         if !mine.isEmpty { plans.append((source, try await model.reviewCleanup(source, mine))) }
       }
-      let byID = Dictionary((groups ?? []).flatMap { group in group.items.map { ($0.id, group) } }, uniquingKeysWith: { a, _ in a })
-      let reviewGroups = Dictionary(grouping: items, by: { byID[$0.id]?.id ?? "" }).compactMap { key, values -> CleanupReview.Group? in
-        guard let group = (groups ?? []).first(where: { $0.id == key }) else { return nil }
-        return CleanupReview.Group(id: key, kind: group.kind, source: group.source, title: group.title, count: values.count,
-                                   bytes: values.reduce(0) { $0 + $1.bytes })
+      guard !plans.isEmpty || !usage.isEmpty else { return }
+      let reviewGroups = shown.compactMap { category -> CleanupReview.Group? in
+        let mine = category.items.filter { picks.contains($0.id) }
+        guard !mine.isEmpty else { return nil }
+        return CleanupReview.Group(
+          id: category.id, kind: category.group.kind, source: category.group.source, title: category.group.title,
+          risk: category.group.risk, items: mine)
       }.sorted { $0.bytes > $1.bytes }
-      showReviewItems = false
-      review = CleanupReview(
-        plans: plans, groups: reviewGroups, samples: useSamples ? visibleSamples : [])
+      review = CleanupReview(plans: plans, groups: reviewGroups, samples: usage)
     } catch { self.error = error.localizedDescription }
   }
 
-  private func apply() async {
-    guard let review else { return }
+  /// Moves exactly what the review listed. With "Back up first", a backup that fails, stops, or misses a
+  /// picked file ends here and nothing moves.
+  private func apply(_ review: CleanupReview, backUpFirst: Bool) async {
+    guard !busy else { return }
+    if backUpFirst {
+      loading = true
+      let failure = await CleanupBackupFirst.run(review, store)
+      loading = false
+      if let failure {
+        error = failure
+        // The sheet may be closed by now, so the window says it too. The store already names its own errors.
+        if model.errorMessage == nil { model.errorMessage = failure }
+        return
+      }
+    }
     // Usage readings belong to Codex, so they go with the Codex part (or alone when no Codex file was picked).
     var sources = review.plans.map(\.source)
     if !review.samples.isEmpty, let codex = targets.first(where: { $0.tool == .codex }), !sources.contains(codex) {
@@ -697,10 +642,8 @@ struct CleanupPage: View {
                                      samples: source.tool == .codex ? review.samples : [])
       }
       if sources.count > 1 { model.announceCleanup(Self.notice(review)) }
-      self.review = nil
       await reload()
     } catch {
-      self.review = nil
       await reload()
       self.error = "\(error.localizedDescription) Review again. Items already in the trash can be restored."
     }
@@ -723,238 +666,5 @@ struct CleanupPage: View {
     removingBatch = nil
     do { try await model.emptyCleanup(entry.source, entry.batch.id); await reload() }
     catch { self.error = error.localizedDescription }
-  }
-}
-
-// MARK: - Risk tiers
-
-/// How much a cleanup costs you: safe files come back by themselves, your work waits in the
-/// trash, and removing the trash is final.
-enum CleanupTier {
-  case safe, work, trash
-
-  var color: Color {
-    switch self {
-    case .safe: AIMTheme.green
-    case .work: AIMTheme.amber
-    case .trash: AIMTheme.red
-    }
-  }
-  var symbol: String {
-    switch self {
-    case .safe: "checkmark.shield.fill"
-    case .work: "exclamationmark.triangle.fill"
-    case .trash: "trash.fill"
-    }
-  }
-  var rowSymbol: String { self == .safe ? "checkmark.circle.fill" : symbol }
-  var title: String {
-    switch self {
-    case .safe: "Safe to clear"
-    case .work: "Your work, check first"
-    case .trash: "In the trash"
-    }
-  }
-  var note: String {
-    switch self {
-    case .safe: "Logs, caches and old copies. The tools make them again when needed."
-    case .work: "Chats and files you made. They go to the trash first, so you can bring them back."
-    case .trash: "Restore brings items back. Remove for good frees the space and cannot be undone."
-    }
-  }
-}
-
-/// The tinted head of a risk group: the tier's glyph and name, what it means, and its size.
-struct CleanupTierHeader: View {
-  let tier: CleanupTier
-  let size: String
-  let detail: String
-
-  var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: tier.symbol).aimFont(.section).imageScale(.large).foregroundStyle(tier.color)
-        .frame(width: 22).accessibilityHidden(true)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(tier.title).aimText(.section)
-        Text(tier.note).aimText(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-      }
-      Spacer(minLength: AIMTheme.rowSpacing)
-      VStack(alignment: .trailing, spacing: 2) {
-        Text(size).aimText(.section).monospacedDigit()
-        Text(detail).aimText(.secondary).monospacedDigit()
-      }
-    }
-    .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(tier.color.opacity(0.10))
-    .accessibilityElement(children: .combine)
-  }
-}
-
-/// A thin bar of what the tool uses, split by tier.
-struct CleanupTierBar: View {
-  let parts: [(CleanupTier?, Int64)]
-
-  var body: some View {
-    let total = max(parts.reduce(0) { $0 + $1.1 }, 1)
-    GeometryReader { proxy in
-      HStack(spacing: 2) {
-        ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-          if part.1 > 0 {
-            Capsule().fill(part.0?.color ?? AIMTheme.track)
-              .frame(width: max(4, (proxy.size.width - 4) * CGFloat(part.1) / CGFloat(total)))
-          }
-        }
-      }
-    }
-    .frame(height: 8)
-    .accessibilityHidden(true)
-  }
-}
-
-extension CleanupPage {
-  private func bytes(_ categories: [CleanupGroup]) -> Int64 {
-    // A pasted-images row shrinks a chat that its Conversations row already counts, so totals skip it.
-    categories.filter { $0.kind != "images" }.flatMap { visible($0) }.reduce(0) { $0 + $1.bytes }
-  }
-  private func categories(_ tier: CleanupTier) -> [CleanupGroup] {
-    shownCategories.filter { tier == .safe ? $0.risk == .safe : $0.risk != .safe }
-  }
-  private var trashBytes: Int64 { trash.reduce(0) { $0 + $1.batch.bytes } }
-  private func items(_ count: Int) -> String { "\(count.grouped) \(count == 1 ? "item" : "items")" }
-
-  /// The trash as the last, red group: Restore stays plain, Remove for good is the red action.
-  private var trashGroup: some View {
-    AIMCard(bottomInset: 0) {
-      VStack(spacing: 0) {
-        CleanupTierHeader(tier: .trash, size: MaintenanceStore.size(trashBytes),
-                          detail: "\(trash.count.grouped) \(trash.count == 1 ? "batch" : "batches")")
-        AIMHairline()
-        if trash.isEmpty {
-          Text("The trash is empty.").aimText(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 12)
-        }
-        ForEach(Array(trash.enumerated()), id: \.element.id) { index, entry in
-          let batch = entry.batch
-          if index > 0 { AIMRowSeparator() }
-          HStack(spacing: AIMTheme.sectionSpacing) {
-            if all { ProviderMark(providerID: entry.source.providerID, size: 20) }
-            VStack(alignment: .leading, spacing: 2) {
-              Text("\(all ? entry.source.title + " · " : "")\(items(batch.items.count)) · \(MaintenanceStore.size(batch.bytes))").aimText(.body)
-              Text(batch.savedBytes > 0
-                ? "Saved \(MaintenanceStore.size(batch.savedBytes)) · \(batch.createdAt.formatted(date: .abbreviated, time: .shortened))"
-                : "Moved \(batch.createdAt.formatted(date: .abbreviated, time: .shortened))").aimText(.secondary).monospacedDigit()
-              if let count = batch.unmatchedOrganizationIDs?.count, count > 0 {
-                Text(count == 1 ? "1 organization without a login" : "\(count) organizations without a login").aimText(.secondary)
-              }
-            }
-            Spacer()
-            AIMButton(title: "Restore", icon: .refresh, disabled: busy) { Task { await restore(entry) } }
-            Button(role: .destructive) { removingBatch = entry } label: {
-              Label("Remove for good", systemImage: "trash").foregroundStyle(AIMTheme.red)
-            }
-            .buttonStyle(AIMPushButtonStyle()).disabled(busy)
-          }
-          // 12 pt, the same as the tinted header above, so the card's top and bottom padding match.
-          .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 12)
-        }
-      }
-    }
-    .transition(.opacity)
-  }
-
-  /// The selection line split by tier, so the cost of the cleanup shows before Review.
-  private var tierSelectionCard: some View {
-    let risk = Dictionary((groups ?? []).flatMap { c in c.items.map { ($0.id, c.risk) } }, uniquingKeysWith: { a, _ in a })
-    let picked = selectedItems
-    let safe = picked.filter { risk[$0.id] == .safe }.reduce(0) { $0 + $1.bytes }
-    let work = picked.filter { risk[$0.id] != .safe }.reduce(0) { $0 + $1.bytes }
-    return AIMSection {
-      if let untouched = untouchedText {
-        HStack(spacing: 6) { AIMIcon(name: .info); Text(untouched) }.aimText(.secondary)
-      }
-      HStack(spacing: 16) {
-        Text(hasSelection ? "\(picked.count.grouped) items selected" : "Nothing selected").aimText(.body)
-        dot(.safe, "\(MaintenanceStore.size(safe)) safe")
-        dot(.work, "\(MaintenanceStore.size(work)) of your work")
-        Spacer()
-        AIMButton(title: "Review", tone: .primary, disabled: busy || !hasSelection) { Task { await makeReview() } }
-      }
-    }
-  }
-
-  private func dot(_ tier: CleanupTier, _ text: String) -> some View {
-    HStack(spacing: 6) {
-      Circle().fill(tier.color).frame(width: 8, height: 8)
-      Text(text).aimText(.secondary).monospacedDigit()
-    }
-  }
-
-  // MARK: Summary first
-
-  /// One answer at the top ("1.2 GB can be freed safely") with one button, then every row with its risk glyph.
-  @ViewBuilder var cleanupCards: some View {
-    let safeList = categories(.safe)
-    let safeBytes = bytes(safeList)
-    let workBytes = bytes(categories(.work))
-    let total = totalBytes
-    AIMCard(bottomInset: 0) {
-      HStack(alignment: .center, spacing: AIMTheme.sectionSpacing) {
-        VStack(alignment: .leading, spacing: 8) {
-          Text("\(MaintenanceStore.size(safeBytes)) can be freed safely").aimText(.title).monospacedDigit()
-          Text("\(all ? "\(targets.count) tools use" : "\(toolName) uses") \(MaintenanceStore.size(total)). Logs, caches and old copies come back by themselves.")
-            .aimText(.secondary)
-          CleanupTierBar(parts: [(.safe, safeBytes), (.work, workBytes), (nil, max(0, total - safeBytes - workBytes))])
-            .padding(.top, 2)
-          HStack(spacing: 16) {
-            dot(.safe, "Safe \(MaintenanceStore.size(safeBytes))")
-            dot(.work, "Your work \(MaintenanceStore.size(workBytes))")
-            HStack(spacing: 6) {
-              Circle().fill(AIMTheme.track).frame(width: 8, height: 8)
-              Text("In use or kept \(MaintenanceStore.size(max(0, total - safeBytes - workBytes)))").aimText(.secondary).monospacedDigit()
-            }
-          }
-        }
-        Spacer(minLength: AIMTheme.sectionSpacing)
-        AIMButton(title: "Clear \(MaintenanceStore.size(safeBytes)) safely", icon: .cleanup, tone: .primary,
-                  disabled: busy || safeBytes == 0) {
-          selection = Set(safeList.flatMap { visible($0) }.map(\.id))
-          selectionRevision &+= 1
-          useSamples = false
-          Task { await makeReview() }
-        }
-      }
-      .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, 18)
-    }
-    if let review { reviewCard(review) }
-    AIMCard(title: "Everything Cleanup found", divider: true, bottomInset: 4.5, accessory: {
-      HStack(spacing: 16) {
-        dot(.safe, "Safe")
-        dot(.work, "Check first")
-      }
-    }) {
-      if shownCategories.isEmpty {
-        HStack {
-          Text(range.nothingText(tool: all ? "All tools together" : toolName, total: total)).aimText(.secondary)
-          Spacer()
-          if range != .all { AIMButton(title: "Show all time") { range = .all } }
-        }
-        .padding(.horizontal, AIMTheme.cardInset).padding(.vertical, AIMTheme.contentInset)
-      } else {
-        VStack(spacing: 0) {
-          ForEach(Array((categories(.safe) + categories(.work)).enumerated()), id: \.element.id) { index, category in
-            if index > 0 { AIMRowSeparator() }
-            categoryBlock(category)
-          }
-        }
-        .padding(.top, cleanupHoverInset - AIMTheme.highlightInset)
-      }
-    }
-    .disabled(busy)
-    conversationCard
-    if hasCodex, !samples.isEmpty { cacheCard }
-    tierSelectionCard
-    if !trash.isEmpty { trashGroup }
   }
 }

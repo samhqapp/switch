@@ -34,6 +34,10 @@ enum OverviewDiskCache {
 
 extension AccountViewModel {
     var historyHelper: URL? {
+        #if AI_MANAGER_PREVIEW
+        // Demo sources live under the temporary preview root, unknown to the installed CLI.
+        if isDemo { return nil }
+        #endif
         // An isolated home must never start a process against the user's real data.
         guard paths.isolationRoot == nil, Bundle.main.bundleURL.pathExtension == "app" else { return nil }
         return Bundle.main.bundleURL.appending(path: "Contents/Helpers/ai-manager")
