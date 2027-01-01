@@ -45,6 +45,14 @@ enum PopoverRefreshPreference {
   static func isEnabled(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
 }
 
+/// Daily totals by tool and model go to iCloud Drive only after the user turns this on.
+enum ICloudStatsPreference {
+  static let key = "syncUsageStatsToICloud"
+  /// `CloudStatsPublisher` sets this while its last save failed.
+  static let unavailableKey = "cloudStatsUnavailable"
+  static func isEnabled(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
+}
+
 /// The window and menu-bar popover share the owner's appearance choice in every build.
 enum AppearanceOverride {
   static let key = "windowAppearance"
@@ -68,7 +76,7 @@ enum SettingsReset {
     ResetDisplay.exactKey, ResetDisplay.hourFormatKey, Fmt.numberFormatKey, PopoverRefreshPreference.key,
     GlobalShortcutPreferences.key, SwitchAbout.animationKey,
     UsageReminder.scopeKey, UsageReminder.weeklyDaysKey, UsageReminder.monthlyDaysKey, UsageReminder.hiddenKey,
-    UsageReminder.mutedKey,
+    UsageReminder.mutedKey, ICloudStatsPreference.key,
   ] + AutoSwitchPreferences.keys
   /// Per-account keys share a prefix.
   static let prefixes = ["showAccountUsageInMenuBar.account.", "hiddenUsageRows.", UsageRefreshPause.prefix]
