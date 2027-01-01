@@ -245,6 +245,30 @@ struct ProviderUsageState: Equatable, Sendable {
 }
 
 enum ProviderUsagePolicy {
+  /// A provider stays busy until its last active account finishes. Queued reads have no start time yet.
+  static func refreshingProviderIDs(
+    accounts: [AccountRecord], usage: [UUID: ProviderUsageState], movingDroidChats: Bool
+  ) -> Set<ProviderID> {
+    var ids = Set(accounts.compactMap { usage[$0.id]?.isRefreshing == true ? $0.identity.providerID : nil })
+    if movingDroidChats { ids.insert(.droid) }
+    return ids
+  }
+
+  /// Keep the regular tick for new or resumed accounts. A read that started between ticks gets
+  /// its own deadline, so enforcing the exact provider minimum doesn't cost another 30 seconds.
+  static func nextTick(
+    accounts: [AccountRecord], usage: [UUID: ProviderUsageState], now: Date = Date()
+  ) -> Date {
+    // Leave a small margin for dispatch from the previous tick to the first read.
+    var next = now.addingTimeInterval(UsageRefreshPace.fast + 0.25)
+    for account in accounts {
+      guard let due = usage[account.id]?.pace.nextRead(account.identity.providerID, at: now),
+            due > now, due < next, !UsageRefreshPause.isPaused(account.id) else { continue }
+      next = due
+    }
+    return next
+  }
+
   static let interval: TimeInterval = 5 * 60
   static let failureCooldown: TimeInterval = 5 * 60
   static let fetchTimeout: TimeInterval = 60

@@ -64,16 +64,19 @@ public struct UsageRefreshPace: Equatable, Sendable {
         }
     }
 
-    /// True when the floor alone allows a read, for one the user's action starts (opening the popover).
-    public func allows(_ id: ProviderID, at now: Date = Date()) -> Bool { waited(Self.floor(id), at: now) }
+    /// The popover can skip the adaptive wait, but never the provider's minimum interval.
+    public func allows(_ id: ProviderID, at now: Date = Date()) -> Bool {
+        startedAt.map { now >= $0.addingTimeInterval(Self.floor(id)) } ?? true
+    }
+
+    /// Idle accounts fall back to one read per minute. Only a provider limit can extend that wait.
+    public func nextRead(_ id: ProviderID, at now: Date = Date()) -> Date? {
+        let wait = max(Self.floor(id), min(Self.normal, interval(at: now)))
+        return startedAt?.addingTimeInterval(wait)
+    }
 
     /// True when a timer tick should read this account.
     public func isDue(_ id: ProviderID, at now: Date = Date()) -> Bool {
-        waited(max(interval(at: now), Self.floor(id)), at: now)
-    }
-
-    private func waited(_ wait: TimeInterval, at now: Date) -> Bool {
-        // The timer may fire a few seconds early.
-        startedAt.map { now.timeIntervalSince($0) >= wait - 5 } ?? true
+        nextRead(id, at: now).map { now >= $0 } ?? true
     }
 }

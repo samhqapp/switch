@@ -10,6 +10,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     private var menuController: AIManagerMenuController?
     private var instanceActivationObserver: NSObjectProtocol?
     private var activityTask: Task<Void, Never>?
+    private let cloudStats = CloudStatsPublisher()
     private var restoreHistory = false
     private var pressure: DispatchSourceMemoryPressure?
     private var modelObservers = Set<AnyCancellable>()
@@ -23,6 +24,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         EventLog.standard.recordStart(event: "app_start", version: SwitchAbout.installedVersion)
         CrashReports.start()
+        cloudStats.start()
         AppQuit.shared.installQuitEventHandler()
         Permissions.start()
         AIMNativeFocusPolicy.install()
@@ -84,19 +86,14 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         MenuBarChanges.publisher(status: model.$status, providers: model.$providerUsage, price: model.$apiPrice)
             .sink { [weak self] in self?.updateMenuBar() }
             .store(in: &modelObservers)
-        Publishers.CombineLatest(
-            model.$providerUsage.map { usage in Set(usage.filter { $0.value.isRefreshing }.keys) },
-            model.$isRefreshingDroidConversations)
-            .removeDuplicates { $0 == $1 }
-            .sink { [weak self] refreshing, movingDroidChats in
-                guard let self else { return }
-                var providers = Set(self.model.status?.accounts.filter { refreshing.contains($0.id) }
-                    .map(\.identity.providerID) ?? [])
-                if movingDroidChats { providers.insert(.droid) }
-                self.statusItemController?.setBusy(providers)
+        Publishers.CombineLatest3(model.$status, model.$providerUsage, model.$isRefreshingDroidConversations)
+            .map { status, usage, movingDroidChats in
+                ProviderUsagePolicy.refreshingProviderIDs(accounts: status?.accounts ?? [], usage: usage,
+                                                          movingDroidChats: movingDroidChats)
             }
+            .removeDuplicates()
+            .sink { [weak self] in self?.statusItemController?.setBusy($0) }
             .store(in: &modelObservers)
-        scheduleUsage()
         let menuController = AIManagerMenuController(
             applicationName: AIManagerBrand.bundleDisplayName(),
             checkForUpdates: { Updates.checkForUpdates() },
@@ -140,7 +137,11 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         case .onFirstActivation: presentsWindowOnActivation = true
         case .none: break
         }
-        startActivity(load: model.load, watch: { [model] in await model.watchTokenUsage() })
+        startActivity(load: { [weak self, model] in
+            await model.load()
+            // Restored cache timestamps determine the first deadline after a restart.
+            if !Task.isCancelled { self?.scheduleUsage() }
+        }, watch: { [model] in await model.watchTokenUsage() })
         installAgentSkill()
         Updates.start()
     }
@@ -230,6 +231,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cloudStats.stop()
         pressure?.cancel()
         usageTimer?.invalidate()
         activityTask?.cancel()
@@ -239,16 +241,17 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Ticks at the fastest pace; `UsageRefreshPace` picks which accounts each tick reads.
+    /// Schedule before starting the reads so a slow provider cannot block the other timers.
     private func scheduleUsage() {
-        let timer = Timer(timeInterval: UsageRefreshPace.fast, repeats: true) { [weak self] _ in
+        let next = ProviderUsagePolicy.nextTick(accounts: model.status?.accounts ?? [], usage: model.providerUsage)
+        let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.scheduleUsage()
                 Task { await self.model.refreshAutomaticUsage(onCadence: true) }
             }
         }
-        // Lets macOS batch the wake with other timers; `UsageRefreshPace` allows for this.
-        timer.tolerance = 3
+        timer.tolerance = 0.25
         RunLoop.main.add(timer, forMode: .common)
         usageTimer = timer
     }
