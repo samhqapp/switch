@@ -139,10 +139,26 @@ switch providers
 switch usage --json
 switch guard --provider codex --min-remaining 10
 switch limits
+switch stats --json --indexed
+switch stats --json --max-age 300 --period month
+switch stats --json --live --provider droid --period year
 switch help
 ```
 
 `switch limits` prints JSON for coding agents: how much of each limit is left, how fast it is being used, when it resets, and how old the number is. `switch limits --watch` prints one line when a limit runs low, is used up, or resets. The Mac app also adds a `switch_limits` skill to `~/.agents/skills` so agents know how to use it.
+
+`switch stats --json` returns local usage records for the last week by default. Use
+`--indexed` to skip scanning, even when stale. The default waits for a local scan if the
+last successful stats scan is at least five minutes old. Set that age in seconds with
+`--max-age`, or force a scan with `--live`. These scans read available local history.
+Missing tools can still have saved records. A successful scan does not prove that every
+tool reported usage. Check `scanCompletedAt`, `stale` and `missing` before using cached data.
+
+For totals, add `tokensForTotal` and known `costForTotalUSD` values. Raw session detail may
+overlap provider reports. Records include the UTC day, provider, account, model, project,
+session and token splits where available. Shared records have no confirmed account.
+Droid reports whole sessions on the last active day. Treat absent counts as unknown.
+The output can contain local project paths and session identifiers. Keep it private.
 
 The npm package supports Apple Silicon Macs only.
 

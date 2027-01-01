@@ -120,7 +120,8 @@ extension CodexUsageStatisticsCache {
         // Only Codex rows are priced on read, so a ledger without them never asks for prices.
         var unasked = pricing
         var table = ModelRateTable([:])
-        let version = "1:" + AIManagerBuildInfo.version
+        // Rebuild days saved before attributed Droid usage offset its legacy balance.
+        let version = "2:" + AIManagerBuildInfo.version
         var result = DaySummaryRead()
         var rebuilt: [DayKey: (revision: Int64, rates: [String: [Double]], count: Int, points: [UsageHistoryPoint])] = [:]
         var rowsRead = 0
