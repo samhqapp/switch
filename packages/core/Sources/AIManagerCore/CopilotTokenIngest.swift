@@ -20,13 +20,8 @@ public enum CopilotTokenIngest {
     }
 
     static func calls(in database: URL) throws -> [Call] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            throw CocoaError(.fileReadUnknown)
-        }
+        let db = try UsageDatabase.open(database)
         defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 2_000)
         // `created_at` is ISO 8601 UTC ("...T09:05:46.028Z") or SQLite's own "YYYY-MM-DD HH:MM:SS"; julianday reads both.
         let sql = """
             SELECT id, session_id, event_id, model, (julianday(created_at) - 2440587.5) * 86400.0,
