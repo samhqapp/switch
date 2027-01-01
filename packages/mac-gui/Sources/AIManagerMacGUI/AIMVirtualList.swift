@@ -331,6 +331,7 @@ final class AIMScroller: NSScroller {
 final class AIMHostingView: NSHostingView<AnyView> {
   private var forwarding = false
   private weak var wheelTarget: NSScrollView?
+  private var wheelIsCovered = false
   #if AI_MANAGER_PREVIEW
   /// Layout passes of every page host, for the scroll cost measurement.
   nonisolated(unsafe) static var layoutCalls = 0
@@ -402,9 +403,28 @@ final class AIMHostingView: NSHostingView<AnyView> {
       // Off every scroll view (the page's fixed header), a page scrolls its own scroll view.
       wheelTarget = Self.smallestScrollView(in: self, at: windowPoint) ?? Self.pageScrollView(in: self)
         ?? enclosingScrollView
+      let page = wheelTarget as? AIMPageScrollView
+      page?.userWillScroll()
+      // A wheel over a sheet never moves the page behind it.
+      wheelIsCovered = page?.covers(windowPoint) == true
     }
-    if let scroll = wheelTarget { scroll.scrollWheel(with: event) }
-    else { nextResponder?.scrollWheel(with: event) }
+    guard !wheelIsCovered else { return }
+    if let scroll = wheelTarget {
+      if !Self.scrollSideways(scroll, with: event) { scroll.scrollWheel(with: event) }
+    } else { nextResponder?.scrollWheel(with: event) }
+  }
+
+  /// A plain mouse wheel turns only up and down, so it moves a sideways strip along its one axis.
+  private static func scrollSideways(_ scroll: NSScrollView, with event: NSEvent) -> Bool {
+    guard !event.hasPreciseScrollingDeltas, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
+      let document = scroll.documentView else { return false }
+    let clip = scroll.contentView
+    let travel = document.frame.width - clip.bounds.width
+    guard travel > 0.5, document.frame.height <= clip.bounds.height + 0.5 else { return false }
+    let x = min(max(clip.bounds.minX - event.scrollingDeltaY * max(scroll.horizontalLineScroll, 10), 0), travel)
+    clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
+    scroll.reflectScrolledClipView(clip)
+    return true
   }
 }
 

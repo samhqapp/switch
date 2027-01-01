@@ -1,7 +1,7 @@
 import AIManagerCore
 import SwiftUI
 
-// The Overview page: a usage dashboard on one open page, with no cards. A period control and a
+// The Overview page: a usage dashboard on one open page. A period control (overview_dates.swift) and a
 // grouping control drive the totals and four charts (OverviewCharts.swift); the next resets and the
 // recent backups are in overview_resets.swift. Account switching lives on Accounts. The history loads off the main actor (AccountViewModel.loadUsageHistory).
 
@@ -102,20 +102,67 @@ struct OverviewDataset: Equatable {
   let yearTools: [OverviewYearTool]
   /// Token cuts between the four non-empty heat levels.
   let heatCuts: [Int64]
+  let range: OverviewRange
+  /// A long range draws weeks or months: each bucket's place in `rangeDays`. Empty: one bucket a day.
+  let buckets: [Range<Int>]
+  /// The range before it was put in buckets: its days, their totals, and each series (as in `series`).
+  let rangeDays: [String]
+  let rangeTotals: [Int64]
+  let rangeSeries: [[Int64]]
 
   var yearTokens: Int64 { yearTotals.reduce(0, +) }
   var hourly: Bool { period == .today }
 
-  /// A tooltip or axis title for one bucket: "3 PM" for Today, else "Nov 23".
+  /// A tooltip title for one bucket: "3 PM" for Today, "Nov 23", or "Nov 1 – Nov 7, 2026" for a week.
   func bucketTitle(_ index: Int) -> String {
-    hourly ? OverviewHour.label(days[index]) : OverviewDay.short(days[index])
+    if hourly { return OverviewHour.label(days[index]) }
+    if buckets.indices.contains(index) {
+      return OverviewDates.span(rangeDays[buckets[index].lowerBound], rangeDays[buckets[index].upperBound - 1])
+    }
+    return range.isDated ? OverviewDay.long(days[index]) : OverviewDay.short(days[index])
   }
+
+  /// The day a click on a bucket opens: the bucket's own day, or the busiest one of a week or a month,
+  /// for the clicked series when it ran then. An hour belongs to its UTC day, as the history stores it.
+  func day(at index: Int, series id: String?) -> String? {
+    guard days.indices.contains(index) else { return nil }
+    if hourly { return OverviewHour.date(days[index]).map(ClaudeActivitySummary.dayName) }
+    return buckets.isEmpty ? days[index] : peak(in: buckets[index], series: id).map { rangeDays[$0] }
+  }
+
+  /// The busiest day of the range for a series, for a click on its name or its share.
+  func peakDay(series id: String?) -> String? {
+    if hourly {
+      guard let daily = series.first(where: { $0.id == id })?.daily else {
+        return totals.busiestDay.flatMap(OverviewHour.date).map(ClaudeActivitySummary.dayName)
+      }
+      return daily.indices.max { daily[$0] < daily[$1] }.flatMap { day(at: $0, series: id) }
+    }
+    return peak(in: rangeDays.indices, series: id).map { rangeDays[$0] }
+  }
+
+  private func peak(in span: Range<Int>, series id: String?) -> Int? {
+    let own = series.firstIndex { $0.id == id }.map { rangeSeries[$0] }
+    let values = own.flatMap { daily in span.contains { daily[$0] > 0 } ? daily : nil } ?? rangeTotals
+    return span.max { values[$0] < values[$1] }
+  }
+
+  /// The group key the day's details start on; "Other" is no account, model or project of its own.
+  func focus(_ id: String?) -> String? { id == "other" ? nil : id }
+
+  /// The totals of the days around a click, without the empty ones: the range's own for a chart, the
+  /// year's for the heatmap and for Today, whose range has hours.
+  func nearby(heatmap: Bool) -> [String: Int64] {
+    let (days, totals) = heatmap || hourly ? (yearDays, yearTotals) : (rangeDays, rangeTotals)
+    return Dictionary(zip(days, totals).filter { $0.1 > 0 }, uniquingKeysWith: { first, _ in first })
+  }
+
   /// The weekday column of the first heatmap day.
   var yearOffset: Int { yearDays.first.map(OverviewDay.weekday) ?? 0 }
   /// A new run of every draw-in starts when this changes, not when numbers refresh.
   var drawKey: Int {
     var hasher = Hasher()
-    hasher.combine(period)
+    hasher.combine(range)
     hasher.combine(grouping)
     return hasher.finalize()
   }
@@ -129,7 +176,8 @@ struct OverviewDataset: Equatable {
   }
 
   static func make(
-    summary: UsageSummary, year: UsageSummary, accounts: [AccountRecord], hideEmails: Bool
+    summary: UsageSummary, year: UsageSummary, accounts: [AccountRecord], hideEmails: Bool,
+    range: OverviewRange? = nil
   ) -> OverviewDataset {
     let named = Dictionary(accounts.map { ($0.id.uuidString.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
     let live = summary.groups.filter { $0.tokens > 0 }
@@ -174,14 +222,32 @@ struct OverviewDataset: Equatable {
     }
     let yearTools = tools.map { OverviewYearTool(service: $0.key, daily: $0.value) }
       .sorted { ($1.daily.reduce(0, +), $0.service) < ($0.daily.reduce(0, +), $1.service) }
+    let rangeSeries = series.map(\.daily)
+    let buckets = range?.isDated == true ? OverviewDates.buckets(summary.days.count) : []
+    if !buckets.isEmpty {
+      series = series.map { item in
+        OverviewSeries(
+          id: item.id, label: item.label, color: item.color, tokens: item.tokens,
+          daily: buckets.map { item.daily[$0].reduce(0, +) }, service: item.service)
+      }
+    }
     return OverviewDataset(
-      period: summary.period, grouping: summary.grouping, days: summary.days, series: series,
-      totals: summary.totals, yearDays: year.days, yearTotals: year.dailyTotals, yearTools: yearTools, heatCuts: cuts)
+      period: summary.period, grouping: summary.grouping,
+      days: buckets.isEmpty ? summary.days : buckets.map { summary.days[$0.lowerBound] }, series: series,
+      totals: summary.totals, yearDays: year.days, yearTotals: year.dailyTotals, yearTools: yearTools, heatCuts: cuts,
+      range: range ?? OverviewRange(summary.period), buckets: buckets, rangeDays: summary.days,
+      rangeTotals: summary.dailyTotals, rangeSeries: rangeSeries)
   }
 
   // MARK: VoiceOver summaries
 
-  private var periodName: String { hourly ? "Today" : "Last \(days.count) days" }
+  private var periodName: String {
+    hourly ? "Today" : range.isDated ? range.title : "Last \(days.count) days"
+  }
+  private var pace: String {
+    if hourly { return "Hourly" }
+    return buckets.isEmpty ? "Daily" : rangeDays.count <= 200 ? "Weekly" : "Monthly"
+  }
   private var noun: String {
     switch grouping {
     case .account: "account"
@@ -204,7 +270,7 @@ struct OverviewDataset: Equatable {
   }
 
   var ridgeSummary: String {
-    "\(hourly ? "Hourly" : "Daily") usage by \(noun). " + series.prefix(3).map { "\($0.label), \(tokenText($0.tokens))" }.joined(separator: ". ")
+    "\(pace) usage by \(noun). " + series.prefix(3).map { "\($0.label), \(tokenText($0.tokens))" }.joined(separator: ". ")
   }
 
   var waffleSummary: String {
@@ -218,7 +284,7 @@ struct OverviewDataset: Equatable {
     if grouping == .account, series.isEmpty, totals.tokens > 0 {
       return "By account needs history that belongs to one account. Claude Code profiles that share history show under Models and Projects."
     }
-    return "No usage \(hourly ? "today" : "in the \(periodName.lowercased())"). Use Codex, Claude Code, or Grok Build and it shows here."
+    return "No usage \(range.phrase). Use Codex, Claude Code, or Grok Build and it shows here."
   }
 }
 
@@ -283,7 +349,7 @@ struct OverviewPage: View {
   /// Goes to another page; "Open Backup" uses it.
   let navigate: (AIManagerPage) -> Void
   @State private var highlight = OverviewHighlight()
-  @State private var period: UsagePeriod
+  @State private var range: OverviewRange
   @State private var grouping: UsageGrouping
   @State private var dataset: OverviewDataset?
   @State private var daySheet: OverviewDayPick?
@@ -305,14 +371,14 @@ struct OverviewPage: View {
     self.model = model
     self.navigate = navigate
     let defaults = UserDefaults.standard
-    var period = defaults.string(forKey: Self.periodKey).flatMap(UsagePeriod.init(rawValue:)) ?? .week
+    var range = defaults.string(forKey: Self.periodKey).flatMap(OverviewRange.init(saved:)) ?? .week
     var grouping = defaults.string(forKey: Self.groupingKey).flatMap(UsageGrouping.init(rawValue:)) ?? .account
     #if AI_MANAGER_PREVIEW
-    // Preview screenshots: `--overview-period=month --overview-group=model`.
-    period = PreviewArguments.value("overview-period").flatMap(UsagePeriod.init(rawValue:)) ?? period
+    // Preview screenshots: `--overview-period=sixMonths --overview-group=model`.
+    range = PreviewArguments.value("overview-period").flatMap(OverviewRange.init(saved:)) ?? range
     grouping = PreviewArguments.value("overview-group").flatMap(UsageGrouping.init(rawValue:)) ?? grouping
     #endif
-    _period = State(initialValue: period == .year ? .week : period)
+    _range = State(initialValue: range)
     _grouping = State(initialValue: grouping)
     _dataset = State(initialValue: OverviewCache.last)
     _revealed = State(initialValue: OverviewCache.last == nil && AIMMotion.isLive ? 0 : OverviewPhase.chartCount)
@@ -327,11 +393,11 @@ struct OverviewPage: View {
   }
   /// Titles and notes name what the numbers on screen are, so a filter never labels the old charts
   /// with the new period while the new ones are built.
-  private var shownPeriod: UsagePeriod { dataset?.period ?? period }
+  private var shownRange: OverviewRange { dataset?.range ?? range }
   private var shownGrouping: UsageGrouping { dataset?.grouping ?? grouping }
 
   private struct LoadKey: Equatable {
-    var period: UsagePeriod
+    var range: OverviewRange
     var grouping: UsageGrouping
     var snapshot: Int
     var accounts: [UUID]
@@ -362,7 +428,7 @@ struct OverviewPage: View {
       if !preparingPage, !Task.isCancelled { await model.loadUsageHistory() }
     }
     .task(id: preparingPage || !model.isMainWindowOpen ? nil : LoadKey(
-      period: period, grouping: grouping, snapshot: model.usageHistoryVersion,
+      range: range, grouping: grouping, snapshot: model.usageHistoryVersion,
       accounts: accounts.map(\.id), names: accounts.map(\.identity.label), hideEmails: hideEmails, privacyMode: privacyMode, dayChanges: dayChanges)
     ) { if !preparingPage, model.isMainWindowOpen { await rebuild() } }
     .onChange(of: model.usageHistory == nil) { _, empty in
@@ -393,7 +459,7 @@ struct OverviewPage: View {
       dayChanges += 1
       Task { await model.loadUsageHistory(maxAge: 0) }
     }
-    .onChange(of: period) { _, value in UserDefaults.standard.set(value.rawValue, forKey: Self.periodKey) }
+    .onChange(of: range) { _, value in UserDefaults.standard.set(value.saved, forKey: Self.periodKey) }
     .onChange(of: grouping) { _, value in UserDefaults.standard.set(value.rawValue, forKey: Self.groupingKey) }
     .sheet(item: $daySheet) { pick in
       OverviewDaySheet(
@@ -403,36 +469,46 @@ struct OverviewPage: View {
     }
   }
 
-  /// A click on a heatmap day with usage opens its sheet; a day without tokens opens nothing.
-  private func openDay(_ day: String) {
-    guard let dataset, let index = dataset.yearDays.firstIndex(of: day), dataset.yearTotals[index] > 0 else { return }
+  /// A click on a chart opens the sheet of its day, on the clicked account, model or project when the
+  /// chart names one. A day without tokens opens nothing.
+  private func openDay(_ day: String, focus: String? = nil, heatmap: Bool = false) {
+    guard let nearby = dataset?.nearby(heatmap: heatmap), let tokens = nearby[day] else { return }
     NotificationCenter.default.post(name: OverviewHover.endAll, object: nil)
-    daySheet = OverviewDayPick(day: day, tokens: dataset.yearTotals[index])
+    daySheet = OverviewDayPick(day: day, tokens: tokens, focus: focus, nearby: nearby)
+  }
+
+  /// The newest day of the history, UTC: the calendar's last day and the end of its presets.
+  private var today: String {
+    model.usageHistory?.today ?? dataset?.yearDays.last ?? ClaudeActivitySummary.dayName(Date())
   }
 
   /// Summarizes the snapshot off the main actor. The old charts stay in place until it ends.
   private func rebuild() async {
     guard let snapshot = model.usageHistory else { return }
-    let (period, grouping, accounts, hideEmails) = (period, grouping, accounts, hideEmails)
+    let (range, grouping, accounts, hideEmails) = (range, grouping, accounts, hideEmails)
     // Demo data is built around a fixed clock; Today must read that clock's day, not the real one.
     #if AI_MANAGER_PREVIEW
     let now = model.isDemo ? DemoData.now : Date()
     #else
     let now = Date()
     #endif
-    let (summary, year) = await Task.detached(priority: .userInitiated) {
-      (snapshot.summary(period: period, grouping: grouping, now: now), snapshot.summary(period: .year, grouping: .model))
-    }.value
+    let bounds = range.bounds(today: snapshot.today)
+    let summary = await model.homeSummary(
+      snapshot: snapshot, period: range.period, grouping: grouping, now: now,
+      fromDay: bounds.from, throughDay: bounds.through)
+    // The heatmap keeps its year, whatever the range is.
+    let year = await Task.detached(priority: .userInitiated) { snapshot.summary(period: .year, grouping: .model) }.value
     guard !Task.isCancelled, model.isMainWindowOpen else { return }
-    let built = OverviewDataset.make(summary: summary, year: year, accounts: accounts, hideEmails: hideEmails)
+    let built = OverviewDataset.make(
+      summary: summary, year: year, accounts: accounts, hideEmails: hideEmails, range: range)
     dataset = built
     OverviewCache.last = built
   }
 
   // MARK: Sections
 
-  /// One open page: no cards, one left and one right line for all text, and the two time charts from
-  /// edge to edge. The gaps alone group the parts.
+  /// One open page: one left and one right line for all text, and the two time charts from edge to
+  /// edge. The gaps alone group the parts; only the last two share a card.
   private var openPage: some View {
     VStack(alignment: .leading, spacing: 0) {
       head.padding(.horizontal, OverviewOpen.innerInset)
@@ -442,7 +518,7 @@ struct OverviewPage: View {
         waiting: (dataset?.yearTokens ?? 0) > 0
           ? "No saved usage for this period yet. Still reading recent activity."
           : "Reading your usage history. The first read can take a few minutes.") {
-        OverviewStreamChart(dataset: $0, highlight: highlight)
+        OverviewStreamChart(dataset: $0, highlight: highlight) { openDay($0, focus: $1) }
       }
       .zIndex(2)
       // Its line's fill reaches the page margin; the text inside keeps the text line.
@@ -450,23 +526,42 @@ struct OverviewPage: View {
       section("Activity", note: "last 12 months, all accounts", top: 28) {
         slot(order: 2, height: nil, hasData: { $0.yearTokens > 0 },
           waiting: "Your last 12 months will show here.", empty: "No activity in the last 12 months.") {
-          OverviewHeatmap(dataset: $0, onSelect: openDay)
+          OverviewHeatmap(dataset: $0) { openDay($0, heatmap: true) }
         }
       }
       section("Trends", note: "by \(noun), each to its own peak", top: 40) {
         slot(order: 3, height: 300, bleed: true, hasData: { !$0.series.isEmpty },
-          waiting: "The trend of each \(noun) will show here.") { OverviewRidgeline(dataset: $0) }
+          waiting: "The trend of each \(noun) will show here.") {
+          OverviewRidgeline(dataset: $0) { openDay($0, focus: $1) }
+        }
       }
-      section("Share of tokens", note: "by \(noun)", top: 40) {
-        slot(order: 4, height: nil, waffle: true, hasData: { !$0.series.isEmpty },
-          waiting: "The share of each \(noun) will show here.") { OverviewWaffleChart(dataset: $0) }
-      }
-      OverviewBackups(model: model) { navigate(.maintenance) }
-        .padding(.horizontal, OverviewOpen.innerInset).padding(.top, 40)
+      shareAndBackup.padding(.horizontal, OverviewOpen.innerInset).padding(.top, 40)
     }
     // The scroll page adds 12 pt above and 20 pt below: 4 and 44 in total.
     .padding(.top, -8)
     .padding(.bottom, 24)
+  }
+
+  /// The one card of the page closes it: the share of each series, a rule, then the recent backups.
+  private var shareAndBackup: some View {
+    let shape = RoundedRectangle(cornerRadius: AIMTheme.radius, style: .continuous)
+    return VStack(alignment: .leading, spacing: 0) {
+      section("Share of tokens", note: "by \(noun)", top: 18) {
+        slot(order: 4, height: nil, waffle: true, hasData: { !$0.series.isEmpty },
+          waiting: "The share of each \(noun) will show here.") {
+          OverviewWaffleChart(dataset: $0) { openDay($0, focus: $1) }
+        }
+      }
+      // Above the rule and the backups, so a tooltip never draws under them.
+      .zIndex(1)
+      AIMHairline().padding(.horizontal, OverviewOpen.innerInset).padding(.top, 18)
+      OverviewBackups(model: model) { navigate(.maintenance) }
+        .padding(.horizontal, OverviewOpen.innerInset).padding(.vertical, 16)
+    }
+    // The parts bring 12 pt of their own, which makes 20 inside the card.
+    .padding(.horizontal, 8)
+    .background(AIMTheme.tileFill, in: shape)
+    .aimBorder(AIMTheme.cardBorder, in: shape)
   }
 
   private func section<Content: View>(
@@ -494,7 +589,7 @@ struct OverviewPage: View {
   /// The gap between the totals and the chart. It keeps its height, so the notes in it move nothing.
   private var noteLine: some View {
     HStack(spacing: AIMTheme.sectionSpacing) {
-      if shownPeriod == .today {
+      if shownRange == .today {
         Text("Codex account totals, Droid, and provider charts have no hourly data.")
           .aimText(.secondary).lineLimit(1)
           .help(OverviewHour.missingNote)
@@ -519,8 +614,16 @@ struct OverviewPage: View {
     .animation(AIMMotion.fade(OverviewPhase.fade), value: model.isUsageHistoryLoading && slow)
   }
 
+  /// The day's tokens; a range from the calendar can cross years, so it names the year too.
+  private func busiestDetail(_ totals: UsageTotals) -> String {
+    guard let day = totals.busiestDay else { return "No usage yet" }
+    let tokens = "\(UsagePresentation.formatTokens(totals.busiestDayTokens)) tokens"
+    return shownRange.isDated ? "\(OverviewDates.dated(day)). \(tokens)" : tokens
+  }
+
   /// The totals on the left and the two filters on the right, on one line.
   private var head: some View {
+    let hourly = shownRange == .today
     // A zero found mid-read or after a failed read is not a real zero.
     let unknown = dataset == nil || ((reading || failed) && dataset?.totals.tokens == 0)
     let totals = unknown ? nil : dataset?.totals
@@ -529,28 +632,20 @@ struct OverviewPage: View {
     return OverviewHeadLayout {
       HStack(alignment: .top, spacing: OverviewHeadLayout.factGap) {
         OverviewFact(label: "Tokens", value: totals.map { UsagePresentation.formatTokens($0.tokens) },
-          detail: pending ?? (shownPeriod == .today ? "Today so far" : "In the last \(shownPeriod.days) days"),
+          detail: pending ?? (hourly ? "Today so far" : "Used \(shownRange.phrase)"),
           minWidth: 56, loading: loading)
         OverviewFact(label: "Estimated cost", value: totals?.costUSD.map(UsagePresentation.formatCurrency),
           detail: pending ?? "API-rate estimate, not billed", minWidth: 84, loading: loading)
         OverviewFact(label: "Active accounts", value: totals.map { "\($0.activeAccounts)" },
-          detail: pending ?? (shownPeriod == .today ? "With usage today" : "With usage in this period"),
+          detail: pending ?? (hourly ? "With usage today" : "With usage in this period"),
           minWidth: 84, loading: loading)
-        OverviewFact(label: shownPeriod == .today ? "Busiest hour" : "Busiest day",
-          value: totals?.busiestDay.map(shownPeriod == .today ? OverviewHour.label : OverviewDay.short),
-          detail: pending ?? totals.map { $0.busiestDay == nil ? "No usage yet" : "\(UsagePresentation.formatTokens($0.busiestDayTokens)) tokens" } ?? "",
-          minWidth: 68, loading: loading)
+        OverviewFact(label: hourly ? "Busiest hour" : "Busiest day",
+          value: totals?.busiestDay.map(hourly ? OverviewHour.label : OverviewDay.short),
+          detail: pending ?? totals.map(busiestDetail) ?? "", minWidth: 68, loading: loading)
       }
       HStack(spacing: AIMTheme.rowSpacing) {
-        AIMSegmentedPicker(
-          options: [UsagePeriod.today, .week, .month], selection: $period, accessibilityLabel: "Period"
-        ) {
-          switch $0 {
-          case .today: "Today"
-          case .week: "Week"
-          default: "Month"
-          }
-        }
+        // "All time" begins at the first day on screen, once its own charts are up.
+        OverviewDateFilter(range: $range, today: today, firstShown: shownRange == .all ? dataset?.rangeDays.first : nil)
         AIMSegmentedPicker(
           options: UsageGrouping.allCases, selection: $grouping, accessibilityLabel: "Group by"
         ) {

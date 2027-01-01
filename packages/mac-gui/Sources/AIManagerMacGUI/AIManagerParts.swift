@@ -39,6 +39,9 @@ extension EnvironmentValues {
 /// and a SwiftUI ScrollView made SwiftUI update the whole page on every scroll frame. The header is a
 /// plain sibling above the scroll view, so it takes its own clicks.
 struct AIMScrollPage<Content: View>: View {
+  /// How much of the page's bottom a sheet covers. The cards keep their layout; the page can scroll that
+  /// much further, so its last row clears the sheet.
+  var cover: CGFloat = 0
   @ViewBuilder var content: Content
   @Environment(\.aimPageHeader) private var header
 
@@ -52,7 +55,7 @@ struct AIMScrollPage<Content: View>: View {
     #endif
     VStack(spacing: 0) {
       header.frame(maxWidth: .infinity).padding(.horizontal, AIMTheme.pageMargin).background(AIMTheme.page)
-      AIMAppKitPage(name: pageName) {
+      AIMAppKitPage(name: pageName, cover: cover) {
         VStack(spacing: AIMTheme.cardGap) { content }
           .animation(AIMMotion.isLive ? AIMSearchMotion.filter : nil, value: fadeKey)
           .padding([.horizontal, .bottom], AIMTheme.pageMargin)
@@ -146,6 +149,7 @@ struct AIMHostedEnvironment: ViewModifier {
 /// content goes through `AIMPageSource`.
 struct AIMAppKitPage<Content: View>: NSViewRepresentable {
   let name: String
+  var cover: CGFloat = 0
   @ViewBuilder var content: Content
 
   func makeCoordinator() -> AIMScrollBarModel { AIMScrollBarModel() }
@@ -164,6 +168,7 @@ struct AIMAppKitPage<Content: View>: NSViewRepresentable {
 
   private func update(_ view: AIMPageScrollView, _ context: Context) {
     view.source.view = AnyView(content)
+    view.cover = cover
     let environment = AIMHostedEnvironment(context.environment)
     let base = context.environment.aimHostedBase
     let key = AIMPageScrollView.RootKey(
@@ -342,17 +347,139 @@ class AIMPageScrollView: NSScrollView {
       width = next
       host.rootView = root(makeRoot, next)
     }
-    // At least the viewport tall: a hosting view with an empty frame does not lay its content out.
-    let size = NSSize(width: next, height: max(contentHeight, contentSize.height))
-    if host.frame.size != size {
-      host.setFrameSize(size)
-      reflectScrolledClipView(contentView)
-    }
+    sizeDocument()
     // Attach once the page is measured, so the remembered offset is restored against its real height.
     if !attached, contentHeight > 0 {
       attached = true
       model.attach(self)
+      if cover > 0 || followedRow != nil { settleSoon() }
     }
+  }
+
+  private func sizeDocument() {
+    guard width > 0 else { return }
+    // At least the viewport tall: a hosting view with an empty frame does not lay its content out.
+    let size = NSSize(width: width, height: max(contentHeight + room, contentSize.height))
+    if host.frame.size != size {
+      host.setFrameSize(size)
+      reflectScrolledClipView(contentView)
+    }
+  }
+
+  // MARK: A sheet over the page's bottom
+
+  /// The height a sheet covers now. Clicks, wheels and the pointer there belong to the sheet.
+  var cover: CGFloat = 0 {
+    didSet {
+      guard cover != oldValue else { return }
+      room = max(room, cover)
+      if cover > 0 { Self.covered = self } else if Self.covered === self { Self.covered = nil }
+      model.cover = cover
+      needsLayout = true
+      settleSoon()
+    }
+  }
+  /// Empty space after the cards. It goes away only once the page has scrolled back out of it, so a
+  /// closing sheet never makes the page jump.
+  private var room: CGFloat = 0
+  /// A row of the document that stays above the sheet.
+  private var followedRow: NSRect?
+  private var settling = false
+  private var following = false
+  private var followRun = 0
+  private static weak var covered: AIMPageScrollView?
+
+  func covers(_ windowPoint: NSPoint) -> Bool {
+    guard cover > 0 else { return false }
+    let point = convert(windowPoint, from: nil)
+    return bounds.contains(point) && (isFlipped ? bounds.maxY - point.y : point.y - bounds.minY) < cover
+  }
+
+  /// The page's cards track the pointer themselves, also behind a sheet.
+  static var coversPointer: Bool {
+    guard let covered, let window = covered.window else { return false }
+    return covered.covers(window.mouseLocationOutsideOfEventStream)
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if cover > 0, let superview, covers(superview.convert(point, to: nil)) { return nil }
+    return super.hitTest(point)
+  }
+
+  /// Scrolls `row` clear of the sheet, and again when the sheet changes its height.
+  func follow(_ row: NSRect?) {
+    followedRow = row
+    if row != nil { settleSoon() }
+  }
+
+  /// The sheet's height and the row can change in one update: one scroll serves both.
+  private func settleSoon() {
+    guard !settling else { return }
+    settling = true
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated { self?.settle() }
+    }
+  }
+
+  private func settle() {
+    settling = false
+    // `layout` asks again once the page is measured.
+    guard attached else { return }
+    stopFollowing()
+    sizeDocument()
+    let clip = contentView, viewport = clip.bounds.height
+    var y = clip.bounds.minY
+    if cover > 0, let followedRow {
+      y = max(y, followedRow.maxY + 20 - (viewport - cover))
+      y = min(y, followedRow.minY - 24)
+    }
+    y = min(max(y, 0), max(0, contentHeight + cover - viewport))
+    guard abs(y - clip.bounds.minY) > 0.5 else { return dropRoom() }
+    // The page moves by itself here: this is no user scroll, so the bar stays hidden.
+    model.quiet(for: AIMMotion.slide + 0.1)
+    guard AIMMotion.isLive, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      clip.scroll(to: NSPoint(x: 0, y: y))
+      reflectScrolledClipView(clip)
+      return dropRoom()
+    }
+    following = true
+    let run = followRun
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = AIMMotion.slide
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+      clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
+    } completionHandler: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.followRun == run else { return }
+        self.following = false
+        self.dropRoom()
+      }
+    }
+  }
+
+  /// The user's own scroll wins over one that follows a row. A closing sheet still finishes its short
+  /// scroll, or the page would keep empty space at its end.
+  func userWillScroll() {
+    if cover == room { stopFollowing() }
+  }
+
+  /// Ends the scroll where it is.
+  private func stopFollowing() {
+    guard following else { return }
+    following = false
+    followRun += 1
+    let origin = contentView.bounds.origin
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      contentView.animator().setBoundsOrigin(origin)
+    }
+    reflectScrolledClipView(contentView)
+  }
+
+  private func dropRoom() {
+    guard room != cover else { return }
+    room = cover
+    sizeDocument()
   }
 }
 
@@ -413,6 +540,11 @@ extension EnvironmentValues {
   private var restored = false
   private weak var scrollView: NSScrollView?
   private var observers: [NSObjectProtocol] = []
+
+  /// The bar ends above a sheet that covers the bottom of the scroll view.
+  var cover: CGFloat = 0 { didSet { if cover != oldValue { sync() } } }
+  /// Offset moves in the next moments come from the page itself, not from the user.
+  func quiet(for seconds: TimeInterval) { quietUntil = max(quietUntil, Date().addingTimeInterval(seconds)) }
 
   var canScroll: Bool { viewport > 0 && content > viewport + 0.5 }
   var travel: CGFloat { max(0, content - viewport) }
@@ -477,7 +609,8 @@ extension EnvironmentValues {
   private func syncScroller(in scrollView: NSScrollView) {
     if scroller.superview !== scrollView { scrollView.addSubview(scroller, positioned: .above, relativeTo: nil) }
     let frame = NSRect(
-      x: scrollView.bounds.maxX - gutter, y: 0, width: gutter, height: scrollView.bounds.height)
+      x: scrollView.bounds.maxX - gutter, y: scrollView.isFlipped ? 0 : cover, width: gutter,
+      height: max(scrollView.bounds.height - cover, 0))
     if scroller.frame != frame { scroller.frame = frame }
     let enabled = canScroll
     if scroller.isHidden == enabled { scroller.isHidden = !enabled }
@@ -612,6 +745,46 @@ struct AIMScrollView<Content: View>: View {
     .scrollIndicators(.never)
     .modifier(UILintClipReader(clip: $lintClip))
     .aimAppear()
+  }
+}
+
+/// One row of items from edge to edge that scrolls sideways when there are more than fit. It takes its
+/// height from the caller, shows no bar, and fades into `fill` on each side with more items.
+struct AIMSideScroll<Content: View>: View {
+  let fill: Color
+  /// The content gets the visible width, so a short row can spread over it.
+  @ViewBuilder var content: (CGFloat) -> Content
+  @State private var more = (leading: false, trailing: false)
+  @State private var lintClip: CGRect?
+
+  var body: some View {
+    GeometryReader { geometry in
+      let width = geometry.size.width
+      let space = "aim-side-scroll"
+      ScrollView(.horizontal) {
+        content(width)
+          .frame(minWidth: width, minHeight: geometry.size.height, alignment: .leading)
+          .environment(\.uiLintClip, lintClip)
+          .onGeometryChange(for: [Bool].self) { proxy in
+            let frame = proxy.frame(in: .named(space))
+            return [frame.minX < -0.5, frame.maxX > width + 0.5]
+          } action: { more = ($0[0], $0[1]) }
+      }
+      .coordinateSpace(.named(space))
+      .scrollIndicators(.never)
+      .modifier(UILintClipReader(clip: $lintClip))
+      .overlay(alignment: .leading) { fade(more.leading, from: .leading, to: .trailing) }
+      .overlay(alignment: .trailing) { fade(more.trailing, from: .trailing, to: .leading) }
+    }
+  }
+
+  private func fade(_ shown: Bool, from: UnitPoint, to: UnitPoint) -> some View {
+    LinearGradient(colors: [fill, fill.opacity(0)], startPoint: from, endPoint: to)
+      .frame(width: AIMScrollEdgeFade.depth)
+      .opacity(shown ? 1 : 0)
+      .animation(AIMMotion.isLive ? AIMMotion.fade(0.15) : nil, value: shown)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 }
 
@@ -813,22 +986,25 @@ struct AIMVisualEffect: NSViewRepresentable {
   func updateNSView(_ view: NSVisualEffectView, context: Context) { view.material = material }
 }
 
-/// The translucent 220 pt sidebar: traffic lights over the "Switch" heading, then one row per page.
+/// The translucent 220 pt sidebar: the app's icon and name below the traffic lights, one row per page, and
+/// Settings at the bottom. The selected page sits on a small raised card.
 struct AIMSidebar: View {
   let selection: AIManagerPage
   let select: (AIManagerPage) -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
-      Text("Switch").aimText(.section)
-        .padding(.leading, 76)
-        .frame(height: AIMTheme.topBarHeight, alignment: .leading)
-      ForEach(AIManagerPage.allCases, id: \.self) { page in
+      brand
+        .padding(.top, AIMTheme.topBarHeight)
+        .padding(.bottom, 10)
+      ForEach(AIManagerPage.allCases.filter { $0 != .settings }, id: \.self) { page in
         row(page)
       }
       Spacer(minLength: 0)
+      row(.settings)
+        .overlay(alignment: .top) { fadingLine.offset(y: -11) }
     }
-    .padding(.horizontal, 10)
+    .padding([.horizontal, .bottom], 10)
     .frame(width: AIMTheme.sidebarWidth)
     .frame(maxHeight: .infinity, alignment: .top)
     .background {
@@ -844,12 +1020,44 @@ struct AIMSidebar: View {
     .accessibilityLabel("Sidebar")
   }
 
+  /// The traffic lights, the app icon and the page icons share one left edge, 20 pt from the window's.
+  private var brand: some View {
+    HStack(spacing: 10) {
+      // The icon artwork has a tenth of clear space on each side: drawn larger, its tile is 36 pt.
+      Image(nsImage: SwitchAbout.icon).resizable().interpolation(.high)
+        .frame(width: 45, height: 45).padding(-4.5)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 1) {
+        Text("Switch").aimText(.heading)
+        Text("Know your limits").aimText(.secondary)
+      }
+      .lineLimit(1)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 10)
+    .padding(.top, 4)
+    .padding(.bottom, 16)
+    .overlay(alignment: .bottom) { fadingLine }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var fadingLine: some View {
+    AIMHairline().mask {
+      LinearGradient(
+        stops: [
+          .init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+          .init(color: .black, location: 0.82), .init(color: .clear, location: 1),
+        ], startPoint: .leading, endPoint: .trailing)
+    }
+    .allowsHitTesting(false)
+  }
+
   private func row(_ page: AIManagerPage) -> some View {
     let selected = page == selection
     return Button { select(page) } label: {
       HStack(spacing: 10) {
         Image(systemName: page.icon.symbol).aimFont(.body)
-          .foregroundStyle(AIMTheme.passiveIcon)
+          .foregroundStyle(selected ? AnyShapeStyle(AIMTheme.passiveIcon) : AnyShapeStyle(.secondary))
           .frame(width: 20)
         Text(page.title).aimText(.body)
         Spacer(minLength: 0)
@@ -861,7 +1069,7 @@ struct AIMSidebar: View {
   }
 }
 
-/// A sidebar row: selection is an accent fill, keyboard focus a fainter fill, never an outline.
+/// A sidebar row: selection is a raised card, keyboard focus a faint fill, never an outline.
 private struct AIMSidebarRowStyle: ButtonStyle {
   let selected: Bool
 
@@ -876,16 +1084,24 @@ private struct AIMSidebarRowFace: View {
   @Environment(\.isFocused) private var focused
   @State private var hovering = false
 
+  private static let card = AIMTheme.dynamic(light: .white, dark: NSColor(hex: 0x3A3A3D))
+  private static let cardEdge = AIMTheme.dynamic(
+    light: NSColor(white: 0, alpha: 0.07), dark: NSColor(white: 1, alpha: 0.09))
+
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
     configuration.label
       .padding(.horizontal, 10)
       .frame(height: 32)
       .background {
         ZStack {
+          if selected {
+            shape.fill(Self.card.shadow(.drop(color: .black.opacity(0.12), radius: 1.25, y: 1)))
+              .aimBorder(Self.cardEdge, in: shape)
+              .transition(.identity)
+          }
           shape.fill(AIMTheme.rowHover).opacity(hovering && !selected ? 1 : 0)
-          shape.fill(AIMTheme.focusTint).opacity(focused && !selected ? 1 : 0)
-          shape.fill(AIMTheme.sidebarSelection).opacity(selected ? 1 : 0)
+          shape.fill(AIMTheme.focusTint).opacity(focused ? 1 : 0)
         }
         // Only hover fades. The page swaps in one frame, so the selection fill must too; a fade
         // keeps the old row lit for the first frame of the new page.

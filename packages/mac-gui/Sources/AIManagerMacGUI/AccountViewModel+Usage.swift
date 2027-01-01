@@ -426,6 +426,30 @@ extension AccountViewModel {
         }
     }
 
+    func homeSummary(snapshot: UsageHistorySnapshot, period: UsagePeriod, grouping: UsageGrouping,
+                     now: Date, fromDay: String?, throughDay: String?) async -> UsageSummary {
+        guard let fromDay else {
+            return await Task.detached(priority: .userInitiated) {
+                snapshot.summary(period: period, grouping: grouping, now: now)
+            }.value
+        }
+        let end = throughDay ?? snapshot.today
+        #if AI_MANAGER_PREVIEW
+        if isDemo {
+            return snapshot.rangeSummary(period: period, grouping: grouping, fromDay: fromDay, throughDay: end)
+        }
+        #endif
+        if usageCache == nil { await prepareUsageCache() }
+        let engine = usageEngine ?? UsageHistory(sources: .init(ledger: usageCache, pricing: claudePricing?.loader()))
+        do {
+            return try await engine.rangeSummary(period: period, grouping: grouping, fromDay: fromDay,
+                                                 throughDay: end, now: now)
+        } catch {
+            if !Task.isCancelled { usageHistoryRefreshFailed = true }
+            return snapshot.rangeSummary(period: period, grouping: grouping, fromDay: fromDay, throughDay: end)
+        }
+    }
+
     /// Reads the Overview history off the main actor. A snapshot younger than `maxAge` stays, so a
     /// page switch shows the last charts at once. The scanners keep their own disk caches.
     func loadUsageHistory(maxAge: TimeInterval = 60) async {

@@ -9,7 +9,7 @@ enum AccountTab: String, CaseIterable {
   static let key = "accountsTab"
 }
 
-/// The account list (drag to reorder) on the open page, and the dock with one account's details below it.
+/// The account list (drag to reorder) on the open page, and the dock with one account's details over its bottom.
 /// A click only inspects an account; only a Switch button changes the account in use.
 struct AccountsPage: View {
   @ObservedObject var model: AccountViewModel
@@ -20,6 +20,8 @@ struct AccountsPage: View {
   @State private var restoredID: UUID?
   /// The account that Switch just put in use. The model selects it a moment later, which must not open the dock.
   @State private var switchedID: UUID?
+  /// The dock also shows usage, activity and files.
+  @State private var showsFullDetails = false
   @Environment(\.aimPageHeader) private var header
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
@@ -33,9 +35,12 @@ struct AccountsPage: View {
 
   var body: some View {
     let accounts = self.accounts
+    let open = accounts.first { $0.id == model.inspectedAccountID }
     GeometryReader { geometry in
-      VStack(spacing: 0) {
-        AIMScrollPage {
+      let dockHeight = AccountsDock.height(expanded: showsFullDetails, pageHeight: geometry.size.height)
+      ZStack(alignment: .bottom) {
+        // The list keeps its layout under the dock, and scrolls until its last row clears it.
+        AIMScrollPage(cover: open == nil ? 0 : dockHeight) {
           list(accounts)
           VStack(spacing: 0) {
             ChatIndexLine(store: model.manualRefresh)
@@ -43,13 +48,13 @@ struct AccountsPage: View {
           }
           AccountsSettingsMatches(query: query, accountCount: accounts.count)
         }
-        // The list gives way to the dock, so nothing is covered.
         AccountsDock(
-          account: accounts.first { $0.id == model.inspectedAccountID }, model: model, showsUsed: showsUsed,
-          pageHeight: geometry.size.height, order: listOrder, step: step,
-          close: { model.inspectedAccountID = nil }, delete: { prepareDeletion(of: $0) })
+          account: open, model: model, showsUsed: showsUsed, height: dockHeight, expanded: $showsFullDetails,
+          order: listOrder, step: step, close: { model.inspectedAccountID = nil },
+          delete: { prepareDeletion(of: $0) })
       }
     }
+    .clipped()
     // The same open page as Home: the header sits on the page's own color, so no seam shows.
     .environment(\.aimPageHeader, AnyView(
       header.frame(maxWidth: .infinity)

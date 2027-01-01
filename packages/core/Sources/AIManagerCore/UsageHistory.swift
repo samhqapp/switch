@@ -56,9 +56,9 @@ public struct UsageHistoryPoint: Codable, Equatable, Sendable {
     public var coverage: String?
     var dayTotal: Bool?
     var accountGroup: Bool?
-    var modelGroup: Bool?
-    var projectGroup: Bool?
-    var includeCost: Bool?
+    public internal(set) var modelGroup: Bool?
+    public internal(set) var projectGroup: Bool?
+    public internal(set) var includeCost: Bool?
     /// Estimated USD when a price is known (an input-rate equivalent, never billed cost).
     public var costUSD: Double?
 
@@ -233,17 +233,32 @@ public struct UsageHistorySnapshot: Sendable, Codable {
         self.slots = slots
     }
 
+    /// Inclusive UTC bounds, using the same accounting rules as the preset charts.
+    /// An empty start means the first available point, including days before the annual heatmap.
+    public func rangeSummary(period: UsagePeriod, grouping: UsageGrouping, fromDay: String,
+                             throughDay: String) -> UsageSummary {
+        let start = fromDay.isEmpty ? points.lazy.map(\.day).min() ?? throughDay : fromDay
+        guard let first = UsageHistory.epochDay(start), let last = UsageHistory.epochDay(throughDay),
+              first <= last else {
+            return Self.summarize(period: period, grouping: grouping, days: [throughDay], placed: [])
+        }
+        return dailySummary(period: period, grouping: grouping, days: Self.days(last - first + 1, endingAt: throughDay))
+    }
+
+    private func dailySummary(period: UsagePeriod, grouping: UsageGrouping, days: [String]) -> UsageSummary {
+        var index: [String: Int] = [:]
+        for (offset, day) in days.enumerated() { index[day] = offset }
+        return Self.summarize(period: period, grouping: grouping, days: days,
+                              placed: points.compactMap { point in index[point.day].map { ($0, point) } })
+    }
+
     /// One pass over the points; cheap enough to call on every period or grouping change. `now` and
     /// `calendar` set the local day for `.today`; the other periods use UTC days.
     public func summary(period: UsagePeriod, grouping: UsageGrouping, now: Date = Date(),
                         calendar: Calendar = .current) -> UsageSummary {
         if let chart = charts?.first(where: { $0.period == period && $0.grouping == grouping }) { return chart }
         guard period == .today else {
-            let days = Self.days(period.days, endingAt: today)
-            var index: [String: Int] = [:]
-            for (offset, day) in days.enumerated() { index[day] = offset }
-            return Self.summarize(period: period, grouping: grouping, days: days,
-                                  placed: points.compactMap { point in index[point.day].map { ($0, point) } })
+            return dailySummary(period: period, grouping: grouping, days: Self.days(period.days, endingAt: today))
         }
         let start = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
@@ -527,6 +542,18 @@ public actor UsageHistory {
         }
         // Saved sums that cannot be read must not hide history the ledger can still give.
         return await snapshot(now: now, ingest: false).forOverview()
+    }
+
+    public func rangeSummary(period: UsagePeriod, grouping: UsageGrouping, fromDay: String,
+                             throughDay: String, now: Date = Date()) async throws -> UsageSummary {
+        guard let ledger = sources.ledger, fromDay <= throughDay,
+              fromDay.isEmpty || CodexUsageStatisticsCache.validDay(fromDay),
+              CodexUsageStatisticsCache.validDay(throughDay) else { throw CocoaError(.fileReadUnknown) }
+        let read = try await ledger.daySummaries(days: Self.windowDays, now: now, pricing: sources.pricing,
+                                                  range: fromDay...throughDay)
+        try Task.checkCancellation()
+        return UsageHistorySnapshot(points: read.points, today: throughDay)
+            .rangeSummary(period: period, grouping: grouping, fromDay: fromDay, throughDay: throughDay)
     }
 
     /// One point per UTC day of the last `days`, for the account activity cards. A provider with local
