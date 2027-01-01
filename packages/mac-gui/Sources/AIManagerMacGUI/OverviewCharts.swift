@@ -11,10 +11,30 @@ import SwiftUI
 enum OverviewMotion {
   /// Draw-in lengths, inside the 150-600 ms budget.
   static let stream = 0.6, heatmap = 0.6, ridge = 0.6, waffle = 0.5
-  static let hover = Animation.easeOut(duration: 0.12)
+  /// Series fade slowly between strengths, so a pointer that crosses the chart never makes it flicker.
+  static let hover = Animation.timingCurve(0.3, 0.1, 0.2, 1, duration: 0.42)
   static let follow = Animation.spring(duration: 0.26, bounce: 0.12)
+  /// The day line: how it travels, and how it comes and goes.
+  static let glide = Animation.timingCurve(0.3, 0.1, 0.2, 1, duration: 0.2)
+  static let guide = Animation.easeOut(duration: 0.25)
+  /// How long a picked-out series stays after the pointer leaves it, so a small gap lets nothing go.
+  static let rest = Duration.milliseconds(160)
   /// How far the other series fade while one is hovered.
   static let dimmed = 0.38
+  /// The big chart's bands near the pointer fade less: this share of the fade, over about this distance.
+  static let near = 0.7, reach = 46.0
+
+  /// How much each series fades (0 is full strength): none at rest, all but the active one otherwise.
+  static func dims(_ series: [OverviewSeries], active: String?) -> [Double] {
+    guard let active, series.contains(where: { $0.id == active }) else { return series.map { _ in 0 } }
+    return series.map { $0.id == active ? 0 : 1 - dimmed }
+  }
+  /// The same for the big chart, from each band's distance to the pointer.
+  static func dims(distances: [CGFloat], active: Int) -> [Double] {
+    distances.enumerated().map { index, distance in
+      index == active ? 0 : (1 - dimmed) * (1 - near * exp(-Double(distance) / reach))
+    }
+  }
 
   /// Ease-out cubic for the part of the clock a shape owns.
   static func ease(_ t: Double) -> Double { 1 - pow(1 - min(max(t, 0), 1), 3) }
@@ -40,6 +60,43 @@ enum OverviewMotion {
     if let value = PreviewArguments.value("overview-progress").flatMap(Double.init) { return value }
     #endif
     return AIMMotion.isLive ? nil : 1
+  }
+}
+
+/// One animated number for each series. Every series eases from where it is to its own target, so a new
+/// target halfway through a fade never makes one jump. A series with no number reads 0.
+struct OverviewLevels: VectorArithmetic {
+  var values: [Double] = []
+  static let zero = OverviewLevels()
+
+  subscript(index: Int) -> Double { values.indices.contains(index) ? values[index] : 0 }
+
+  private static func merge(_ a: Self, _ b: Self, _ combine: (Double, Double) -> Double) -> Self {
+    Self(values: (0..<max(a.values.count, b.values.count)).map { combine(a[$0], b[$0]) })
+  }
+  static func + (a: Self, b: Self) -> Self { merge(a, b, +) }
+  static func - (a: Self, b: Self) -> Self { merge(a, b, -) }
+  mutating func scale(by factor: Double) { values = values.map { $0 * factor } }
+  var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
+}
+
+/// Lets a hover go a moment after the pointer leaves. Coming back in time keeps it.
+@MainActor final class OverviewRest {
+  private var task: Task<Void, Never>?
+
+  func wait(_ end: @escaping @MainActor () -> Void) {
+    guard task == nil else { return }
+    task = Task { [weak self] in
+      try? await Task.sleep(for: OverviewMotion.rest)
+      guard !Task.isCancelled else { return }
+      self?.task = nil
+      end()
+    }
+  }
+
+  func cancel() {
+    task?.cancel()
+    task = nil
   }
 }
 
@@ -127,6 +184,8 @@ struct OverviewHover: Equatable {
   var key: String?
   /// The day or cell index under the pointer.
   var index: Int?
+  /// How much each series fades, when that depends on the pointer's place.
+  var dims: [Double]?
 }
 
 extension OverviewHover {
@@ -242,6 +301,8 @@ struct OverviewLegend: View {
   var active: String?
   /// Set, the names take the pointer: the one under it, or nil when the pointer leaves.
   var onHover: ((String?) -> Void)?
+  /// Set, a click on a name opens that series.
+  var onSelect: ((String) -> Void)?
   @State private var hovered: String?
 
   var body: some View {
@@ -253,7 +314,7 @@ struct OverviewLegend: View {
       if series.count < 2 { Spacer(minLength: 0) }
     }
     .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
-    .animation(AIMMotion.fade(AIMMotion.hover), value: active)
+    .animation(OverviewMotion.hover, value: active)
     .accessibilityHidden(true)
   }
 
@@ -282,6 +343,7 @@ struct OverviewLegend: View {
       hovered = next
       onHover(next)
     }
+    .onTapGesture { onSelect?(item.id) }
   }
 }
 
@@ -294,6 +356,8 @@ struct OverviewDateAxis: View {
   static let height: CGFloat = 16
   let days: [String]
   var inset: CGFloat = 0
+  /// A range from the calendar: its labels are dates even for a few days, with years when it has two.
+  var dated = false
 
   /// Where a label draws: its tick x, clamped so the first label starts and the last ends inside `inset`.
   static func labelX(fraction: Double, first: Bool, last: Bool, width: CGFloat, inset: CGFloat) -> CGFloat {
@@ -301,7 +365,16 @@ struct OverviewDateAxis: View {
     return first ? max(x, inset) : (last ? min(x, width - inset) : x)
   }
 
-  static func labels(_ days: [String]) -> [(fraction: Double, text: String)] {
+  static func labels(_ days: [String], dated: Bool = false) -> [(fraction: Double, text: String)] {
+    if dated, let first = days.first, let end = days.last {
+      let text = OverviewDates.year(first) == OverviewDates.year(end) ? OverviewDay.short : OverviewDates.dated
+      let (last, steps) = (days.count - 1, min(days.count, 5) - 1)
+      guard steps > 0 else { return [(0, OverviewDates.dated(first))] }
+      return (0...steps).map { step in
+        let index = Int((Double(step * last) / Double(steps)).rounded())
+        return (Double(index) / Double(last), text(days[index]))
+      }
+    }
     guard days.count > 1 else { return [] }
     let last = days.count - 1
     if days[0].contains("T") {
@@ -315,7 +388,7 @@ struct OverviewDateAxis: View {
 
   var body: some View {
     Canvas { context, size in
-      let labels = Self.labels(days)
+      let labels = Self.labels(days, dated: dated)
       for (index, label) in labels.enumerated() {
         let text = Text(label.text).font(AIMTextRole.caption.font).foregroundStyle(Color(nsColor: .tertiaryLabelColor))
         let (first, last) = (index == 0, index == labels.count - 1)
@@ -369,13 +442,11 @@ enum OverviewStreamLayout {
 private struct OverviewStreamCanvas: View, Animatable, Equatable {
   let series: [OverviewSeries]
   let clock: Double
-  var engaged: Double
-  let highlight: String?
-  let day: Int?
+  var dims: OverviewLevels
   var slots: Int?
-  var animatableData: Double {
-    get { engaged }
-    set { engaged = newValue }
+  var animatableData: OverviewLevels {
+    get { dims }
+    set { dims = newValue }
   }
 
   var body: some View {
@@ -386,18 +457,8 @@ private struct OverviewStreamCanvas: View, Animatable, Equatable {
         path.addMonotone(layer.top, connect: false)
         path.addMonotone(layer.bottom.reversed(), connect: true)
         path.closeSubpath()
-        let faded = highlight != nil && series[index].id != highlight
-        // 84% at rest, 24% while another band is picked out.
-        let opacity = faded ? 0.84 - engaged * 0.6 : 0.84
-        context.fill(path, with: .color(series[index].color.opacity(opacity)))
+        context.fill(path, with: .color(series[index].color.opacity(0.84 * (1 - dims[index]))))
         context.stroke(path, with: .color(OverviewOpen.page), lineWidth: 2)
-      }
-      if let day, let count = series.first?.daily.count, count > 0 {
-        let x = size.width * Double(day) / Double(max(max(slots ?? count, count) - 1, 1))
-        var line = Path()
-        line.move(to: CGPoint(x: x, y: 0))
-        line.addLine(to: CGPoint(x: x, y: size.height))
-        context.stroke(line, with: .color(Color.primary.opacity(0.28 * engaged)), lineWidth: 1)
       }
     }
   }
@@ -410,64 +471,123 @@ struct OverviewStreamChart: View {
   private static let plotHeight: CGFloat = 290, axisGap: CGFloat = 6, legendGap: CGFloat = 6
   let dataset: OverviewDataset
   let highlight: OverviewHighlight
+  /// A click: the day, and the key of the clicked band.
+  var onSelect: (String, String?) -> Void = { _, _ in }
   @State private var hover: OverviewHover?
-  @State private var lastKey: String?
+  @State private var rest = OverviewRest()
+  /// The day line's last place; it travels between days but fades in where the pointer enters.
+  @State private var guide: Int?
+  @State private var glides = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// The picked-out band: under the pointer, or named from outside when this grouping has it.
   private var active: String? {
     hover?.key ?? highlight.key.flatMap { key in dataset.series.contains { $0.id == key } ? key : nil }
   }
 
+  private var dims: OverviewLevels {
+    OverviewLevels(values: hover?.dims ?? OverviewMotion.dims(dataset.series, active: active))
+  }
+
   var body: some View {
     VStack(spacing: 0) {
       // Above the axis, so a tooltip over the plot's bottom edge never draws under the labels.
       plot.frame(height: Self.plotHeight).zIndex(1)
-      OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset).padding(.top, Self.axisGap)
-      OverviewLegend(series: dataset.series, active: active) { highlight.key = $0 }
+      OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset, dated: dataset.range.isDated)
+        .padding(.top, Self.axisGap)
+      OverviewLegend(series: dataset.series, active: active, onHover: name, onSelect: open)
         .padding(.horizontal, OverviewOpen.inset)
         .padding(.top, Self.legendGap)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(dataset.streamSummary)
     .accessibilityAddTraits(.isImage)
-    // The band that was picked out last fades back; it must not swap for another one first.
-    .onChange(of: active) { _, key in if let key { lastKey = key } }
-    .endsHover { hover = nil; highlight.key = nil }
+    .accessibilityAction(named: "Open the busiest day") {
+      if let day = dataset.peakDay(series: nil) { onSelect(day, nil) }
+    }
+    .onChange(of: dataset.drawKey) { end() }
+    .endsHover { end() }
+  }
+
+  private func end() {
+    rest.cancel()
+    if hover != nil { NSCursor.arrow.set() }
+    hover = nil
+    highlight.key = nil
+  }
+
+  /// The legend's pointer: its name takes over from the plot, and leaving lets go after the same rest.
+  private func name(_ key: String?) {
+    guard let key else { return rest.wait { end() } }
+    rest.cancel()
+    hover = nil
+    highlight.key = key
+  }
+
+  private func open(_ key: String) {
+    guard let day = dataset.peakDay(series: key) else { return }
+    end()
+    onSelect(day, dataset.focus(key))
+  }
+
+  private func track(_ next: OverviewHover?) {
+    rest.cancel()
+    if highlight.key != nil { highlight.key = nil }
+    glides = hover != nil && !reduceMotion
+    hover = next
+    if let index = next?.index { guide = index }
   }
 
   private var plot: some View {
     GeometryReader { proxy in
       OverviewDrawIn(key: dataset.drawKey, duration: OverviewMotion.stream) { clock in
-        OverviewStreamCanvas(
-          series: dataset.series, clock: clock, engaged: active == nil ? 0 : 1,
-          highlight: active ?? lastKey, day: hover?.index, slots: dataset.days.count)
+        OverviewStreamCanvas(series: dataset.series, clock: clock, dims: dims, slots: dataset.days.count)
           .equatable()
-          .animation(OverviewMotion.hover, value: active == nil)
+          .animation(OverviewMotion.hover, value: dims)
       }
       .contentShape(Rectangle())
       .onContinuousHover { phase in
         switch phase {
         case .active(let point):
           if AIMScrollBarModel.isScrolling { return }
-          hover = info(at: point, size: proxy.size)
-          if let key = hover?.key { lastKey = key }
-        case .ended: hover = nil
+          track(info(at: point, size: proxy.size))
+          if hover != nil { NSCursor.pointingHand.set() }
+        case .ended:
+          NSCursor.arrow.set()
+          rest.wait { hover = nil }
         }
       }
+      .gesture(SpatialTapGesture().onEnded { tap in
+        guard let hit = info(at: tap.location, size: proxy.size), let index = hit.index,
+              let day = dataset.day(at: index, series: hit.key) else { return }
+        end()
+        onSelect(day, dataset.focus(hit.key))
+      })
+      .overlay(alignment: .topLeading) { dayLine(proxy.size) }
       .overlay { OverviewTooltipLayer(hover: hover, size: proxy.size) }
       .onAppear {
-        if let point = OverviewMotion.previewHover("stream", in: proxy.size) {
-          hover = info(at: point, size: proxy.size)
-          lastKey = hover?.key
-        }
+        if let point = OverviewMotion.previewHover("stream", in: proxy.size) { track(info(at: point, size: proxy.size)) }
       }
+    }
+  }
+
+  @ViewBuilder private func dayLine(_ size: CGSize) -> some View {
+    // One day fills the whole plot, so there is no place to mark.
+    if dataset.days.count > 1 {
+      Rectangle().fill(Color.primary.opacity(0.28))
+        .frame(width: 1, height: size.height)
+        .offset(x: size.width * CGFloat(guide ?? 0) / CGFloat(dataset.days.count - 1) - 0.5)
+        .animation(glides ? OverviewMotion.glide : nil, value: guide)
+        .opacity(hover == nil ? 0 : 1)
+        .animation(OverviewMotion.guide, value: hover == nil)
+        .allowsHitTesting(false)
     }
   }
 
   private func info(at point: CGPoint, size: CGSize) -> OverviewHover? {
     let count = dataset.days.count
     let drawn = dataset.series.first?.daily.count ?? 0
-    guard count > 1, drawn > 0, size.width > 0 else { return nil }
+    guard drawn > 0, size.width > 0 else { return nil }
     let day = min(max(Int((point.x / size.width * Double(count - 1)).rounded()), 0), drawn - 1)
     let layers = OverviewStreamLayout.layers(dataset.series, size: size, slots: count)
     guard !layers.isEmpty else { return nil }
@@ -485,7 +605,9 @@ struct OverviewStreamChart: View {
         .init(color: item.color, service: item.service, label: item.tipLabel, value: UsagePresentation.formatTokens(item.daily[day])),
         .init(color: nil, label: "All", value: UsagePresentation.formatTokens(total)),
       ])
-    return OverviewHover(point: point, tip: tip, key: item.id, index: day)
+    return OverviewHover(
+      point: point, tip: tip, key: item.id, index: day,
+      dims: OverviewMotion.dims(distances: distances, active: index))
   }
 }
 
@@ -735,13 +857,14 @@ struct OverviewRidgeLayout {
 private struct OverviewRidgeCanvas: View, Animatable, Equatable {
   let series: [OverviewSeries]
   let clock: Double
-  var engaged: Double
-  let highlight: String?
+  var dims: OverviewLevels
+  /// 1 for the ridge that is picked out: it rises and shows its day.
+  var picked: OverviewLevels
   let day: Int?
   var slots: Int?
-  var animatableData: Double {
-    get { engaged }
-    set { engaged = newValue }
+  var animatableData: AnimatablePair<OverviewLevels, OverviewLevels> {
+    get { AnimatablePair(dims, picked) }
+    set { (dims, picked) = (newValue.first, newValue.second) }
   }
 
   var body: some View {
@@ -753,11 +876,13 @@ private struct OverviewRidgeCanvas: View, Animatable, Equatable {
       let stagger = min(0.1, 0.4 / Double(max(series.count, 1)))
       for (row, item) in series.enumerated() {
         let base = layout.baseline(row)
-        let faded = highlight != nil && item.id != highlight
-        let on = highlight == item.id
-        let opacity = faded ? 1 - engaged * (1 - OverviewMotion.dimmed) : 1
+        // Each color reaches down to the next ridge's baseline, and the last one to the date labels, so
+        // no empty strip shows under a line.
+        let floor = row == series.count - 1 ? size.height - OverviewRidgeLayout.axis : layout.baseline(row + 1) + 1
+        let opacity = 1 - dims[row]
+        let on = min(max(picked[row], 0), 1)
         let rise = OverviewMotion.window(clock, start: Double(row) * stagger, length: 0.5)
-        let lift = on ? OverviewRidgeLayout.lift * engaged : 0
+        let lift = OverviewRidgeLayout.lift * on
         let top = Double(item.daily.max() ?? 1)
         var points = item.daily.enumerated().map { index, value in
           CGPoint(
@@ -766,33 +891,37 @@ private struct OverviewRidgeCanvas: View, Animatable, Equatable {
         }
         // One sample (today's first hour) draws as a flat ridge one slot wide.
         if drawn == 1, let only = points.first { points.append(CGPoint(x: layout.x(1, of: days), y: only.y)) }
-        var line = Path()
-        line.move(to: CGPoint(x: layout.plot.minX, y: base))
-        line.addLine(to: CGPoint(x: layout.plot.maxX, y: base))
-        context.stroke(line, with: .color(AIMTheme.hairline.opacity(0.6 * opacity)), lineWidth: 1)
+        let end = points.last?.x ?? layout.plot.maxX
+        // Today's hours to come have no color yet: a rule alone holds their place.
+        if end < layout.plot.maxX {
+          var line = Path()
+          line.move(to: CGPoint(x: end, y: base))
+          line.addLine(to: CGPoint(x: layout.plot.maxX, y: base))
+          context.stroke(line, with: .color(AIMTheme.hairline.opacity(0.6 * opacity)), lineWidth: 1)
+        }
         var ridge = Path()
         ridge.addMonotone(points, connect: false)
         var fill = ridge
-        fill.addLine(to: CGPoint(x: points.last?.x ?? layout.plot.maxX, y: base - lift))
-        fill.addLine(to: CGPoint(x: layout.plot.minX, y: base - lift))
+        fill.addLine(to: CGPoint(x: end, y: floor))
+        fill.addLine(to: CGPoint(x: layout.plot.minX, y: floor))
         fill.closeSubpath()
         // The page color first, so a ridge in front hides the one behind it.
         context.fill(fill, with: .color(OverviewOpen.page))
         context.fill(
           fill,
           with: .linearGradient(
-            Gradient(colors: [item.color.opacity(0.55 * opacity), item.color.opacity(0.05 * opacity)]),
-            startPoint: CGPoint(x: 0, y: base - layout.peak), endPoint: CGPoint(x: 0, y: base)))
+            Gradient(colors: [item.color.opacity(0.62 * opacity), item.color.opacity(0.26 * opacity)]),
+            startPoint: CGPoint(x: 0, y: base - layout.peak), endPoint: CGPoint(x: 0, y: floor)))
         context.stroke(ridge, with: .color(item.color.opacity(opacity)), lineWidth: 1.5)
-        if on, let day, series[row].daily.indices.contains(day) {
+        if on > 0, let day, item.daily.indices.contains(day) {
           let point = points[day]
           var guide = Path()
           guide.move(to: CGPoint(x: point.x, y: base))
           guide.addLine(to: point)
-          context.stroke(guide, with: .color(Color.primary.opacity(0.35 * engaged)), lineWidth: 1)
+          context.stroke(guide, with: .color(Color.primary.opacity(0.35 * on)), lineWidth: 1)
           context.fill(
             Path(ellipseIn: CGRect(x: point.x - 3.5, y: point.y - 3.5, width: 7, height: 7)),
-            with: .color(item.color.opacity(engaged)))
+            with: .color(item.color.opacity(on)))
         }
       }
     }
@@ -801,61 +930,103 @@ private struct OverviewRidgeCanvas: View, Animatable, Equatable {
 
 struct OverviewRidgeline: View {
   let dataset: OverviewDataset
+  /// A click: the day, and the key of the clicked ridge.
+  var onSelect: (String, String?) -> Void = { _, _ in }
   @State private var hover: OverviewHover?
-  @State private var lastKey: String?
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var legendKey: String?
+  /// The last hovered day, so its dot fades out in place.
+  @State private var day: Int?
+  @State private var rest = OverviewRest()
+
+  private var active: String? { hover?.key ?? legendKey }
+
+  private func track(_ next: OverviewHover?) {
+    rest.cancel()
+    legendKey = nil
+    hover = next
+    if let index = next?.index { day = index }
+  }
+
+  private func end() {
+    rest.cancel()
+    if hover != nil { NSCursor.arrow.set() }
+    hover = nil
+    legendKey = nil
+  }
+
+  private func name(_ key: String?) {
+    guard let key else { return rest.wait { end() } }
+    rest.cancel()
+    hover = nil
+    day = nil
+    legendKey = key
+  }
+
+  private func open(_ key: String) {
+    guard let day = dataset.peakDay(series: key) else { return }
+    end()
+    onSelect(day, dataset.focus(key))
+  }
 
   /// The ridges run the page's full width; the names sit in a one-line legend below, like the main
   /// chart's. The legend highlights the hovered ridge's name. The plot is above the legend (zIndex), so
   /// its tooltip never draws under it.
   var body: some View {
+    let dims = OverviewLevels(values: OverviewMotion.dims(dataset.series, active: active))
+    let picked = OverviewLevels(values: dataset.series.map { $0.id == active ? 1 : 0 })
     VStack(alignment: .leading, spacing: 10) {
       GeometryReader { proxy in
         let layout = OverviewRidgeLayout(size: proxy.size, count: dataset.series.count)
         ZStack(alignment: .topLeading) {
           OverviewDrawIn(key: dataset.drawKey, duration: OverviewMotion.ridge) { clock in
             OverviewRidgeCanvas(
-              series: dataset.series, clock: clock, engaged: hover == nil ? 0 : 1,
-              highlight: hover?.key ?? lastKey, day: hover?.index, slots: dataset.days.count)
+              series: dataset.series, clock: clock, dims: dims, picked: picked, day: day, slots: dataset.days.count)
               .equatable()
-              .animation(OverviewMotion.hover, value: hover == nil)
+              .animation(OverviewMotion.hover, value: picked)
           }
           .contentShape(Rectangle())
           .onContinuousHover { phase in
             switch phase {
             case .active(let point):
               if AIMScrollBarModel.isScrolling { return }
-              hover = info(at: point, layout: layout)
-              if let key = hover?.key { lastKey = key }
-            case .ended: hover = nil
+              track(info(at: point, layout: layout))
+              if hover != nil { NSCursor.pointingHand.set() }
+            case .ended:
+              NSCursor.arrow.set()
+              rest.wait { hover = nil }
             }
           }
-          OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset)
+          .gesture(SpatialTapGesture().onEnded { tap in
+            guard let hit = info(at: tap.location, layout: layout), let index = hit.index,
+                  let day = dataset.day(at: index, series: hit.key) else { return }
+            end()
+            onSelect(day, dataset.focus(hit.key))
+          })
+          OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset, dated: dataset.range.isDated)
             .frame(width: layout.plot.width)
             .position(x: layout.plot.midX, y: proxy.size.height - OverviewDateAxis.height / 2)
             .allowsHitTesting(false)
           OverviewTooltipLayer(hover: hover, size: proxy.size)
         }
         .onAppear {
-          if let point = OverviewMotion.previewHover("ridge", in: proxy.size) {
-            hover = info(at: point, layout: layout)
-            lastKey = hover?.key
-          }
+          if let point = OverviewMotion.previewHover("ridge", in: proxy.size) { track(info(at: point, layout: layout)) }
         }
       }
       .zIndex(1)
-      OverviewLegend(series: dataset.series, active: hover?.key).padding(.horizontal, OverviewOpen.inset)
+      OverviewLegend(series: dataset.series, active: active, onHover: name, onSelect: open)
+        .padding(.horizontal, OverviewOpen.inset)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(dataset.ridgeSummary)
     .accessibilityAddTraits(.isImage)
-    .endsHover { hover = nil }
+    .onChange(of: dataset.drawKey) { end() }
+    .endsHover { end() }
   }
 
   private func info(at point: CGPoint, layout: OverviewRidgeLayout) -> OverviewHover? {
     let days = dataset.days.count
     let drawn = dataset.series.first?.daily.count ?? 0
-    guard days > 1, drawn > 0, layout.plot.contains(CGPoint(x: point.x, y: layout.plot.midY)) else {
+    guard drawn > 0, layout.plot.contains(CGPoint(x: point.x, y: layout.plot.midY)) else {
       return nil
     }
     let day = min(max(Int(((point.x - layout.plot.minX) / layout.plot.width * Double(days - 1)).rounded()), 0), drawn - 1)
@@ -874,11 +1045,10 @@ private struct OverviewWaffleCanvas: View, Animatable, Equatable {
   let owners: [Int]
   let series: [OverviewSeries]
   let clock: Double
-  var engaged: Double
-  let highlight: String?
-  var animatableData: Double {
-    get { engaged }
-    set { engaged = newValue }
+  var dims: OverviewLevels
+  var animatableData: OverviewLevels {
+    get { dims }
+    set { dims = newValue }
   }
 
   var body: some View {
@@ -890,8 +1060,7 @@ private struct OverviewWaffleCanvas: View, Animatable, Equatable {
         let arrive = OverviewMotion.window(clock, start: Double(slot) / Double(OverviewWaffle.total) * 0.5, length: 0.5)
         let scale = 0.6 + 0.4 * arrive
         let shape = rect.insetBy(dx: side * (1 - scale) / 2, dy: side * (1 - scale) / 2)
-        let faded = highlight != nil && series[owner].id != highlight
-        let opacity = arrive * (faded ? 1 - engaged * 0.75 : 1)
+        let opacity = arrive * (1 - dims[owner])
         context.fill(
           Path(roundedRect: shape, cornerRadius: side * 0.22),
           with: .color(series[owner].color.opacity(opacity)))
@@ -971,37 +1140,61 @@ struct OverviewWaffleSplit: Layout {
 
 struct OverviewWaffleChart: View {
   let dataset: OverviewDataset
+  /// A click on a share: the busiest day of its series, and the series' key.
+  var onSelect: (String, String?) -> Void = { _, _ in }
   @State private var hover: OverviewHover?
   @State private var legendKey: String?
-  @State private var lastKey: String?
+  @State private var rest = OverviewRest()
+
+  private func end() {
+    rest.cancel()
+    if hover != nil { NSCursor.arrow.set() }
+    hover = nil
+    legendKey = nil
+  }
+
+  private func open(_ key: String?) {
+    guard let key, let day = dataset.peakDay(series: key) else { return }
+    end()
+    onSelect(day, dataset.focus(key))
+  }
 
   var body: some View {
     let cells = OverviewWaffle.cells(dataset.series.map(\.tokens))
     let owners = OverviewWaffle.owners(cells)
     let active = hover?.key ?? legendKey
+    let dims = OverviewLevels(values: OverviewMotion.dims(dataset.series, active: active))
     OverviewWaffleSplit {
       GeometryReader { proxy in
         OverviewDrawIn(key: dataset.drawKey, duration: OverviewMotion.waffle) { clock in
-          OverviewWaffleCanvas(
-            owners: owners, series: dataset.series, clock: clock, engaged: active == nil ? 0 : 1,
-            highlight: active ?? lastKey)
+          OverviewWaffleCanvas(owners: owners, series: dataset.series, clock: clock, dims: dims)
             .equatable()
-            .animation(OverviewMotion.hover, value: active == nil)
+            .animation(OverviewMotion.hover, value: dims)
         }
         .contentShape(Rectangle())
         .onContinuousHover { phase in
           switch phase {
           case .active(let point):
             if AIMScrollBarModel.isScrolling { return }
-            hover = info(at: point, width: proxy.size.width, owners: owners, cells: cells)
-          case .ended: hover = nil
+            // The gaps between the cells keep the last share, or a slow move across them would flash.
+            guard let next = info(at: point, width: proxy.size.width, owners: owners, cells: cells) else {
+              return rest.wait { hover = nil }
+            }
+            rest.cancel()
+            legendKey = nil
+            hover = next
+            NSCursor.pointingHand.set()
+          case .ended:
+            NSCursor.arrow.set()
+            rest.wait { hover = nil }
           }
-          if let key = hover?.key { lastKey = key }
         }
+        .gesture(SpatialTapGesture().onEnded { tap in
+          open(info(at: tap.location, width: proxy.size.width, owners: owners, cells: cells)?.key)
+        })
         .onAppear {
           if let point = OverviewMotion.previewHover("waffle", in: proxy.size) {
             hover = info(at: point, width: proxy.size.width, owners: owners, cells: cells)
-            lastKey = hover?.key
           }
         }
       }
@@ -1021,7 +1214,8 @@ struct OverviewWaffleChart: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(dataset.waffleSummary)
     .accessibilityAddTraits(.isImage)
-    .endsHover { hover = nil; legendKey = nil }
+    .onChange(of: dataset.drawKey) { end() }
+    .endsHover { end() }
   }
 
   private func legendRow(_ item: OverviewSeries, cells: Int, active: String?) -> some View {
@@ -1039,12 +1233,20 @@ struct OverviewWaffleChart: View {
     }
     .frame(minHeight: OverviewWaffle.minRow, maxHeight: OverviewWaffle.maxRow)
     .opacity(active == nil || active == item.id ? 1 : OverviewMotion.dimmed)
-    .animation(AIMMotion.fade(AIMMotion.hover), value: active)
+    .animation(OverviewMotion.hover, value: active)
     .contentShape(Rectangle())
     .onHover { inside in
       if inside && AIMScrollBarModel.isScrolling { return }
-      legendKey = inside ? item.id : nil
+      if inside {
+        rest.cancel()
+        hover = nil
+        legendKey = item.id
+      } else if legendKey == item.id {
+        // Entering the next row can arrive before leaving this one.
+        rest.wait { legendKey = nil }
+      }
     }
+    .onTapGesture { open(item.id) }
   }
 
   private func info(at point: CGPoint, width: CGFloat, owners: [Int], cells: [Int]) -> OverviewHover? {

@@ -34,6 +34,10 @@ enum OverviewDiskCache {
 
 extension AccountViewModel {
     var historyHelper: URL? {
+        #if AI_MANAGER_PREVIEW
+        // Demo sources live under the temporary preview root, unknown to the installed CLI.
+        if isDemo { return nil }
+        #endif
         // An isolated home must never start a process against the user's real data.
         guard paths.isolationRoot == nil, Bundle.main.bundleURL.pathExtension == "app" else { return nil }
         return Bundle.main.bundleURL.appending(path: "Contents/Helpers/ai-manager")
@@ -419,6 +423,30 @@ extension AccountViewModel {
         Task.detached(priority: .background) { [claudeScanner] in
             await claudeScanner?.releaseCachedRecords()
             malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    func homeSummary(snapshot: UsageHistorySnapshot, period: UsagePeriod, grouping: UsageGrouping,
+                     now: Date, fromDay: String?, throughDay: String?) async -> UsageSummary {
+        guard let fromDay else {
+            return await Task.detached(priority: .userInitiated) {
+                snapshot.summary(period: period, grouping: grouping, now: now)
+            }.value
+        }
+        let end = throughDay ?? snapshot.today
+        #if AI_MANAGER_PREVIEW
+        if isDemo {
+            return snapshot.rangeSummary(period: period, grouping: grouping, fromDay: fromDay, throughDay: end)
+        }
+        #endif
+        if usageCache == nil { await prepareUsageCache() }
+        let engine = usageEngine ?? UsageHistory(sources: .init(ledger: usageCache, pricing: claudePricing?.loader()))
+        do {
+            return try await engine.rangeSummary(period: period, grouping: grouping, fromDay: fromDay,
+                                                 throughDay: end, now: now)
+        } catch {
+            if !Task.isCancelled { usageHistoryRefreshFailed = true }
+            return snapshot.rangeSummary(period: period, grouping: grouping, fromDay: fromDay, throughDay: end)
         }
     }
 

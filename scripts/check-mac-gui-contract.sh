@@ -211,7 +211,7 @@ done
 # Focus rings: with Full Keyboard Access on (the owner's Mac, `-AppleKeyboardUIMode 2`), no
 # system focus ring may draw unless Increase Contrast is on. Accounts holds the table,
 # Settings the pop-ups and the shortcut recorder, Maintenance the date field.
-for focus_args in "--accounts" "--settings" "--backup" "--cleanup"; do
+for focus_args in "--accounts" "--settings" "--settings --settings-category=general" "--settings --settings-category=menuBar" "--backup" "--cleanup" "--cleanup --file-browser"; do
   run_root="$test_root/focus-rings-${focus_args//[^a-z]/}"
   artifacts="$run_root/artifacts"
   mkdir -p "$run_root/home" "$run_root/codex-home" "$run_root/manager" "$run_root/tmp" "$artifacts"
@@ -224,7 +224,7 @@ for focus_args in "--accounts" "--settings" "--backup" "--cleanup"; do
   AI_MANAGER_CODEX_EXECUTABLE="/usr/bin/false" \
   AI_MANAGER_ACCEPTANCE_ARTIFACTS="$artifacts" \
   TMPDIR="$run_root/tmp" \
-    "$executable" --contract-only --snapshot-only $focus_args --persisted-light \
+    "$executable" --contract-only --snapshot-only $focus_args -cleanupRange "Custom dates" --persisted-light \
       --require-full-keyboard-access -AppleKeyboardUIMode 2
   if [[ "$(/usr/bin/plutil -extract passed raw -o - "$artifacts/window-contract.json")" != "true" ]]; then
     /usr/bin/plutil -p "$artifacts/window-contract.json" >&2

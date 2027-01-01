@@ -2,7 +2,7 @@ import AIManagerCore
 import AppKit
 import SwiftUI
 
-/// Maintenance: Cleanup acts on one chosen source; Backup is one checklist of every tool.
+/// The saved place inside Utilities: the storage report (Cleanup opens over it), or the Backups sheet.
 enum MaintenanceSection: String, CaseIterable {
   case cleanup = "Cleanup"
   case backup = "Backup"
@@ -11,7 +11,24 @@ enum MaintenanceSection: String, CaseIterable {
 struct MaintenancePage: View {
   @ObservedObject var model: AccountViewModel
   @ObservedObject private var store: MaintenanceStore
+  /// `.backup` opens the Backups sheet, so every "Open Backup" request and the saved place still work.
   @Binding var section: MaintenanceSection
+  @Environment(\.aimPageHeader) private var header
+  @Environment(\.preparingPage) private var preparingPage
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var opened: StorageSheet?
+  @State private var usage: [String: StorageUsage] = [:]
+  @State private var readsRunning = 0
+  /// Tools picked while the cleanup sheet was open: only these are read again when it closes.
+  @State private var touched: Set<String> = []
+  @State private var hovered: String?
+  @State private var free: Int64?
+
+  private static let sheetShare: CGFloat = 0.7
+  private static let listName = "maintenance-storage"
+  #if AI_MANAGER_PREVIEW
+  static private(set) var fileBrowserVisible = false
+  #endif
 
   init(model: AccountViewModel, section: Binding<MaintenanceSection>) {
     self.model = model
@@ -19,46 +36,197 @@ struct MaintenancePage: View {
     _section = section
   }
 
+  private var shown: StorageSheet? { section == .backup ? .backup : opened }
+  private var readKey: String? {
+    preparingPage || !model.isMainWindowOpen ? nil : store.cleanupSources.map(\.id).joined(separator: ",")
+  }
+  private var sheetMotion: Animation? {
+    guard AIMMotion.isLive else { return nil }
+    return reduceMotion ? AIMMotion.fade(AIMMotion.state) : .timingCurve(0.22, 1, 0.36, 1, duration: 0.24)
+  }
+
   var body: some View {
-    // One scrolling page at full content width: the bar sits on the card edges, then the cards.
-    AIMScrollPage {
-      HStack(spacing: AIMTheme.sectionSpacing) {
-        AIMSegmentedPicker(
-          options: MaintenanceSection.allCases, selection: $section,
-          accessibilityLabel: "Utilities section", label: \.rawValue, segmentWidth: 120,
-          icon: { $0 == .cleanup ? .cleanup : .backup })
-          .uiLint(.align("cards-start", .start))
-        Spacer(minLength: 0)
-        // Backup lists every tool on its own checklist, so only Cleanup picks a source.
-        if Self.showsSourcePicker(section) {
-          MaintenanceSourcePicker(store: store)
-            .uiLint(.align("cards-end", .end))
+    GeometryReader { proxy in
+      ZStack(alignment: .bottom) {
+        VStack(spacing: 0) {
+          header.padding(.horizontal, AIMTheme.pageMargin)
+          report
         }
-      }
-      switch section {
-      case .backup: BackupPage(model: model, store: store)
-      case .cleanup: CleanupPage(model: model, store: store)
+        ZStack(alignment: .bottom) {
+          if let shown {
+            sheet(shown)
+              .frame(height: (proxy.size.height * Self.sheetShare).rounded())
+              .id(shown)
+              .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .animation(sheetMotion, value: shown)
       }
     }
-    // Each tab remembers its own scroll position.
-    .environment(\.aimPageName, "maintenance-\(section.rawValue)")
+    .background(AIMTheme.page)
+    .clipped()
+    .focusEffectDisabled(!AIMFocus.showsSystemRings)
     .task { store.start() }
-    .onAppear { consumeRequest() }
+    .task(id: readKey) {
+      guard readKey != nil else { return }
+      await read(store.cleanupSources.filter { usage[$0.id] == nil })
+    }
+    .task(id: store.folder) {
+      let folder = store.folder
+      let available = await Task.detached(priority: .utility) {
+        folder.flatMap { MaintenanceStore.freeSpace(at: $0) }
+      }.value
+      guard !Task.isCancelled else { return }
+      free = available
+    }
+    .onAppear {
+      consumeRequest()
+      #if AI_MANAGER_PREVIEW
+      if CommandLine.arguments.contains("--file-browser") {
+        openTool(MaintenanceStore.allSourcesID)
+      }
+      #endif
+    }
     .onChange(of: store.wantsBackupTab) { _, _ in consumeRequest() }
+    .onChange(of: store.sourceID) { _, id in
+      if shown == .cleanup, let id { touched.insert(id) }
+    }
+    .onChange(of: shown) { old, _ in
+      hovered = nil
+      if old == .cleanup { readTouched() }
+    }
   }
 
   static func showsSourcePicker(_ section: MaintenanceSection) -> Bool { section == .cleanup }
 
+  // MARK: Report
+
+  private var report: some View {
+    VStack(spacing: 0) {
+      StorageReportTop(
+        model: model, store: store, usage: usage, reading: readsRunning > 0, hovered: $hovered,
+        reload: { Task { await read(store.cleanupSources) } }, openTool: openTool, openBackup: openBackup)
+      if shown == nil {
+        AIMScrollView(name: Self.listName, gutter: AIMTheme.pageMargin) { rows }
+          .environment(\.aimAnimatesAppearance, false)
+          .transition(.identity)
+      } else {
+        // The window sends a wheel to the smallest scroll view under the pointer, even one behind
+        // the sheet. While a sheet is open the same rows are drawn in place without a scroll view.
+        Color.clear
+          .overlay(alignment: .top) {
+            rows.fixedSize(horizontal: false, vertical: true)
+              .offset(y: -(AIMPlace.scroll[Self.listName] ?? 0))
+          }
+          .clipped()
+          .transition(.identity)
+      }
+    }
+    .disabled(shown != nil)
+    .accessibilityHidden(shown != nil)
+    .overlay {
+      ZStack {
+        if shown != nil {
+          Color.black.opacity(0.1).contentShape(Rectangle())
+            .onTapGesture(perform: close)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        }
+      }
+      .animation(AIMMotion.isLive ? AIMMotion.fade(0.2) : nil, value: shown != nil)
+    }
+  }
+
+  private var rows: some View {
+    StorageRows(
+      model: model, store: store, usage: usage,
+      openID: shown == .cleanup && !store.cleanupAll ? store.cleanupSource?.id : nil, free: free,
+      hovered: $hovered, openTool: openTool, openTrash: { opened = .trash }, openBackup: openBackup)
+  }
+
+  // MARK: Sheet
+
+  @ViewBuilder private func sheet(_ kind: StorageSheet) -> some View {
+    switch kind {
+    case .cleanup:
+      StorageSheetPanel(
+        title: kind.rawValue, scrollName: nil, close: close
+      ) {
+        // Names the tool this sheet acts on, and still reaches the others and "All tools".
+        if Self.showsSourcePicker(.cleanup) { MaintenanceSourcePicker(store: store) }
+      } content: {
+        CleanupPage(model: model, store: store)
+          #if AI_MANAGER_PREVIEW
+          .onAppear { Self.fileBrowserVisible = true }
+          .onDisappear { Self.fileBrowserVisible = false }
+          #endif
+      }
+    case .trash:
+      StorageSheetPanel(title: kind.rawValue, scrollName: "maintenance-trash", close: close) {
+        EmptyView()
+      } content: {
+        StorageTrashView(
+          model: model, entries: store.cleanupSources.flatMap { usage[$0.id]?.trash ?? [] },
+          reading: readsRunning > 0, reload: { await read(store.cleanupSources) })
+      }
+    case .backup:
+      StorageSheetPanel(title: kind.rawValue, scrollName: "maintenance-backup", close: close) {
+        EmptyView()
+      } content: {
+        BackupPage(model: model, store: store)
+      }
+    }
+  }
+
+  /// `id` is a tool, or `MaintenanceStore.allSourcesID` for every tool at once.
+  private func openTool(_ id: String) {
+    touched = [id]
+    store.sourceID = id
+    opened = .cleanup
+  }
+
+  private func openBackup() {
+    opened = nil
+    section = .backup
+  }
+
+  private func close() {
+    opened = nil
+    section = .cleanup
+  }
+
   private func consumeRequest() {
     guard store.wantsBackupTab else { return }
     store.wantsBackupTab = false
-    section = .backup
+    openBackup()
+  }
+
+  // MARK: Sizes
+
+  /// Reads each tool in turn. The old numbers stay on screen until the new ones are in.
+  private func read(_ sources: [CleanupSource]) async {
+    readsRunning += 1
+    defer { readsRunning -= 1 }
+    for source in sources {
+      guard !Task.isCancelled, model.isMainWindowOpen,
+        let next = try? await StorageUsage.read(source, model: model), !Task.isCancelled else { return }
+      usage[source.id] = next
+    }
+  }
+
+  private func readTouched() {
+    let ids = touched
+    touched = []
+    let all = ids.contains(MaintenanceStore.allSourcesID)
+    let sources = store.cleanupSources.filter { all || ids.contains($0.id) }
+    Task { await read(sources) }
   }
 }
 
 // MARK: - Source picker
 
-/// The button at the right end of the tab bar: the chosen source, and a searchable list of the others.
+/// The button at the right end of the cleanup sheet's top strip: the chosen source, and a searchable list of the others.
 struct MaintenanceSourcePicker: View {
   @ObservedObject var store: MaintenanceStore
   @State private var open = false

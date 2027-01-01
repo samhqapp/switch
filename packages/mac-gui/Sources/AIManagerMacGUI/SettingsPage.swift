@@ -33,7 +33,8 @@ struct SettingsPage: View {
   @AppStorage(AutoSwitchPreferences.thresholdKey) private var autoSwitchThreshold = AutoSwitch.thresholds[0]
   @AppStorage(AutoSwitchPreferences.runningCLIsKey) private var autoSwitchCLIs = AutoSwitchPreferences.RunningCLIs.restart.rawValue
   @AppStorage(AutoSwitchPreferences.resumeMessageKey) private var autoSwitchResume = AutoSwitch.defaultResumeMessage
-  @AppStorage(SettingsTab.key) private var tabRaw = SettingsTab.general.rawValue
+  @AppStorage(SettingsCategory.key) private var categoryRaw = ""
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage(UsageReminder.scopeKey) private var reminderScope = UsageReminder.Scope.weeklyAndMonthly.rawValue
   @AppStorage(UsageReminder.weeklyDaysKey) private var reminderWeeklyDays = UsageReminder.defaultWeeklyDays
   @AppStorage(UsageReminder.monthlyDaysKey) private var reminderMonthlyDays = UsageReminder.defaultMonthlyDays
@@ -55,19 +56,67 @@ struct SettingsPage: View {
       get: { AutoSwitchPreferences.RunningCLIs(rawValue: autoSwitchCLIs) ?? .restart },
       set: { autoSwitchCLIs = $0.rawValue })
   }
-  var body: some View {
-    // Every card shares the top bar's left and right edges.
-    let filter = SettingsFilter(query)
-    let tab = SettingsTab(rawValue: tabRaw) ?? .general
-    // Without a search, only the chosen tab's sections show; a search finds rows in every tab.
-    let shows = { (section: String, owner: SettingsTab) in
-      filter.shows(section: section) && (!filter.showsAll || owner == tab)
+  /// The current value at the end of a category's row in the list.
+  private func summary(_ category: SettingsCategory) -> String {
+    switch category {
+    case .general: return launchAtLogin.isOn ? "Opens at login" : "Opened by you"
+    case .appearance: return windowAppearance.capitalized
+    case .menuBar: return GlobalShortcutPreferences.load()?.display ?? "No shortcut"
+    case .accounts:
+      if privacyMode { return "Privacy mode" }
+      return hideEmails ? "Emails hidden" : showEmailDomains ? "Full address" : "Short address"
+    case .autoSwitch: return autoSwitch ? "At \(autoSwitchThreshold)% left" : "Off"
+    case .notifications:
+      let on = [notifyAlmostOut, notifyPace, notifyAvailable, notifySignIn].filter { $0 }.count
+      return on > 0 ? "\(on) on" : "Off"
+    case .backup: return "In \(AIManagerPage.maintenance.title)"
+    case .data: return "4 folders"
     }
+  }
+
+  private func open(_ category: SettingsCategory) {
+    if category == .backup { AppSearch.open(.maintenance) } else { categoryRaw = category.rawValue }
+  }
+
+  /// Content slides in a little from the side it lives on; the old content only fades.
+  private func slide(from x: CGFloat) -> AnyTransition {
+    guard !reduceMotion, query.isEmpty else { return .opacity }
+    return .asymmetric(insertion: .offset(x: x).combined(with: .opacity), removal: .opacity)
+  }
+
+  private var shortcutRow: some View {
+    LabeledContent {
+      ShortcutRecorder().id(resetCount)
+    } label: {
+      Text(SettingsCopy.menuShortcut)
+      settingDetail(SettingsCopy.menuShortcutHelp)
+    }
+  }
+
+  var body: some View {
+    let filter = SettingsFilter(query)
+    let category = SettingsCategory(stored: categoryRaw)
+    // Without a search, only the open category's sections show; a search finds rows in every category.
+    let shows = { (section: String, owner: SettingsCategory) in
+      filter.shows(section: section) && (!filter.showsAll || owner == category)
+    }
+    let push = slide(from: 16)
     AIMScrollPage {
-      SettingsTabBar(selected: filter.showsAll ? tab : nil) { tabRaw = $0.rawValue }
       Group {
+      if filter.showsAll {
+        ZStack(alignment: .top) {
+          if let category {
+            SettingsCategoryHeader(title: category.title) { categoryRaw = "" }
+              .transition(push)
+          } else {
+            SettingsCategoryList(value: { summary($0) }, open: { open($0) })
+              .transition(slide(from: -16))
+          }
+        }
+        .background { SettingsScrollReset(place: categoryRaw) }
+      }
       if shows("General", .general) {
-        AIMSection("General") {
+        AIMSection("General".whenSearching(filter)) {
           if filter.shows("login") { launchAtLoginRow }
           if filter.shows("tray") {
             Toggle(isOn: $minimizeToTray) {
@@ -85,14 +134,8 @@ struct SettingsPage: View {
               settingDetail("Choose the page shown when Switch starts.")
             }
           }
-          if filter.shows("shortcut") {
-            LabeledContent {
-              ShortcutRecorder().id(resetCount)
-            } label: {
-              Text(SettingsCopy.menuShortcut)
-              settingDetail(SettingsCopy.menuShortcutHelp)
-            }
-          }
+          // The search index lists it under General; the open category shows it under Menu bar.
+          if !filter.showsAll, filter.shows("shortcut") { shortcutRow }
           if filter.shows("version") {
             LabeledContent {
               Text(SwitchAbout.installedVersion.isEmpty ? "Unknown" : SwitchAbout.installedVersion)
@@ -110,10 +153,10 @@ struct SettingsPage: View {
             }
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
-      if shows("Appearance", .general) {
-        AIMSection("Appearance") {
+      if shows("Appearance", .appearance) {
+        AIMSection("Appearance".whenSearching(filter)) {
           if filter.shows("appearance") {
             LabeledContent {
               AIMSegmentedPicker(
@@ -166,10 +209,10 @@ struct SettingsPage: View {
             }
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
-      if shows("Auto switch", .accounts) {
-        AIMSection("Auto switch") {
+      if shows("Auto switch", .autoSwitch) {
+        AIMSection("Auto switch".whenSearching(filter)) {
           if filter.shows("auto") {
             Toggle(isOn: $autoSwitch) {
               Text(SettingsCopy.autoSwitch)
@@ -211,10 +254,10 @@ struct SettingsPage: View {
             .disabled(!autoSwitch)
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
       if shows("Accounts", .accounts) {
-        AIMSection("Accounts") {
+        AIMSection("Accounts".whenSearching(filter)) {
           if filter.shows("domain") {
             Toggle(isOn: $showEmailDomains) {
               Text("Show full email addresses")
@@ -254,10 +297,10 @@ struct SettingsPage: View {
             }
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
       if shows("Menu bar", .menuBar) {
-        AIMSection("Menu bar") {
+        AIMSection("Menu bar".whenSearching(filter)) {
           if filter.shows("menu-usage") {
             Toggle(isOn: $defaultShowUsage) {
               Text("Show account usage")
@@ -287,10 +330,13 @@ struct SettingsPage: View {
             }
           }
         }
-        .transition(.opacity)
+        .transition(push)
+      }
+      if filter.showsAll, category == .menuBar {
+        AIMSection { shortcutRow }.transition(push)
       }
       if shows(SettingsCopy.notificationsTitle, .notifications) {
-        AIMSection(SettingsCopy.notificationsTitle) {
+        AIMSection("Notifications".whenSearching(filter)) {
           ForEach(Array(SettingsCopy.notificationRows.enumerated()), id: \.offset) { _, row in
             if filter.shows("notify.\(row.key)") {
               Toggle(isOn: notificationBinding(row.key)) {
@@ -309,7 +355,7 @@ struct SettingsPage: View {
             }
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
       if shows(SettingsCopy.reminderTitle, .notifications) {
         AIMSection(SettingsCopy.reminderTitle) {
@@ -350,15 +396,18 @@ struct SettingsPage: View {
             if !groups.isEmpty { ReminderGroupList(groups: groups, muted: muted) }
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
       }
       // Owner pick A1: Settings row labels are Label (14 pt); their help lines are Help.
       .font(AIMTextRole.label.font)
-      if filter.showsAll, tab == .advanced { SwitchAboutSettings() }
+      .settingsColumn()
+      if filter.showsAll, category == .general {
+        SwitchAboutSettings().settingsColumn().transition(push)
+      }
       Group {
-      if shows("Data locations", .advanced) {
-        AIMSection("Data locations") {
+      if shows("Data locations", .data) {
+        AIMSection("Data locations".whenSearching(filter)) {
           if filter.shows("data.codex") {
             DataLocationRow(
               title: "Codex home",
@@ -396,10 +445,10 @@ struct SettingsPage: View {
             }
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
-      if shows("Reset", .advanced) {
-        AIMSection("Reset") {
+      if shows("Reset", .data) {
+        AIMSection("Reset".whenSearching(filter)) {
           LabeledContent {
             AIMButton(title: "Reset settings…", tone: .danger) { confirmsReset = true }
           } label: {
@@ -407,13 +456,14 @@ struct SettingsPage: View {
             settingDetail(SettingsCopy.resetSettingsHelp)
           }
         }
-        .transition(.opacity)
+        .transition(push)
       }
       }
       .font(AIMTextRole.label.font)
-      SettingsSearchCards(model: model, query: query)
+      .settingsColumn()
+      SettingsSearchCards(model: model, query: query).settingsColumn()
       #if AI_MANAGER_PREVIEW
-      if model.isDemo, filter.showsAll, tab == .advanced {
+      if model.isDemo, filter.showsAll, category == .data {
         AIMSection("Demo states") {
           HStack(spacing: AIMTheme.rowSpacing) {
             AIMButton(title: "Sample accounts") { model.reset(to: .demo) }
@@ -429,10 +479,11 @@ struct SettingsPage: View {
             AIMButton(title: "Show demo error", tone: .danger) { model.showDemoError() }
           }
         }
+        .settingsColumn()
       }
       #endif
     }
-    .environment(\.aimPageFadeKey, query + tabRaw)
+    .environment(\.aimPageFadeKey, query + categoryRaw)
     .sheet(isPresented: $confirmsReset) {
       AIMAppSheet(
         icon: .app, title: "Reset every setting to its default?", actionTitle: "Reset settings", tone: .danger,
@@ -605,79 +656,9 @@ private struct DataLocationRow: View {
   }
 }
 
-/// The five Settings tabs (owner pick A1). Each holds whole sections and fits the window without scrolling.
-enum SettingsTab: String, CaseIterable {
-  case general, accounts, menuBar, notifications, advanced
-
-  static let key = "settingsTab"
-
-  var title: String {
-    switch self {
-    case .general: "General"
-    case .accounts: "Accounts"
-    case .menuBar: "Menu bar"
-    case .notifications: "Notifications"
-    case .advanced: "Advanced"
-    }
-  }
-
-  var icon: AIMIcon.Name {
-    switch self {
-    case .general: .gear
-    case .accounts: .people
-    case .menuBar: .menuBar
-    case .notifications: .bell
-    case .advanced: .sliders
-    }
-  }
-}
-
-/// The tab row on top of Settings: an icon over a short name, 96 x 56 each, centered. The chosen tab is
-/// accent colored on a soft fill; a search shows matches from every tab, so then none is chosen.
-private struct SettingsTabBar: View {
-  let selected: SettingsTab?
-  let select: (SettingsTab) -> Void
-
-  var body: some View {
-    VStack(spacing: 10) {
-      HStack(spacing: 4) {
-        Spacer(minLength: 0)
-        ForEach(SettingsTab.allCases, id: \.self) { tab in
-          SettingsTabButton(tab: tab, on: tab == selected) { select(tab) }
-        }
-        Spacer(minLength: 0)
-      }
-      AIMHairline()
-    }
-  }
-}
-
-private struct SettingsTabButton: View {
-  let tab: SettingsTab
-  let on: Bool
-  let action: () -> Void
-  @State private var hovering = false
-
-  var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-    Button(action: action) {
-      VStack(spacing: 4) {
-        AIMIcon(name: tab.icon).aimFont(.title).fontWeight(.regular).frame(height: 22)
-        // A fixed width keeps every tab in place when the chosen one turns semibold.
-        Text(tab.title).aimFont(.help).fontWeight(on ? .semibold : .regular).lineLimit(1)
-      }
-      .foregroundStyle(on ? Color.accentColor : Color.primary.opacity(0.75))
-      .frame(width: 96, height: 56)
-      .background(shape.fill(on ? AIMTheme.rowHover : hovering ? AIMTheme.rowHover.opacity(0.5) : Color.clear))
-      .contentShape(shape)
-    }
-    .buttonStyle(.plain)
-    .onHover { hovering = $0 }
-    .animation(AIMMotion.fade(AIMMotion.hover), value: hovering)
-    .help(tab.title)
-    .accessibilityLabel(tab.title)
-    .accessibilityAddTraits(on ? [.isSelected] : [])
-  }
+private extension String {
+  /// A card title for search results only. An open category already shows this name on top.
+  func whenSearching(_ filter: SettingsFilter) -> String? { filter.showsAll ? nil : self }
 }
 
 @MainActor

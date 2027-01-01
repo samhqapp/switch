@@ -111,10 +111,12 @@ extension CodexUsageStatisticsCache {
 
     /// The Overview's points for `days` UTC days ending today, plus quarter slots since yesterday.
     /// Unchanged days come from their saved sums; the others are rebuilt from ledger rows and saved.
-    func daySummaries(days: Int, now: Date, pricing: ClaudeCostScanner.Pricing?) async throws -> DaySummaryRead {
+    func daySummaries(days: Int, now: Date, pricing: ClaudeCostScanner.Pricing?,
+                      range: ClosedRange<String>? = nil) async throws -> DaySummaryRead {
         guard let activityDatabaseURL else { throw CocoaError(.fileReadUnknown) }
         let today = Int((now.timeIntervalSince1970 / 86_400).rounded(.down))
-        let first = ClaudeCostScanner.utcDayName(today - days + 1), last = ClaudeCostScanner.utcDayName(today)
+        let expiry = ClaudeCostScanner.utcDayName(today - days + 1)
+        let first = range?.lowerBound ?? expiry, last = range?.upperBound ?? ClaudeCostScanner.utcDayName(today)
         // Only Codex rows are priced on read, so a ledger without them never asks for prices.
         var unasked = pricing
         var table = ModelRateTable([:])
@@ -159,9 +161,11 @@ extension CodexUsageStatisticsCache {
             let saved = try Self.prepare(db, """
                 SELECT provider,day,account,model,project,flags,tokens,cost,input,output,cache_read,cache_write,
                        total,reported_input
-                FROM usage_day_point
+                FROM usage_day_point WHERE day BETWEEN ?1 AND ?2
                 """)
             defer { sqlite3_finalize(saved) }
+            Self.bind(first, to: saved, at: 1)
+            Self.bind(last, to: saved, at: 2)
             try Self.readRows(db, saved) {
                 guard let provider = Self.text(saved, column: 0), let day = Self.text(saved, column: 1),
                       fresh.contains(.init(provider: provider, day: day)) else { return }
@@ -171,6 +175,7 @@ extension CodexUsageStatisticsCache {
             // Rebuild in ranges of at most a fortnight, so only that many raw rows are held at once.
             var pending = Set(stale.keys.compactMap { UsageHistory.epochDay($0.day) }).sorted()[...]
             while let start = pending.first {
+                try Task.checkCancellation()
                 let range = pending.prefix { $0 < start + 14 }
                 pending = pending.dropFirst(range.count)
                 let from = ClaudeCostScanner.utcDayName(start), through = ClaudeCostScanner.utcDayName(range.last ?? start)
@@ -211,6 +216,7 @@ extension CodexUsageStatisticsCache {
                 }
             }
 
+            guard range == nil else { return false }
             let firstQuarter = Int64(today - 1) * 96, lastQuarter = Int64(now.timeIntervalSince1970 / 900)
             let slots = try Self.historyRows(
                 db, from: ClaudeCostScanner.utcDayName(today - 1), through: last,
@@ -231,7 +237,7 @@ extension CodexUsageStatisticsCache {
         // changed a day meanwhile raised its revision, so the sums saved here will not match it.
         if !rebuilt.isEmpty {
             try? Self.withDatabase(at: activityDatabaseURL) { db in
-                try Self.transaction(db) { try Self.save(db, rebuilt, version: version, expiring: first) }
+                try Self.transaction(db) { try Self.save(db, rebuilt, version: version, expiring: min(first, expiry)) }
             }
         }
         return result

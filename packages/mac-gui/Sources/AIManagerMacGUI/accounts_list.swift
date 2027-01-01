@@ -121,11 +121,11 @@ struct AccountLimitBar: View {
 
   static let idle = AIMTheme.dynamic(light: NSColor(white: 0, alpha: 0.30), dark: NSColor(white: 1, alpha: 0.36))
 
-  init(share: Double, color: Color, height: CGFloat, from start: Double? = nil) {
+  init(share: Double, color: Color, height: CGFloat) {
     self.share = share
     self.color = color
     self.height = height
-    _drawn = State(initialValue: AIMMotion.isLive ? start ?? share : share)
+    _drawn = State(initialValue: share)
   }
 
   static func color(_ limit: AccountLimit, inUse: Bool, providerID: ProviderID) -> Color {
@@ -144,7 +144,6 @@ struct AccountLimitBar: View {
     }
     .frame(height: height)
     .accessibilityHidden(true)
-    .onAppear { settle() }
     .onChange(of: share) { settle() }
   }
 
@@ -155,11 +154,10 @@ struct AccountLimitBar: View {
 }
 
 /// Switch, Sign in or Allow, in one fixed place. The list leaves it empty for the account in use, because the
-/// check mark says it; the dock says "In use".
+/// check mark says it.
 struct AccountRowAction: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
-  var saysInUse = false
 
   static let width: CGFloat = 76
   static let height: CGFloat = 24
@@ -167,8 +165,6 @@ struct AccountRowAction: View {
   var body: some View {
     ZStack {
       switch OverviewFormat.rowAction(for: account, model: model) {
-      case .isDefault:
-        if saysInUse { Text("In use").aimText(.body).foregroundStyle(.secondary) }
       case .signIn:
         SignInButton(account: account, model: model, prominent: false, width: Self.width, title: "Sign in")
       case .allowAccess:
@@ -178,7 +174,7 @@ struct AccountRowAction: View {
           .buttonStyle(AIMPushButtonStyle(width: Self.width))
           .disabled(model.isBusy || !account.canSwitchDefault)
           .accessibilityLabel("Switch \(account.identity.providerID.guiName) to \(account.identity.loginLabel)")
-      case .none:
+      case .isDefault, .none:
         EmptyView()
       }
     }
@@ -261,7 +257,9 @@ struct AccountsList: View {
     .contentShape(Rectangle())
     .onContinuousHover { phase in
       switch phase {
-      case .active(let point): hover.point(AccountsListLayout.hovered(atY: point.y, in: layout))
+      // A row behind the open dock still feels the pointer.
+      case .active(let point):
+        hover.point(AIMPageScrollView.coversPointer ? nil : AccountsListLayout.hovered(atY: point.y, in: layout))
       case .ended: hover.point(nil)
       }
     }
@@ -573,53 +571,36 @@ private struct AccountsListRowFill: View {
   }
 }
 
-/// Keeps the open line in view while the dock takes room below the list.
+/// Tells the page which line is open, so it keeps that line above the dock.
 private struct AccountsRowReveal: NSViewRepresentable {
   let openID: UUID?
   let minY: CGFloat?
 
   final class RevealView: NSView {
     var openID: UUID?
-    private var row: NSRect?
-    private var until = Date.distantPast
-    private var observer: NSObjectProtocol?
+    var minY: CGFloat?
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      if let observer { NotificationCenter.default.removeObserver(observer) }
-      observer = nil
-      guard window != nil, let clip = enclosingScrollView?.contentView else { return }
-      clip.postsFrameChangedNotifications = true
-      observer = NotificationCenter.default.addObserver(
-        forName: NSView.frameDidChangeNotification, object: clip, queue: .main
-      ) { [weak self] _ in
-        MainActor.assumeIsolated { self?.reveal() }
+    /// One turn later: the list has its place in the page by then.
+    func follow() {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let page = self.enclosingScrollView as? AIMPageScrollView,
+          let document = page.documentView else { return }
+        page.follow(self.minY.map {
+          self.convert(NSRect(x: 0, y: $0, width: 1, height: AIMTheme.rowHeight), to: document)
+        })
       }
-    }
-
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
-
-    /// Follows for as long as the dock moves, then leaves the scroll position to the owner.
-    func follow(minY: CGFloat?) {
-      row = minY.map { NSRect(x: 0, y: $0 - 24, width: 1, height: AIMTheme.rowHeight + 48) }
-      until = row == nil ? .distantPast : Date().addingTimeInterval(0.5)
-      DispatchQueue.main.async { [weak self] in self?.reveal() }
-    }
-
-    private func reveal() {
-      guard let row, Date() < until else { return }
-      scrollToVisible(row)
     }
   }
 
   func makeNSView(context: Context) -> RevealView { RevealView() }
 
   func updateNSView(_ view: RevealView, context: Context) {
-    guard view.openID != openID else { return }
+    guard view.openID != openID || view.minY != minY else { return }
     view.openID = openID
-    view.follow(minY: minY)
+    view.minY = minY
+    view.follow()
   }
 }

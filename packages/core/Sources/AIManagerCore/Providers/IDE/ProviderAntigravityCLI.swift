@@ -263,8 +263,12 @@ enum AntigravityCLIUsage {
 
     static func identity(_ file: JSON?) -> CredentialIdentity? {
         guard let claims = file.flatMap({ Fmt.jwtClaims($0["id_token"].string ?? "") }) else { return nil }
-        let email = claims["email"].string
-        guard let key = claims["sub"].string ?? email?.lowercased() else { return nil }
+        func nonempty(_ value: String?) -> String? {
+            guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+        let email = nonempty(claims["email"].string)
+        guard let key = nonempty(claims["sub"].string) ?? email?.lowercased() else { return nil }
         return CredentialIdentity(key: key, email: email)
     }
 }

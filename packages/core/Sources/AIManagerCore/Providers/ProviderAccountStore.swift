@@ -162,6 +162,9 @@ struct ProviderAccountStore {
                     "\(spec.name) is not signed in: \(missing.path) was not found.")
             }
             guard isComplete(spec, credential) else {
+                if spec.id == .antigravityCLI {
+                    throw AIManagerError.invalidSource("Antigravity has not reported an account identity. Finish signing in to agy and try again.")
+                }
                 throw AIManagerError.invalidSource("Switch cannot save this \(spec.name) sign-in. Run opencode auth login, then import it again.")
             }
             return try saveCredential(spec, credential, source: home ?? paths.userHome,
@@ -764,7 +767,10 @@ struct ProviderAccountStore {
     }
 
     private func isComplete(_ spec: ProviderSpec, _ credential: ProviderCredential) -> Bool {
-        spec.files.allSatisfy {
+        // agy can rewrite its file without the identity. A digest of that file changes on
+        // every refresh. Keep the outgoing backup, but never promote it to a new login.
+        if spec.id == .antigravityCLI, spec.identify?(credential) == nil { return false }
+        return spec.files.allSatisfy {
             // An OpenCode login without a stable identity (an OAuth entry in auth.json) would save rotating
             // tokens and look like a new account after each rotation.
             $0.optional || (credential.files[$0.id] != nil && ($0.databaseRow == nil || spec.identify?(credential) != nil))

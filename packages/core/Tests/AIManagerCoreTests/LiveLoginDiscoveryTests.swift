@@ -195,6 +195,36 @@ final class LiveLoginDiscoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: antigravityFile), rotated, "the rotated live login came back")
     }
 
+    func testAntigravityRewriteWithoutIdentityDoesNotCreateAccounts() async throws {
+        let store = try ProviderAccountStore(paths: paths, specs: [ProviderCatalog.antigravityCLI])
+        try liveAntigravity("a@example.test")
+        let a = try store.importLive(.antigravityCLI)
+        try liveAntigravity("b@example.test")
+        let b = try store.importLive(.antigravityCLI)
+        for target in [a, b, a] {
+            let update = try JSONSerialization.data(withJSONObject: ["token": ["expiry": UUID().uuidString]])
+            try write(update, antigravityFile)
+            XCTAssertNil(store.liveIdentity(.antigravityCLI))
+            XCTAssertNil(try store.autoImportLive(.antigravityCLI, removed: []))
+            XCTAssertEqual(try store.defaults()["antigravity-cli"], target.id == a.id ? b.id : a.id)
+            let result = try store.makeDefault(target.id)
+            XCTAssertTrue(fm.fileExists(atPath: result.backup.path))
+            XCTAssertEqual(try store.accounts().map(\.id), [a.id, b.id])
+            XCTAssertEqual(store.liveIdentity(.antigravityCLI)?.email, target.identity.email)
+        }
+        var legacy = b
+        legacy.identity.email = nil
+        legacy.identity.userID = String(repeating: "a", count: 64)
+        legacy.autoImported = true
+        let defaults = ["antigravity-cli": a.id]
+        XCTAssertEqual(AccountManager.listedAccounts([a, legacy], defaults: defaults, labels: [:]), [a])
+        XCTAssertEqual(AccountManager.listedAccounts([legacy], defaults: [:], labels: [:]), [legacy])
+        let labels = [legacy.id.uuidString.lowercased(): "Keep"]
+        XCTAssertEqual(AccountManager.listedAccounts([a, legacy], defaults: defaults, labels: labels).last?.identity.label, "Keep")
+        legacy.lastUsedAt = Date()
+        XCTAssertEqual(AccountManager.listedAccounts([a, legacy], defaults: defaults, labels: [:]), [a, legacy])
+    }
+
     func testSwitchAwayFromLiveCodexSavesItFirst() async throws {
         try liveCodex("a@example.test")
         let manager = try manager()
