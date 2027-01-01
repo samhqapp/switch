@@ -187,10 +187,6 @@ struct AccountRowAction: View {
 
 enum AccountsListLayout {
   static let inset: CGFloat = 12
-  /// Room for the grip before the tool icon. Rows reach this far into the page margin, so the icon
-  /// and the text stay on the page's text line.
-  static let gripRoom: CGFloat = 8
-  static let leadingInset = inset + gripRoom
   static let gap: CGFloat = 12
   static let tool: CGFloat = 116
   static let limits: [CGFloat] = [134, 134, 126]
@@ -217,7 +213,8 @@ enum AccountsListLayout {
 }
 
 /// Every account on one line, grouped by tool, with no header row. The tool's name stands still beside its first
-/// account. A click on a line opens its details; the open line gets no fill of its own.
+/// account. A click on a line opens its details and gives it a soft gray fill. A drag from any place but the
+/// actions moves the whole tool.
 struct AccountsList: View {
   let accounts: [AccountRecord]
   @ObservedObject var model: AccountViewModel
@@ -227,6 +224,7 @@ struct AccountsList: View {
   let showsUsed: Bool
   let canReorder: Bool
   let inspect: (UUID) -> Void
+  /// Moves one account to another's place inside its tool: VoiceOver's Move up and Move down.
   let onMove: ((UUID, UUID) -> Void)?
   let contextMenu: (AccountRecord) -> AnyView
 
@@ -249,7 +247,9 @@ struct AccountsList: View {
       ForEach(Array(groups.enumerated()), id: \.element.provider) { index, group in
         let inset = index > 0 ? AccountsListLayout.groupGap : 0
         section(group, providers: providers)
+          .background { AccountsDragFace(provider: group.provider) }
           .padding(.top, inset)
+          .overlay(alignment: .top) { if index > 0 { AccountsDivider(provider: group.provider) } }
           .modifier(ServiceGroupReorder(provider: group.provider, leadingInset: inset))
       }
     }
@@ -257,18 +257,16 @@ struct AccountsList: View {
     #if AI_MANAGER_PREVIEW
     .coordinateSpace(.named(AccountsRowLayout.space))
     #endif
-    .background { AccountsRowReveal(openID: openID, minY: layout.entries.first { $0.id == openID }?.minY) }
     .contentShape(Rectangle())
     .onContinuousHover { phase in
       switch phase {
-      // A row behind the open dock still feels the pointer.
+      // Nothing behind the open dock reacts to the pointer.
       case .active(let point):
-        hover.point(AIMPageScrollView.coversPointer ? nil : AccountsListLayout.hovered(atY: point.y, in: layout))
+        hover.point(openID == nil ? AccountsListLayout.hovered(atY: point.y, in: layout) : nil)
       case .ended: hover.point(nil)
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: OverviewHover.endAll)) { _ in hover.point(nil) }
-    .modifier(AccountsRowDrop(layout: layout, hover: hover, model: model, onMove: onMove))
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Accounts")
     .environment(hover)
@@ -283,8 +281,10 @@ struct AccountsList: View {
     }
     .onChange(of: serviceReorder.order) { _, order in serviceOrder = order }
     // Keyboard focus follows the dock while the arrow keys walk the list.
-    .onChange(of: openID) { _, id in if focusedRow != nil, let id { focusedRow = id } }
-    .padding(.leading, -AccountsListLayout.gripRoom)
+    .onChange(of: openID) { _, id in
+      if id != nil { hover.point(nil) }
+      if focusedRow != nil, let id { focusedRow = id }
+    }
   }
 
   private func section(
@@ -295,7 +295,7 @@ struct AccountsList: View {
       ForEach(group.accounts) { account in
         AccountsListRow(
           account: account, model: model, isOpen: account.id == openID, now: now, showsUsed: showsUsed,
-          showsInTray: !hiddenAccounts.contains(account.id), canMove: onMove != nil,
+          showsInTray: !hiddenAccounts.contains(account.id), move: move(account.id, in: group.accounts),
           seam: account.id == group.accounts.last?.id ? 0 : AccountsListLayout.rowGap, focusedRow: $focusedRow,
           inspect: { inspect(account.id) }, moveFocus: moveFocus, contextMenu: { contextMenu(account) })
       }
@@ -306,8 +306,22 @@ struct AccountsList: View {
         canReorder: canReorder, status: model.providerStatus[group.provider],
         open: { if let first = group.accounts.first { inspect(first.id) } })
     }
+    .contentShape(Rectangle())
     .accessibilityElement(children: .contain)
     .accessibilityLabel(group.provider.guiName)
+    .modifier(ServiceHeaderDrag(
+      provider: group.provider, providers: providers, enabled: canReorder,
+      actionsWidth: AccountsListLayout.inset + AccountRowAction.width))
+  }
+
+  /// Nil while a search hides accounts.
+  private func move(_ id: UUID, in accounts: [AccountRecord]) -> ((Int) -> Void)? {
+    guard let onMove else { return nil }
+    return { offset in
+      guard let index = accounts.firstIndex(where: { $0.id == id }),
+        accounts.indices.contains(index + offset) else { return }
+      onMove(id, accounts[index + offset].id)
+    }
   }
 
   /// Up and Down on a focused line while the dock is closed. With the dock open, `AccountsDockKeys` walks.
@@ -318,8 +332,46 @@ struct AccountsList: View {
   }
 }
 
-/// The logo and name of a tool, beside its first account. It keeps the service controls: the eye on hover, the
-/// right-click menu, and a drag to move the whole group.
+/// A thin line in the tool's own color, in the middle of the gap above its group. It fades at both ends and
+/// leaves while a group is dragged.
+private struct AccountsDivider: View {
+  let provider: ProviderID
+  @Environment(ServiceReorderState.self) private var reorder: ServiceReorderState?
+
+  var body: some View {
+    let color = (UsageBarColor.color(usedPercent: 0, providerID: provider) ?? UsageBarColor.neutral).opacity(0.34)
+    let shown = reorder?.source == nil
+    LinearGradient(
+      stops: [.init(color: color.opacity(0), location: 0), .init(color: color, location: 0.35),
+              .init(color: color, location: 0.65), .init(color: color.opacity(0), location: 1)],
+      startPoint: .leading, endPoint: .trailing)
+      .frame(height: 1)
+      .padding(.horizontal, AccountsListLayout.inset)
+      .offset(y: (AccountsListLayout.groupGap - 1) / 2)
+      .opacity(shown ? 1 : 0)
+      .animation(AIMMotion.fade(AIMMotion.hover), value: shown)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+  }
+}
+
+/// The solid face of a group while it is dragged, so the rows below do not show through.
+private struct AccountsDragFace: View {
+  let provider: ProviderID
+  @Environment(ServiceReorderState.self) private var reorder: ServiceReorderState?
+
+  var body: some View {
+    if reorder?.source == provider {
+      RoundedRectangle(cornerRadius: AIMTheme.radius, style: .continuous)
+        .fill(OverviewOpen.page)
+        .shadow(color: .black.opacity(0.2), radius: 9, y: 6)
+        .allowsHitTesting(false)
+    }
+  }
+}
+
+/// The logo and name of a tool, beside its first account. It keeps the service controls: the eye on hover and
+/// the right-click menu.
 private struct AccountsToolLabel: View {
   let provider: ProviderID
   let providers: [ProviderID]
@@ -367,8 +419,7 @@ private struct AccountsToolLabel: View {
       ServiceHeaderMenu(provider: provider, providers: providers, showsInTray: showsInTray,
         canReorder: canReorder, reorder: reorder)
     }
-    .modifier(ServiceHeaderDrag(provider: provider, providers: providers, enabled: canReorder))
-    .padding(.leading, AccountsListLayout.leadingInset)
+    .padding(.leading, AccountsListLayout.inset)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(provider.guiName)
     .accessibilityIdentifier("service-header-\(provider.rawValue)")
@@ -383,7 +434,7 @@ private struct AccountsListRow: View {
   let now: Date
   let showsUsed: Bool
   let showsInTray: Bool
-  let canMove: Bool
+  let move: ((Int) -> Void)?
   /// The space to the next row of the same tool; it takes clicks for this row.
   let seam: CGFloat
   let focusedRow: FocusState<UUID?>.Binding
@@ -429,18 +480,11 @@ private struct AccountsListRow: View {
         .frame(height: Layout.textLine)
     }
     .padding(.top, Layout.top)
-    .padding(.leading, Layout.leadingInset)
-    .padding(.trailing, Layout.inset)
+    .padding(.horizontal, Layout.inset)
     .frame(height: AIMTheme.rowHeight, alignment: .top)
     .background { AccountsListRowFill(id: account.id) }
+    .background { AccountsListRowSelection(isOpen: isOpen) }
     .aimKeyboardTint(focusedRow.wrappedValue == account.id, radius: Layout.radius)
-    // Inside the row's tap area: a drag from the grip moves the account, a plain click on it opens the row.
-    .overlay(alignment: .leading) {
-      if canMove { AccountRowGrip(account: account, name: name, leading: -1) }
-    }
-    .overlay {
-      if canMove { AccountRowInsertion(id: account.id, leading: Layout.leadingInset, trailing: Layout.inset) }
-    }
     #if AI_MANAGER_PREVIEW
     .background {
       if AccountsRowLayout.probing {
@@ -474,6 +518,12 @@ private struct AccountsListRow: View {
     .accessibilityAction(named: isOpen ? "Hide details" : "Show details", inspect)
     .accessibilityAction(named: showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar") {
       MenuBarServicePreferences.toggleAccountVisibility(account.id)
+    }
+    .accessibilityActions {
+      if let move {
+        Button("Move up") { move(-1) }
+        Button("Move down") { move(1) }
+      }
     }
   }
 
@@ -577,36 +627,22 @@ private struct AccountsListRowFill: View {
   }
 }
 
-/// Tells the page which line is open, so it keeps that line above the dock.
-private struct AccountsRowReveal: NSViewRepresentable {
-  let openID: UUID?
-  let minY: CGFloat?
+/// The open line: a soft gray fill that fades out at both ends. The old line fades out while the new one fades in.
+private struct AccountsListRowSelection: View {
+  let isOpen: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  final class RevealView: NSView {
-    var openID: UUID?
-    var minY: CGFloat?
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    /// One turn later: the list has its place in the page by then.
-    func follow() {
-      DispatchQueue.main.async { [weak self] in
-        guard let self, let page = self.enclosingScrollView as? AIMPageScrollView,
-          let document = page.documentView else { return }
-        page.follow(self.minY.map {
-          self.convert(NSRect(x: 0, y: $0, width: 1, height: AIMTheme.rowHeight), to: document)
-        })
-      }
-    }
-  }
-
-  func makeNSView(context: Context) -> RevealView { RevealView() }
-
-  func updateNSView(_ view: RevealView, context: Context) {
-    guard view.openID != openID || view.minY != minY else { return }
-    view.openID = openID
-    view.minY = minY
-    view.follow()
+  var body: some View {
+    let fill = AIMTheme.rowHover
+    LinearGradient(
+      stops: [.init(color: fill.opacity(0), location: 0), .init(color: fill, location: 0.24),
+              .init(color: fill, location: 0.76), .init(color: fill.opacity(0), location: 1)],
+      startPoint: .leading, endPoint: .trailing)
+      .clipShape(RoundedRectangle(cornerRadius: AccountsListLayout.radius, style: .continuous))
+      .opacity(isOpen ? 1 : 0)
+      .animation(
+        reduceMotion || !AIMMotion.isLive ? nil : isOpen ? AccountsDockMotion.curve(0.14) : .easeOut(duration: 0.12),
+        value: isOpen)
+      .allowsHitTesting(false)
   }
 }

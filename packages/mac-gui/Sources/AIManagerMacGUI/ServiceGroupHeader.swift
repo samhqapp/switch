@@ -251,6 +251,8 @@ struct ServiceHeaderDrag: ViewModifier {
   let provider: ProviderID
   let providers: [ProviderID]
   let enabled: Bool
+  /// A drag that starts this close to the trailing edge belongs to the actions there.
+  var actionsWidth: CGFloat = 0
   @Environment(ServiceReorderState.self) private var reorder: ServiceReorderState?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @GestureState private var dragging = false
@@ -259,8 +261,12 @@ struct ServiceHeaderDrag: ViewModifier {
     if enabled {
       content.gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
         .updating($dragging) { _, dragging, _ in dragging = true }
-        .onChanged { reorder?.update(provider, translation: $0.translation.height,
-          providers: providers, reduceMotion: reduceMotion) }
+        .onChanged {
+          if actionsWidth > 0, let frame = reorder?.frames[provider],
+            $0.startLocation.x > frame.maxX - actionsWidth { return }
+          reorder?.update(provider, translation: $0.translation.height,
+            providers: providers, reduceMotion: reduceMotion)
+        }
         .onEnded { _ in reorder?.end(reduceMotion: reduceMotion) })
       .onChange(of: dragging) { _, active in if !active { reorder?.cancel() } }
       .accessibilityAction(named: Text("Move up")) { move(-1) }

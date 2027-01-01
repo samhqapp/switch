@@ -51,8 +51,8 @@ private struct AccountsReelTransition: Transition {
   }
 }
 
-/// The details of one account in a sheet over the bottom of the list, flush with both edges. The list keeps its
-/// layout and only scrolls (`AIMScrollPage.cover`). Another account changes the content of the same dock;
+/// The details of one account in a sheet that floats over the bottom of the list, flush with both edges. The list
+/// never moves for it. A click outside only closes it. Another account changes the content of the same dock;
 /// Details makes it taller for the full usage, activity and files.
 struct AccountsDock: View {
   let account: AccountRecord?
@@ -69,17 +69,23 @@ struct AccountsDock: View {
   @State private var reel = AccountsReel()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  /// The pane in a short window, and above the full details. Otherwise the graph takes the room up to `tallPane`.
-  static let paneHeight: CGFloat = 300
-  static let tallPane: CGFloat = 420
-  static let radius: CGFloat = 5
+  static let radius: CGFloat = 10
   static let fill = AIMTheme.dynamic(light: .white, dark: NSColor(hex: 0x29292B))
 
-  /// Leaves at least 200 pt for the page header and the list, unless the window is too short for that.
-  static func height(expanded: Bool, pageHeight: CGFloat) -> CGFloat {
-    expanded
-      ? paneHeight + min(max(pageHeight - paneHeight - 200, 160), 420)
-      : min(max(pageHeight - 200, paneHeight), tallPane)
+  fileprivate static let controlsHeight: CGFloat = 44
+  fileprivate static let factHeight: CGFloat = 28
+  fileprivate static let actionsHeight: CGFloat = 40
+
+  /// The pane without the full details: 300 pt, or 220 pt for a tool whose files Switch cannot read.
+  static func paneHeight(showsDisk: Bool) -> CGFloat {
+    controlsHeight + AccountDockSection<EmptyView, EmptyView>.height * (showsDisk ? 2 : 1) + factHeight * 2
+      + actionsHeight
+  }
+
+  /// The full details leave 200 pt for the page header and the list, unless the window is too short for that.
+  static func height(expanded: Bool, pageHeight: CGFloat, showsDisk: Bool = true) -> CGFloat {
+    let pane = paneHeight(showsDisk: showsDisk)
+    return expanded ? pane + min(max(pageHeight - pane - 200, 160), 420) : pane
   }
 
   var body: some View {
@@ -95,7 +101,7 @@ struct AccountsDock: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     .animation(motion(isOpen ? AccountsDockMotion.open : AccountsDockMotion.close), value: isOpen)
-    .background { AccountsDockKeys(isOpen: isOpen, step: step, close: close) }
+    .background { AccountsDockKeys(isOpen: isOpen, height: height, step: step, close: close) }
     .onChange(of: isOpen) { _, open in if !open { expanded = false } }
     .allowsHitTesting(isOpen)
     .accessibilityElement(children: .contain)
@@ -106,15 +112,16 @@ struct AccountsDock: View {
   private func sheet(_ account: AccountRecord) -> some View {
     let shape = UnevenRoundedRectangle(
       topLeadingRadius: Self.radius, topTrailingRadius: Self.radius, style: .continuous)
+    let pane = Self.paneHeight(showsDisk: AccountDisk.isKnown(account.identity.providerID))
     return ZStack(alignment: .top) {
       VStack(spacing: 0) {
         AccountsDockPane(
           account: account, model: model, expanded: expanded, toggleDetails: { expanded.toggle() },
           delete: { delete(account) })
-          .frame(height: expanded ? Self.paneHeight : height)
+          .frame(height: pane)
         if expanded {
           AccountsDockDetails(account: account, model: model, delete: { delete(account) })
-            .frame(height: height - Self.paneHeight)
+            .frame(height: max(height - pane, 0))
             .transition(.opacity)
         }
       }
@@ -125,7 +132,9 @@ struct AccountsDock: View {
     .animation(motion(AccountsDockMotion.open), value: account.id)
     .frame(height: height, alignment: .top)
     // Outside the moving content, so it stands still while the accounts change.
-    .overlay(alignment: .top) { StorageCloseButton(action: close).accessibilityLabel("Close details") }
+    .overlay(alignment: .top) {
+      StorageCloseButton(width: AccountsDockPane.closeWidth, action: close).accessibilityLabel("Close details")
+    }
     .background(Self.fill)
     .clipShape(shape)
     // Only the top edge and its two corners: the sides and the bottom run into the window.
@@ -151,7 +160,7 @@ struct AccountsDock: View {
 
 // MARK: - The pane
 
-/// The chosen limit over time, then the facts and the actions. The list behind it already names the account.
+/// The account and its limits, the chosen limit over time, the disk use, then the facts and the actions.
 private struct AccountsDockPane: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
@@ -176,6 +185,7 @@ private struct AccountsDockPane: View {
   }
 
   private static let inset: CGFloat = 24
+  static let closeWidth: CGFloat = 64
 
   private var providerID: ProviderID { account.identity.providerID }
   private var name: String { account.identity.loginLabel }
@@ -191,35 +201,39 @@ private struct AccountsDockPane: View {
     let limits = AccountLimit.all(for: account, model: model)
     let limit = limits.first { $0.id == pickedLimit } ?? Self.mainLimit(limits)
     return VStack(spacing: 0) {
-      controls(limits, shown: limit).frame(height: 44).padding(.top, 4).padding(.horizontal, Self.inset)
+      controls(limits, shown: limit).frame(height: AccountsDock.controlsHeight).padding(.horizontal, Self.inset)
       TimelineView(.periodic(from: .now, by: 60)) { context in
-        VStack(spacing: 8) {
-          Group {
-            if let limit {
-              AccountLimitGraph(account: account, model: model, limit: limit, now: context.date)
-            } else {
-              missingLimits
-            }
+        VStack(spacing: 0) {
+          if let limit {
+            AccountLimitGraph(account: account, model: model, limit: limit, now: context.date)
+          } else {
+            missingLimits
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          if AccountDisk.isKnown(providerID) {
+            AccountDiskSection(
+              account: account, model: model,
+              color: UsageBarColor.color(usedPercent: 0, providerID: providerID) ?? UsageBarColor.neutral)
+          }
           facts(now: context.date)
         }
-        .padding(.horizontal, Self.inset)
-        .padding(.bottom, 6)
       }
       actions
         .padding(.horizontal, Self.inset - AccountsDockActionStyle.inset)
-        .frame(height: 44)
+        .frame(height: AccountsDock.actionsHeight)
         .overlay(alignment: .top) { AIMHairline() }
     }
     .onDefaultsChange(for: MenuBarChanges.serviceKeys) { showsInTray = Self.isInTray(account.id) }
   }
 
-  /// Which limit the graph shows on the left, the main action on the right. Both stay clear of the grabber.
+  /// The account and the limit that the graph shows on the left, the main action on the right. Both stay clear
+  /// of the close button.
   private func controls(_ limits: [AccountLimit], shown: AccountLimit?) -> some View {
-    HStack(spacing: StorageCloseButton.size.width + 16) {
-      Group {
-        if let shown { limitMenu(limits, shown: shown) } else { Color.clear.frame(height: 1) }
+    HStack(spacing: Self.closeWidth + 16) {
+      HStack(spacing: 8) {
+        ProviderMark(providerID: providerID, size: 18)
+        Text(name).aimText(.body).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(name)
+          .frame(minWidth: 80, alignment: .leading)
+        if let shown { limitPicker(limits, shown: shown).layoutPriority(1) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       ViewThatFits(in: .horizontal) {
@@ -281,11 +295,26 @@ private struct AccountsDockPane: View {
     return candidates.first { !$0.isForOneModel } ?? candidates.first
   }
 
-  /// Every limit of the account. The short ones, such as the 5-hour Session, have their own part below.
-  @ViewBuilder private func limitMenu(_ limits: [AccountLimit], shown: AccountLimit) -> some View {
+  /// One word for each limit, side by side. Many limits, or a narrow window, take a menu instead.
+  @ViewBuilder private func limitPicker(_ limits: [AccountLimit], shown: AccountLimit) -> some View {
     if limits.count == 1 {
-      Text(shown.title).aimText(.heading).lineLimit(1).help(shown.title)
+      Text(shown.word).aimText(.body).foregroundStyle(.secondary).lineLimit(1).fixedSize().help(shown.title)
+    } else if limits.count <= 3, Set(limits.map(\.word)).count == limits.count {
+      ViewThatFits(in: .horizontal) {
+        AIMSegmentedPicker(
+          options: limits.map(\.id),
+          selection: Binding(get: { shown.id }, set: { pickedLimit = $0 }),
+          accessibilityLabel: "Limit", label: { id in limits.first { $0.id == id }?.word ?? "" })
+        limitMenu(limits, shown: shown)
+      }
     } else {
+      limitMenu(limits, shown: shown)
+    }
+  }
+
+  /// Every limit of the account. The short ones, such as the 5-hour Session, have their own part below.
+  private func limitMenu(_ limits: [AccountLimit], shown: AccountLimit) -> some View {
+    Group {
       let long = limits.filter { !Self.isShort($0) }
       let short = limits.filter(Self.isShort)
       Menu {
@@ -295,13 +324,14 @@ private struct AccountsDockPane: View {
         }
       } label: {
         HStack(spacing: 6) {
-          Text(shown.title).lineLimit(1)
+          Text(shown.word).lineLimit(1)
           Image(systemName: "chevron.down").aimFont(.secondary).foregroundStyle(.secondary)
         }
       }
       .menuStyle(.button)
       .buttonStyle(AIMPushButtonStyle())
       .menuIndicator(.hidden)
+      .fixedSize()
       .help("Choose the limit to show")
       .accessibilityLabel("Limit")
       .accessibilityValue(shown.title)
@@ -321,34 +351,35 @@ private struct AccountsDockPane: View {
 
   private var missingLimits: some View {
     let missing = AccountLimit.missing(for: account, model: model)
-    return VStack(spacing: 2) {
+    return AccountDockSection {
       HStack(spacing: 5) {
-        Text(missing.text).aimText(.body).foregroundStyle(.secondary).lineLimit(1).help(missing.detail)
+        Text(missing.text).aimText(.body).lineLimit(1).help(missing.detail)
         if let help = missing.help { HelpMark(text: help) }
       }
+    } content: {
       if missing.detail != missing.text, !signedOut {
-        Text(missing.detail).aimText(.secondary).lineLimit(2).multilineTextAlignment(.center).help(missing.detail)
+        Text(missing.detail).aimText(.body).foregroundStyle(.secondary).lineLimit(2).help(missing.detail)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }
 
   // MARK: Facts
 
+  /// Two lines. A value that the tool does not report is left out.
   private func facts(now: Date) -> some View {
-    HStack(alignment: .top, spacing: 24) {
-      VStack(alignment: .leading, spacing: 0) {
-        fact("Login") {
-          HStack(spacing: 8) {
-            Text(loginState).aimText(.body).lineLimit(1)
-            if needsRepair { repairButton }
+    VStack(spacing: 0) {
+      fact(loginState) {
+        HStack(spacing: 24) {
+          Text(checked(now: now)).aimText(.body).foregroundStyle(.secondary).lineLimit(1)
+          if needsRepair { repairButton }
+          Spacer(minLength: 0)
+          if let tokens = weekTokens(now: now) {
+            Text("\(tokens) tokens in the last 7 days").aimText(.body).monospacedDigit().lineLimit(1)
           }
         }
-        fact("Checked") { Text(checked(now: now)).aimText(.body).lineLimit(1) }
       }
-      VStack(alignment: .leading, spacing: 0) {
-        fact("Last 7 days") { Text(weekTokens(now: now)).aimText(.body).monospacedDigit().lineLimit(1) }
-        fact("Saved at") { AIMCopyablePath(path: account.credentialFile.path) }
-      }
+      fact("Saved at") { AIMCopyablePath(path: account.credentialFile.path) }
     }
   }
 
@@ -363,12 +394,15 @@ private struct AccountsDockPane: View {
   }
 
   private func fact<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
-    HStack(spacing: 12) {
-      Text(label).aimText(.body).foregroundStyle(.secondary).frame(width: 84, alignment: .leading)
+    HStack(spacing: 24) {
+      Text(label).aimText(.body).lineLimit(1).help(label)
+        .frame(width: AccountDockSection<EmptyView, EmptyView>.wordsWidth, alignment: .leading)
       value().frame(maxWidth: .infinity, alignment: .leading)
     }
-    .frame(height: 24)
-    .accessibilityElement(children: .combine)
+    .padding(.horizontal, Self.inset)
+    .frame(height: AccountsDock.factHeight)
+    .overlay(alignment: .top) { AIMHairline() }
+    .accessibilityElement(children: .contain)
   }
 
   private var loginState: String {
@@ -379,8 +413,8 @@ private struct AccountsDockPane: View {
     return usesKey ? "API key" : "Signed in"
   }
 
-  /// This account's own tokens. Not every tool reports them for one account.
-  private func weekTokens(now: Date) -> String {
+  /// This account's own tokens, nil when the tool does not report them for one account.
+  private func weekTokens(now: Date) -> String? {
     let daily = model.dailyUsage(for: account.id)
     let tokens: Int64?
     if !daily.isEmpty {
@@ -395,17 +429,17 @@ private struct AccountsDockPane: View {
     } else {
       tokens = nil
     }
-    return tokens.map { "\(UsagePresentation.formatTokens($0)) tokens" } ?? "Not reported"
+    return tokens.map { UsagePresentation.formatTokens($0) }
   }
 
   private func checked(now: Date) -> String {
     let state = model.providerUsage[account.id]
     if state?.isRefreshing == true { return "Checking…" }
     guard let date = state?.checkedAt else { return "Not checked yet" }
-    if now.timeIntervalSince(date) < 60 { return "Just now" }
+    if now.timeIntervalSince(date) < 60 { return "Checked just now" }
     let formatter = RelativeDateTimeFormatter()
     formatter.unitsStyle = .full
-    return formatter.localizedString(for: date, relativeTo: now)
+    return "Checked \(formatter.localizedString(for: date, relativeTo: now))"
   }
 
   // MARK: Actions
@@ -553,14 +587,42 @@ private struct AccountsDockDetails: View {
 
 // MARK: - Keys
 
+/// What a press in the window means for the dock. Kept apart from the event, so it can be tested.
+enum AccountsDockPress: Equatable {
+  /// The press goes on to what is under the pointer.
+  case pass
+  /// The dock closes and nothing else gets the press.
+  case close
+  /// Nothing happens: the second half of a double-click that opened or closed the dock.
+  case ignore
+
+  static func decide(isOpen: Bool, inDock: Bool, clickCount: Int, sinceClose: TimeInterval?,
+                     doubleClick: TimeInterval) -> AccountsDockPress {
+    if isOpen {
+      if inDock { return .pass }
+      return clickCount > 1 ? .ignore : .close
+    }
+    return clickCount > 1 && sinceClose.map { $0 < doubleClick } == true ? .ignore : .pass
+  }
+}
+
 /// Esc closes the dock; Up and Down walk the list while it is open. Text fields, menus and sheets keep their keys.
+/// A press anywhere else in the window, also on the sidebar or the toolbar, only closes the dock, and a wheel
+/// there does not move the list.
 private struct AccountsDockKeys: NSViewRepresentable {
   let isOpen: Bool
+  let height: CGFloat
   let step: (Int) -> Void
   let close: () -> Void
 
   final class KeyView: NSView {
-    var isOpen = false
+    /// The dock takes this much of the view's bottom.
+    var height: CGFloat = 0
+    /// On the clock of `NSEvent.timestamp`.
+    private var closedAt: TimeInterval?
+    var isOpen = false {
+      didSet { if oldValue, !isOpen { closedAt = ProcessInfo.processInfo.systemUptime } }
+    }
     var step: (Int) -> Void = { _ in }
     var close: () -> Void = {}
     private var monitor: Any?
@@ -572,13 +634,49 @@ private struct AccountsDockKeys: NSViewRepresentable {
       if let monitor { NSEvent.removeMonitor(monitor) }
       monitor = nil
       guard window != nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-        guard let self, self.handles(event) else { return event }
+      monitor = NSEvent.addLocalMonitorForEvents(
+        matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+      ) { [weak self] event in
+        guard let self, event.type == .keyDown ? self.handles(event) : self.takes(event) else { return event }
         return nil
       }
     }
 
     deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    /// A press or a wheel outside the dock. Alerts, sheets and menus have their own windows and keep theirs.
+    private func takes(_ event: NSEvent) -> Bool {
+      guard let window, event.window === window, window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor else {
+        return false
+      }
+      let point = event.locationInWindow
+      let local = convert(point, from: nil)
+      let fromBottom = isFlipped ? bounds.maxY - local.y : local.y - bounds.minY
+      let inDock = bounds.contains(local) && fromBottom < height
+      if event.type == .scrollWheel { return isOpen && !inDock }
+      if isOpen, !inDock, isFrame(point, of: window) { return false }
+
+      switch AccountsDockPress.decide(
+        isOpen: isOpen, inDock: inDock, clickCount: event.clickCount,
+        sinceClose: closedAt.map { event.timestamp - $0 }, doubleClick: NSEvent.doubleClickInterval)
+      {
+      case .pass: return false
+      case .ignore: return true
+      case .close:
+        close()
+        return true
+      }
+    }
+
+    /// The close, minimize and zoom buttons, and the edges that resize the window.
+    private func isFrame(_ point: NSPoint, of window: NSWindow) -> Bool {
+      let size = window.frame.size
+      if !NSRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4).contains(point) { return true }
+      return [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { type in
+        guard let button = window.standardWindowButton(type) else { return false }
+        return button.bounds.contains(button.convert(point, from: nil))
+      }
+    }
 
     private func handles(_ event: NSEvent) -> Bool {
       guard isOpen, let window, event.window === window, window.attachedSheet == nil,
@@ -598,6 +696,7 @@ private struct AccountsDockKeys: NSViewRepresentable {
 
   func updateNSView(_ view: KeyView, context: Context) {
     view.isOpen = isOpen
+    view.height = height
     view.step = step
     view.close = close
   }
