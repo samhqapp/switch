@@ -924,6 +924,10 @@ enum AIManagerNativeContract {
   /// updates). Light and Dark: the value sits on the row's center line and ends where the other General
   /// controls end. Measures the lint frames.
   @MainActor static func updateRowFailures() -> [String] {
+    let defaults = UserDefaults.standard
+    let priorCategory = defaults.object(forKey: SettingsCategory.key)
+    defaults.set(SettingsCategory.general.rawValue, forKey: SettingsCategory.key)
+    defer { defaults.set(priorCategory, forKey: SettingsCategory.key) }
     var failures: [String] = []
     func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
       if !condition() { failures.append(message) }

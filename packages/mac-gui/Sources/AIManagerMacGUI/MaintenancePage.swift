@@ -26,6 +26,9 @@ struct MaintenancePage: View {
 
   private static let sheetShare: CGFloat = 0.7
   private static let listName = "maintenance-storage"
+  #if AI_MANAGER_PREVIEW
+  static private(set) var fileBrowserVisible = false
+  #endif
 
   init(model: AccountViewModel, section: Binding<MaintenanceSection>) {
     self.model = model
@@ -77,7 +80,14 @@ struct MaintenancePage: View {
       guard !Task.isCancelled else { return }
       free = available
     }
-    .onAppear { consumeRequest() }
+    .onAppear {
+      consumeRequest()
+      #if AI_MANAGER_PREVIEW
+      if CommandLine.arguments.contains("--file-browser") {
+        openTool(MaintenanceStore.allSourcesID)
+      }
+      #endif
+    }
     .onChange(of: store.wantsBackupTab) { _, _ in consumeRequest() }
     .onChange(of: store.sourceID) { _, id in
       if shown == .cleanup, let id { touched.insert(id) }
@@ -147,6 +157,10 @@ struct MaintenancePage: View {
         if Self.showsSourcePicker(.cleanup) { MaintenanceSourcePicker(store: store) }
       } content: {
         CleanupPage(model: model, store: store)
+          #if AI_MANAGER_PREVIEW
+          .onAppear { Self.fileBrowserVisible = true }
+          .onDisappear { Self.fileBrowserVisible = false }
+          #endif
       }
     case .trash:
       StorageSheetPanel(title: kind.rawValue, scrollName: "maintenance-trash", close: close) {

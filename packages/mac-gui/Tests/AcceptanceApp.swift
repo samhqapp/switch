@@ -404,6 +404,11 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         }
         AIMNativeFocusPolicy.install()
         AIManagerBrand.installApplicationIcon()
+        // A -settingsTab launch argument overrides even the Version probe's temporary
+        // selection of General. Seed the isolated test home as a normal navigation would.
+        if AcceptanceConfiguration.contractOnly, let category = PreviewArguments.value("settings-category") {
+            UserDefaults.standard.set(category, forKey: SettingsCategory.key)
+        }
         if let mode = AcceptanceConfiguration.persistedAppearanceMode {
             priorAppearanceMode = UserDefaults.standard.object(forKey: "windowAppearance")
             UserDefaults.standard.set(mode, forKey: "windowAppearance")
@@ -922,7 +927,7 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
         sheet.contentView?.layoutSubtreeIfNeeded()
     }
 
-    /// After a page round trip, every card and the top bar end at W-20 and no scroll view reserves a
+    /// After a page round trip, each page keeps its own inset and no scroll view reserves a
     /// strip for a system scroller: in the hierarchy and in the rendered window. Run with
     /// `--scrollers=always` (legacy scrollers) and `--scrollers=overlay`.
     private func scrollEdgeFailures(in view: NSView) async -> [String] {
@@ -970,10 +975,14 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return nil
             }
-            // Settings has its tab row (56 pt, a hairline under it) above the first card.
-            let cardRow: CGFloat = page == .settings ? 180 : 100
-            // Home has no card. Its filters align with the text inset, inside the toolbar margin.
-            let content = page == .overview ? ("Home filters", cardRow, CGFloat(32)) : ("first card", cardRow, AIMTheme.pageMargin)
+            let content: (String, CGFloat, CGFloat)
+            switch page {
+            case .settings:
+                let margin = max(AIMTheme.pageMargin, (width - AIMTheme.sidebarWidth - 720) / 2)
+                content = ("Settings list", 180, margin)
+            case .overview: content = ("Home filters", 100, 32)
+            default: content = ("first card", 100, AIMTheme.pageMargin)
+            }
             for (name, row, inset) in [("top bar", CGFloat(26), AIMTheme.pageMargin), content] {
                 let wanted = width - inset
                 if let edge = rightEdge(row: row) {
@@ -1109,6 +1118,10 @@ private func checkWindowContract(receipts: AcceptanceReceipts, stage: String) {
         if !condition() { failures.append(message) }
     }
     if let mismatch = AcceptanceConfiguration.pageMismatch() { failures.append(mismatch) }
+    if let category = PreviewArguments.value("settings-category") {
+        expect(SettingsCategory(stored: UserDefaults.standard.string(forKey: SettingsCategory.key) ?? "")?.rawValue == category,
+               "Settings did not open the requested category: \(category)")
+    }
     failures.append(contentsOf: AIManagerNativeContract.presentationContractFailures())
     failures.append(contentsOf: AIManagerNativeContract.accountActionFailures())
     failures.append(contentsOf: AIManagerNativeContract.providerUIFailures())
@@ -1194,6 +1207,9 @@ private func checkWindowContract(receipts: AcceptanceReceipts, stage: String) {
             AIManagerNativeContract.scrollAppearancesMatch(in: contentView, appearance: window.effectiveAppearance),
             "Acceptance scroll content appearance differs from the window"
         )
+        if CommandLine.arguments.contains("--file-browser") {
+            expect(MaintenancePage.fileBrowserVisible, "Utilities did not open its file browser for the keyboard check")
+        }
         failures.append(contentsOf: AIManagerNativeContract.nativeStructureFailures(
             in: contentView, pageIndex: AcceptanceConfiguration.initialPageIndex))
         // The Add Account and Import sheets are their own windows.
