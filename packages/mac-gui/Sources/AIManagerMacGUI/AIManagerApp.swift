@@ -109,6 +109,7 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
             refreshNow: { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.model.manualRefresh.startScan()
                     if self.model.isBusy {
                         await self.refreshEnabledUsage()
                     } else {
@@ -252,8 +253,10 @@ final class AIManagerAppDelegate: NSObject, NSApplicationDelegate {
         usageTimer = timer
     }
 
-    /// Refresh the accounts that have usage enabled in the popover.
+    /// Refresh the accounts that have usage enabled in the popover. Only a refresh the user asked for
+    /// also looks for changed chat files; a scan that already runs is left alone.
     private func refreshEnabledUsage(automatic: Bool = false) async {
+        if !automatic { model.manualRefresh.startScan() }
         await model.refreshAnyUsage(accountIDs: menuUsageAccountIDs(), automatic: automatic)
     }
 

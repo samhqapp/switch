@@ -970,10 +970,12 @@ private final class AcceptanceAppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return nil
             }
-            let wanted = width - AIMTheme.pageMargin
             // Settings has its tab row (56 pt, a hairline under it) above the first card.
             let cardRow: CGFloat = page == .settings ? 180 : 100
-            for (name, row) in [("top bar", CGFloat(26)), ("first card", cardRow)] {
+            // Home has no card. Its filters align with the text inset, inside the toolbar margin.
+            let content = page == .overview ? ("Home filters", cardRow, CGFloat(32)) : ("first card", cardRow, AIMTheme.pageMargin)
+            for (name, row, inset) in [("top bar", CGFloat(26), AIMTheme.pageMargin), content] {
+                let wanted = width - inset
                 if let edge = rightEdge(row: row) {
                     if abs(edge - wanted) > 1.5 {
                         failures.append("\(page.rawValue): the \(name) ends at \(edge) pt, not \(wanted) pt")

@@ -292,19 +292,24 @@ struct AccountsRowLayout {
     return MenuBarServicePreferences.orderedProviders(order, order: serviceOrder).map { ($0, byProvider[$0] ?? []) }
   }
 
-  init(groups: [(provider: ProviderID, accounts: [AccountRecord])]) {
+  /// The headerless Accounts list passes its own gaps; the defaults are the outline table's.
+  init(
+    groups: [(provider: ProviderID, accounts: [AccountRecord])], header: CGFloat = AIMTheme.groupHeaderHeight,
+    groupGap: CGFloat = AIMTheme.groupGap, rowGap: CGFloat = 0, endInset: CGFloat = AIMTheme.tableEndInset
+  ) {
     var y: CGFloat = 0
     var entries: [Entry] = []
     for (index, group) in groups.enumerated() {
-      if index > 0 { y += AIMTheme.groupGap }
-      y += AIMTheme.groupHeaderHeight
-      for account in group.accounts {
+      if index > 0 { y += groupGap }
+      y += header
+      for (row, account) in group.accounts.enumerated() {
+        if row > 0 { y += rowGap }
         entries.append(Entry(id: account.id, provider: group.provider, minY: y))
         y += AIMTheme.rowHeight
       }
     }
     self.entries = entries
-    height = groups.isEmpty ? 0 : y + AIMTheme.tableEndInset
+    height = groups.isEmpty ? 0 : y + endInset
   }
 
   /// The account row at a y in the table (nil over a header, a gap, or the end inset).
@@ -346,7 +351,7 @@ extension AccountsRowLayout {
 
 /// Reorder by dropping a grip drag on the table: one drop target for all rows. The row and edge come
 /// from the pointer's y; only an account of the carried account's own provider is a target.
-private struct AccountsRowDrop: ViewModifier {
+struct AccountsRowDrop: ViewModifier {
   let layout: AccountsRowLayout
   let hover: AccountsRowHover
   let model: AccountViewModel
@@ -568,7 +573,7 @@ private struct AccountsTableRow: View {
 }
 
 /// The account eye of a table row; it reads the shared hover, so a hover change redraws two eyes.
-private struct AccountRowEye: View {
+struct AccountRowEye: View {
   let account: AccountRecord
   let name: String
   let showsInTray: Bool
@@ -583,14 +588,20 @@ private struct AccountRowEye: View {
 /// The grip of the hovered row: it sits in the card padding left of the guide line and fades in on
 /// row hover. Only the hovered row builds one, so at most one drag source exists. Dragging it carries
 /// the account to `AccountsRowDrop`.
-private struct AccountRowGrip: View {
+struct AccountRowGrip: View {
   let account: AccountRecord
+  var name: String? = nil
+  var leading: CGFloat = 4
+  var height: CGFloat = AIMTheme.rowHeight
   @Environment(AccountsRowHover.self) private var hover: AccountsRowHover?
 
   var body: some View {
     let shown = hover?.hoveredID == account.id
     ZStack {
-      if shown { AccountGrip(account: account).transition(.opacity) }
+      if shown {
+        AccountGrip(account: account, name: name ?? account.identity.accountLabel, leading: leading, height: height)
+          .transition(.opacity)
+      }
     }
     .animation(AIMMotion.fade(AIMMotion.hover), value: shown)
   }
@@ -598,6 +609,9 @@ private struct AccountRowGrip: View {
 
 private struct AccountGrip: View {
   let account: AccountRecord
+  let name: String
+  let leading: CGFloat
+  let height: CGFloat
   @State private var gripHover = false
   @State private var cursorPushed = false
 
@@ -613,9 +627,9 @@ private struct AccountGrip: View {
     Image(systemName: "line.3.horizontal")
       .aimText(.secondary)
       .foregroundStyle(gripHover ? .secondary : .tertiary)
-      .frame(width: 18, height: AIMTheme.rowHeight)
+      .frame(width: 18, height: height)
       .contentShape(Rectangle())
-      .padding(.leading, 4)
+      .padding(.leading, leading)
       .onHover { setGripHover($0) }
       // The grip leaves with the row's hover, which can end this hover without a callback.
       .onDisappear { setGripHover(false) }
@@ -624,7 +638,7 @@ private struct AccountGrip: View {
         NSCursor.closedHand.set()
         return NSItemProvider(object: account.id.uuidString as NSString)
       } preview: {
-        Text(account.identity.accountLabel).aimText(.body).lineLimit(1)
+        Text(name).aimText(.body).lineLimit(1)
           .padding(.horizontal, 10).frame(height: AIMTheme.controlHeight)
           .background(AIMTheme.controlFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
       }
@@ -635,17 +649,18 @@ private struct AccountGrip: View {
 
 /// The 2 pt blue line where a dragged account lands: the row's top edge when it moves up to the row,
 /// its bottom edge when it moves down. Only the target row builds one.
-private struct AccountRowInsertion: View {
+struct AccountRowInsertion: View {
   let id: UUID
+  var leading: CGFloat = AIMTheme.cardInset - 8 + AIMTheme.groupIndent
+  var trailing: CGFloat = AIMTheme.cardInset - 8
   @Environment(AccountsRowHover.self) private var hover: AccountsRowHover?
 
   var body: some View {
     let edge = hover?.drop?.id == id ? hover?.drop?.edge : nil
     ZStack {
       if let edge {
-        let wash = AIMTheme.cardInset - 8
         Capsule().fill(AIMTheme.blue).frame(height: 2)
-          .padding(.leading, wash + AIMTheme.groupIndent).padding(.trailing, wash)
+          .padding(.leading, leading).padding(.trailing, trailing)
           .offset(y: edge == .bottom ? 1 : -1)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .bottom ? .bottom : .top)
           .transition(.opacity)

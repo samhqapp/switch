@@ -11,6 +11,7 @@ enum AIManagerPage: String, CaseIterable {
 
   var title: String {
     switch self {
+    case .overview: "Home"
     case .maintenance: "Utilities"
     default: rawValue
     }
@@ -179,7 +180,7 @@ final class AIManagerMenuController: NSObject, NSMenuItemValidation {
       .separator(),
       item("Search", #selector(focusSearch(_:)), key: "k", target: self),
       .separator(),
-      item("Overview", #selector(showOverview(_:)), key: "1", target: self),
+      item(AIManagerPage.overview.title, #selector(showOverview(_:)), key: "1", target: self),
       item("Accounts", #selector(showAccounts(_:)), key: "2", target: self),
       item("Utilities", #selector(showMaintenance(_:)), key: "3", target: self),
       item("Settings", #selector(showSettings(_:)), key: "4", target: self),

@@ -17,7 +17,6 @@ struct ServiceGroupHeader: View, Equatable {
       && lhs.count == rhs.count && lhs.canReorder == rhs.canReorder
   }
 
-  private var order: [ProviderID] { MenuBarServicePreferences.orderedProviders(providers) }
   private var help: String { showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar" }
 
   var body: some View {
@@ -59,14 +58,32 @@ struct ServiceGroupHeader: View, Equatable {
     .accessibilityIdentifier("service-header-\(provider.rawValue)")
     .accessibilityAddTraits(.isHeader)
     .contextMenu {
-      Button(help) { MenuBarServicePreferences.toggleVisibility(provider) }
-      Button("Choose Bars…") { MenuBarBarsDialog.show(provider) }
-      if canReorder, let index = order.firstIndex(of: provider) {
-        Button("Move service up") { move(to: order[index - 1]) }.disabled(index == 0)
-        Button("Move service down") { move(to: order[index + 1]) }.disabled(index == order.count - 1)
-      }
+      ServiceHeaderMenu(provider: provider, providers: providers, showsInTray: showsInTray,
+        canReorder: canReorder, reorder: reorder)
     }
     .modifier(ServiceHeaderDrag(provider: provider, providers: providers, enabled: canReorder))
+  }
+}
+
+/// The right-click menu of a service: its menu bar icon, its bars, and its place in the list.
+struct ServiceHeaderMenu: View {
+  let provider: ProviderID
+  let providers: [ProviderID]
+  let showsInTray: Bool
+  let canReorder: Bool
+  let reorder: ServiceReorderState?
+
+  private var order: [ProviderID] { MenuBarServicePreferences.orderedProviders(providers) }
+
+  var body: some View {
+    Button(showsInTray ? "Hide icon from menu bar" : "Show icon in menu bar") {
+      MenuBarServicePreferences.toggleVisibility(provider)
+    }
+    Button("Choose Bars…") { MenuBarBarsDialog.show(provider) }
+    if canReorder, let index = order.firstIndex(of: provider) {
+      Button("Move service up") { move(to: order[index - 1]) }.disabled(index == 0)
+      Button("Move service down") { move(to: order[index + 1]) }.disabled(index == order.count - 1)
+    }
   }
 
   private func move(to target: ProviderID) {
@@ -112,7 +129,7 @@ struct AccountTrayEye: View {
 }
 
 /// Track inactive windows too, without making the header a mouse or keyboard target.
-private struct ServiceHeaderHover: NSViewRepresentable {
+struct ServiceHeaderHover: NSViewRepresentable {
   let provider: ProviderID
   @Binding var hovered: Bool
 
@@ -230,7 +247,7 @@ private struct ServiceInteractionFrame: NSViewRepresentable {
   }
 }
 
-private struct ServiceHeaderDrag: ViewModifier {
+struct ServiceHeaderDrag: ViewModifier {
   let provider: ProviderID
   let providers: [ProviderID]
   let enabled: Bool

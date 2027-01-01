@@ -1361,7 +1361,10 @@ enum AIManagerNativeContract {
   @MainActor static func menuFailures(in mainMenu: NSMenu?, applicationName: String) -> [String] {
     guard let mainMenu else { return ["Main menu is unavailable"] }
     var failures: [String] = []
-    let expectedPages = ["Overview", "Accounts", "Utilities", "Settings"]
+    let expectedPages = ["Home", "Accounts", "Utilities", "Settings"]
+    if AIManagerPage(rawValue: "Overview") != .overview {
+      failures.append("A saved Overview destination must still resolve to Home")
+    }
     if AIManagerPage.allCases.map(\.title) != expectedPages {
       failures.append("The sidebar and View menu page order is incorrect")
     }
@@ -2200,7 +2203,10 @@ enum AIManagerNativeContract {
         expect(ratio >= 4.5, "Badge text on the \(name) chip is \(String(format: "%.2f", ratio)):1 in \(dark ? "dark" : "light"), under 4.5:1")
       }
     }
-    expect(UsageBarColor.table.count == 53, "The usage bar color table is not 53 brands")
+    expect(UsageBarColor.table.count == 54, "Expected 54 provider entries in the usage bar color table")
+    expect(UsageBarColor.table["nexus"] == [0x6726FE, 0x7453FF]
+      && UsageBarColor.table["nexus"] == UsageBarColor.table["fireworks"],
+      "Nexus must use the Fireworks colors in light and dark mode")
     for (id, values) in UsageBarColor.table {
       let bar = UsageBarColor.color(usedPercent: 10, providerID: ProviderID(rawValue: id))
       let (light, dark) = (values.first!, values.last!)
@@ -2474,6 +2480,40 @@ enum AIManagerNativeContract {
       expect(abs(alpha(AIMTheme.guideLine, dark: dark) - 0.13) < 0.002, "\(name): the guide line is not about 13 percent")
       expect(alpha(AIMTheme.rowHighlight, dark: dark) > alpha(AIMTheme.rowHover, dark: dark),
         "\(name): selection does not read over hover")
+    }
+
+    // Exercise the live compact list independently of the older outline below.
+    do {
+      AccountsRowLayout.measured.removeAll()
+      AccountsRowLayout.probing = true
+      defer {
+        AccountsRowLayout.probing = false
+        AccountsRowLayout.measured.removeAll()
+      }
+      let groups = AccountsRowLayout.grouped(accounts, serviceOrder: MenuBarServicePreferences.order())
+      let layout = AccountsListLayout.rows(groups)
+      let view = NSHostingView(rootView: AccountsList(
+        accounts: accounts, model: model, openID: nil, now: Date(), hideEmails: false,
+        showsUsed: false, canReorder: true, inspect: { _ in }, onMove: { _, _ in },
+        contextMenu: { _ in AnyView(EmptyView()) }).frame(width: 940))
+      let expected = CGFloat(accounts.count * 36 + max(0, accounts.count - groups.count) + max(0, groups.count - 1) * 10)
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: expected),
+                            styleMask: .borderless, backing: .buffered, defer: false)
+      window.contentView = view
+      view.layoutSubtreeIfNeeded()
+      RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+      expect(abs(view.fittingSize.height - expected) < 0.5, "Compact Accounts list has unexpected spacing")
+      for row in layout.entries {
+        guard let frame = AccountsRowLayout.measured[row.id] else {
+          failures.append("Missing compact account row frame")
+          continue
+        }
+        expect(abs(frame.height - 36) < 0.5, "Unexpected compact account height \(frame.height)")
+        for y in [frame.minY + 0.5, frame.midY, frame.maxY - 0.5] {
+          expect(AccountsListLayout.hovered(atY: y, in: layout) == row.id, "Wrong compact account at \(y)")
+        }
+      }
+      window.contentView = nil
     }
 
     // The accounts table: a 32 pt header per provider, 36 pt rows, 6 pt between groups, no zebra fill, no

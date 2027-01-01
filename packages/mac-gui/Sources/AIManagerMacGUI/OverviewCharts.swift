@@ -233,30 +233,55 @@ struct OverviewTooltipLayer: View {
 // MARK: - Legend
 
 /// Color dots, tool tiles, and names, the same colors as the chart. It is one line high so a grouping
-/// with more names never moves the card; names that do not fit all shorten together with "…" (the
-/// other charts name every series).
+/// with more names never moves the page; names that do not fit shorten with "…". The names spread
+/// over the whole width.
 struct OverviewLegend: View {
-  static let height: CGFloat = 18
+  static let height: CGFloat = 22
   let series: [OverviewSeries]
   /// The series a hovered ridge or band belongs to: its name brightens and the others dim.
   var active: String?
+  /// Set, the names take the pointer: the one under it, or nil when the pointer leaves.
+  var onHover: ((String?) -> Void)?
+  @State private var hovered: String?
 
   var body: some View {
-    HStack(spacing: 14) {
+    HStack(spacing: 0) {
       ForEach(series) { item in
-        HStack(spacing: 6) {
-          Circle().fill(item.color).frame(width: 8, height: 8)
-          OverviewServiceTile(service: item.service)
-          Text(item.label).aimText(.secondary, tint: active == item.id ? Color.primary : nil).lineLimit(1)
-            .help(item.label)
-        }
-        .opacity(active == nil || active == item.id ? 1 : OverviewMotion.dimmed)
-        .accessibilityHidden(true)
+        if item.id != series.first?.id { Spacer(minLength: 14) }
+        name(item)
       }
+      if series.count < 2 { Spacer(minLength: 0) }
     }
-    .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .topLeading)
-    .clipped()
+    .frame(maxWidth: .infinity, minHeight: Self.height, maxHeight: Self.height, alignment: .leading)
     .animation(AIMMotion.fade(AIMMotion.hover), value: active)
+    .accessibilityHidden(true)
+  }
+
+  private func name(_ item: OverviewSeries) -> some View {
+    HStack(spacing: 6) {
+      Circle().fill(item.color).frame(width: 7, height: 7)
+      OverviewServiceTile(service: item.service)
+      Text(item.label).aimText(.secondary, tint: active == item.id ? Color.primary : nil).lineLimit(1)
+        .help(item.label)
+    }
+    .opacity(active == nil || active == item.id ? 1 : OverviewMotion.dimmed)
+    .frame(height: Self.height)
+    .background {
+      // The fill reaches past the name, so the names keep the page's left and right lines.
+      RoundedRectangle(cornerRadius: 5, style: .continuous)
+        .fill(AIMTheme.rowHover).opacity(hovered == item.id ? 1 : 0)
+        .padding(.horizontal, -6)
+        .animation(AIMMotion.fade(AIMMotion.hover), value: hovered)
+    }
+    .contentShape(Rectangle())
+    .onHover { inside in
+      guard let onHover, !(inside && AIMScrollBarModel.isScrolling) else { return }
+      // Entering the next name can arrive before leaving this one.
+      guard inside || hovered == item.id else { return }
+      let next = inside ? item.id : nil
+      hovered = next
+      onHover(next)
+    }
   }
 }
 
@@ -264,7 +289,7 @@ struct OverviewLegend: View {
 
 /// A faint row of 3 to 5 date labels under a time chart: weekdays for a week, month and day for longer.
 /// A label sits at its tick's x, but the first starts and the last ends `inset` inside the edges, so a
-/// chart that runs edge to edge keeps its labels inside the card inset.
+/// chart that runs edge to edge keeps its labels on the page's text margin.
 struct OverviewDateAxis: View {
   static let height: CGFloat = 16
   let days: [String]
@@ -362,46 +387,62 @@ private struct OverviewStreamCanvas: View, Animatable, Equatable {
         path.addMonotone(layer.bottom.reversed(), connect: true)
         path.closeSubpath()
         let faded = highlight != nil && series[index].id != highlight
-        let opacity = 0.82 * (faded ? 1 - engaged * (1 - OverviewMotion.dimmed) : 1)
+        // 84% at rest, 24% while another band is picked out.
+        let opacity = faded ? 0.84 - engaged * 0.6 : 0.84
         context.fill(path, with: .color(series[index].color.opacity(opacity)))
-        context.stroke(path, with: .color(AIMTheme.card), lineWidth: 2)
+        context.stroke(path, with: .color(OverviewOpen.page), lineWidth: 2)
       }
       if let day, let count = series.first?.daily.count, count > 0 {
         let x = size.width * Double(day) / Double(max(max(slots ?? count, count) - 1, 1))
         var line = Path()
         line.move(to: CGPoint(x: x, y: 0))
         line.addLine(to: CGPoint(x: x, y: size.height))
-        context.stroke(line, with: .color(Color.primary.opacity(0.35 * engaged)), lineWidth: 1)
+        context.stroke(line, with: .color(Color.primary.opacity(0.28 * engaged)), lineWidth: 1)
       }
     }
   }
 }
 
+/// The page's main chart: the bands run from edge to edge, then the date labels and the names below.
+/// A name, or a row of the resets under it, picks out its band as the pointer over the band does.
 struct OverviewStreamChart: View {
+  static let height = plotHeight + axisGap + OverviewDateAxis.height + legendGap + OverviewLegend.height
+  private static let plotHeight: CGFloat = 290, axisGap: CGFloat = 6, legendGap: CGFloat = 6
   let dataset: OverviewDataset
+  let highlight: OverviewHighlight
   @State private var hover: OverviewHover?
   @State private var lastKey: String?
 
+  /// The picked-out band: under the pointer, or named from outside when this grouping has it.
+  private var active: String? {
+    hover?.key ?? highlight.key.flatMap { key in dataset.series.contains { $0.id == key } ? key : nil }
+  }
+
   var body: some View {
-    VStack(spacing: 4) {
+    VStack(spacing: 0) {
       // Above the axis, so a tooltip over the plot's bottom edge never draws under the labels.
-      plot.zIndex(1)
-      OverviewDateAxis(days: dataset.days, inset: AIMTheme.cardInset)
+      plot.frame(height: Self.plotHeight).zIndex(1)
+      OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset).padding(.top, Self.axisGap)
+      OverviewLegend(series: dataset.series, active: active) { highlight.key = $0 }
+        .padding(.horizontal, OverviewOpen.inset)
+        .padding(.top, Self.legendGap)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(dataset.streamSummary)
     .accessibilityAddTraits(.isImage)
-    .endsHover { hover = nil }
+    // The band that was picked out last fades back; it must not swap for another one first.
+    .onChange(of: active) { _, key in if let key { lastKey = key } }
+    .endsHover { hover = nil; highlight.key = nil }
   }
 
   private var plot: some View {
     GeometryReader { proxy in
       OverviewDrawIn(key: dataset.drawKey, duration: OverviewMotion.stream) { clock in
         OverviewStreamCanvas(
-          series: dataset.series, clock: clock, engaged: hover == nil ? 0 : 1,
-          highlight: hover?.key ?? lastKey, day: hover?.index, slots: dataset.days.count)
+          series: dataset.series, clock: clock, engaged: active == nil ? 0 : 1,
+          highlight: active ?? lastKey, day: hover?.index, slots: dataset.days.count)
           .equatable()
-          .animation(OverviewMotion.hover, value: hover == nil)
+          .animation(OverviewMotion.hover, value: active == nil)
       }
       .contentShape(Rectangle())
       .onContinuousHover { phase in
@@ -676,7 +717,7 @@ struct OverviewRidgeLayout {
   private var span: CGFloat { max(size.height - Self.axis - 2 * Self.margin - Self.lift, 1) }
   var peak: CGFloat { count > 1 ? min(span / (CGFloat(count - 1) + Self.overlap) * Self.overlap, 150) : span }
   var pitch: CGFloat { count > 1 ? (span - peak) / CGFloat(count - 1) : 0 }
-  /// The whole width: no label column, so the ridges start at the card's left edge.
+  /// The whole width: no label column, so the ridges start at the page's left edge.
   var plot: CGRect { CGRect(x: 0, y: 0, width: max(size.width, 1), height: size.height) }
 
   func baseline(_ row: Int) -> CGFloat { Self.margin + Self.lift + peak + CGFloat(row) * pitch }
@@ -735,8 +776,8 @@ private struct OverviewRidgeCanvas: View, Animatable, Equatable {
         fill.addLine(to: CGPoint(x: points.last?.x ?? layout.plot.maxX, y: base - lift))
         fill.addLine(to: CGPoint(x: layout.plot.minX, y: base - lift))
         fill.closeSubpath()
-        // The card color first, so a ridge in front hides the one behind it.
-        context.fill(fill, with: .color(AIMTheme.card))
+        // The page color first, so a ridge in front hides the one behind it.
+        context.fill(fill, with: .color(OverviewOpen.page))
         context.fill(
           fill,
           with: .linearGradient(
@@ -764,8 +805,8 @@ struct OverviewRidgeline: View {
   @State private var lastKey: String?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  /// The ridges run the card's full width; the names sit in a one-line legend below, like Tokens per
-  /// day. The legend highlights the hovered ridge's name. The plot is above the legend (zIndex), so
+  /// The ridges run the page's full width; the names sit in a one-line legend below, like the main
+  /// chart's. The legend highlights the hovered ridge's name. The plot is above the legend (zIndex), so
   /// its tooltip never draws under it.
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -789,7 +830,7 @@ struct OverviewRidgeline: View {
             case .ended: hover = nil
             }
           }
-          OverviewDateAxis(days: dataset.days, inset: AIMTheme.cardInset)
+          OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset)
             .frame(width: layout.plot.width)
             .position(x: layout.plot.midX, y: proxy.size.height - OverviewDateAxis.height / 2)
             .allowsHitTesting(false)
@@ -803,7 +844,7 @@ struct OverviewRidgeline: View {
         }
       }
       .zIndex(1)
-      OverviewLegend(series: dataset.series, active: hover?.key).padding(.horizontal, AIMTheme.cardInset)
+      OverviewLegend(series: dataset.series, active: hover?.key).padding(.horizontal, OverviewOpen.inset)
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(dataset.ridgeSummary)

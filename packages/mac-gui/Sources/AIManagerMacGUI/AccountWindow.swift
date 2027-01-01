@@ -412,8 +412,8 @@ struct AccountWindow: View {
       }
   }
 
-  /// The content's top row, lightest to heaviest from left to right: Add, More, then the 300 pt
-  /// account search at the right edge. Command-K focuses the search.
+  /// The content's top row, lightest to heaviest from left to right: Refresh (Home and Accounts),
+  /// Add, More, then the 300 pt account search at the right edge. Command-K focuses the search.
   private var pageHeader: AnyView {
     AnyView(
       VStack(spacing: 0) {
@@ -433,11 +433,13 @@ struct AccountWindow: View {
     HStack(spacing: AIMTheme.rowSpacing) {
       Spacer(minLength: 0)
       HStack(spacing: AIMTheme.rowSpacing) {
+        // At the left end: it is on Home and Accounts only, so the others keep their places.
+        RefreshSplitButton(model: model, store: model.manualRefresh, disabled: model.isBusy || !model.hasLoaded)
         AIMAddAccountButton(page: page, disabled: model.isBusy || !model.hasLoaded) {
           Task { await model.beginAddAccount() }
         }
         AIMIconMenu(icon: .ellipsis, label: "More") {
-          Button("Refresh All Usage") { Task { await model.refreshAllUsage() } }
+          Button("Refresh All Usage") { Task { await model.refreshEverything() } }
             .disabled(model.isBusy)
           Button("Add Account") { Task { await model.beginAddAccount() } }
             .disabled(model.isBusy || !model.hasLoaded)
@@ -489,16 +491,18 @@ struct AccountWindow: View {
     }
   }
 
-  /// Return opens the highlighted drop-down row. On Accounts it selects the first match when the
-  /// selected account is filtered out.
+  /// Return opens the highlighted drop-down row. On Accounts it shows the details of the
+  /// selected account when it matches, else of the first match.
   private func submitSearch() {
     if showsDropdown {
       let rows = searchList.rows
       if rows.indices.contains(dropdownHighlight) { chooseSearchRow(rows[dropdownHighlight]) }
     } else if page == .accounts {
       let matches = AppSearch.accounts(matching: searchQuery, in: model)
-      if let first = matches.first, !matches.contains(where: { $0.id == model.selectedAccountID }) {
-        model.selectedAccountID = first.id
+      if !AppSearch.isBlank(searchQuery),
+        let match = matches.first(where: { $0.id == model.selectedAccountID }) ?? matches.first {
+        model.selectedAccountID = match.id
+        model.inspectedAccountID = match.id
       }
     }
   }

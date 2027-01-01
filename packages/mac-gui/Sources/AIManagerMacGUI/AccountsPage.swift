@@ -9,74 +9,52 @@ enum AccountTab: String, CaseIterable {
   static let key = "accountsTab"
 }
 
-/// The account list (drag to reorder) beside the selected account's detail.
+/// The account list (drag to reorder) on the open page, and the dock with one account's details below it.
+/// A click only inspects an account; only a Switch button changes the account in use.
 struct AccountsPage: View {
   @ObservedObject var model: AccountViewModel
   let query: String
   var openCleanup: () -> Void = {}
   @State private var pendingDeletion: AccountRecord?
+  /// The selection restored at launch, which must not open the dock.
+  @State private var restoredID: UUID?
+  /// The account that Switch just put in use. The model selects it a moment later, which must not open the dock.
+  @State private var switchedID: UUID?
+  @Environment(\.aimPageHeader) private var header
   @AppStorage(EmailPrivacy.key) private var hideEmails = false
   @AppStorage(UsagePercentagePreferences.showsUsedKey) private var showsUsed = false
-  @AppStorage(AccountTab.key) private var tab = AccountTab.usage
 
   private var accounts: [AccountRecord] {
     AccountSearch.filter(model.status?.accounts ?? [], query: query, hideEmails: hideEmails)
   }
+  private var loading: Bool {
+    !model.hasLoaded || (model.isBusy && model.status?.accounts.isEmpty != false)
+  }
 
   var body: some View {
-    // The page scrolls; a long table also scrolls inside its card, so it takes at most half the page.
-    // GeometryReader gives the height in the first layout pass, so the table never jumps to its cap.
-    GeometryReader { page in
-      let pageHeight = page.size.height
-      AIMScrollPage {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-          AccountsTableCard(
-            accounts: accounts, query: query, model: model,
-            focusedID: model.selectedAccountID, now: context.date, hideEmails: hideEmails,
-            showsUsed: showsUsed,
-            focus: { model.selectedAccountID = $0 },
-            delete: { prepareDeletion(of: $0) },
-            loading: !model.hasLoaded || (model.isBusy && model.status?.accounts.isEmpty != false),
-            onMove: query.isEmpty
-              ? { id, target in Task { await model.moveAccount(id, to: target) } } : nil,
-            contextMenu: { AnyView(accountContextMenu(for: $0)) },
-            maxRowsHeight: max(AIMTheme.rowHeight * 3, pageHeight / 2 - Self.tableTitleHeight))
+    let accounts = self.accounts
+    GeometryReader { geometry in
+      VStack(spacing: 0) {
+        AIMScrollPage {
+          list(accounts)
+          VStack(spacing: 0) {
+            ChatIndexLine(store: model.manualRefresh)
+            SavedChatsCard(model: model, openCleanup: openCleanup)
+          }
+          AccountsSettingsMatches(query: query, accountCount: accounts.count)
         }
-        SavedChatsCard(model: model, openCleanup: openCleanup)
-        AccountsSettingsMatches(query: query, accountCount: accounts.count)
-        if let account = model.selectedAccount {
-          // The Overview's focused-account card, for the selected account.
-          TimelineView(.periodic(from: .now, by: 60)) { context in
-            FocusedAccountCard(
-              account: account, model: model, now: context.date, hideEmails: hideEmails,
-              showsUsed: showsUsed, delete: { prepareDeletion(of: account) })
-          }
-          .aimFadeOnChange(account.id)
-          HStack {
-            AIMSegmentedPicker(options: AccountTab.allCases, selection: $tab,
-              accessibilityLabel: "Account section", label: \.rawValue, segmentWidth: 110)
-            Spacer(minLength: 0)
-          }
-          Group {
-            if account.usesGenericDetail {
-              ProviderAccountDetail(account: account, model: model, tab: tab) {
-                prepareDeletion(of: account)
-              }
-            } else {
-              AccountDetail(account: account, model: model, tab: tab) {
-                prepareDeletion(of: account)
-              }
-            }
-          }
-          .aimFadeOnChange(account.id)
-          .aimFadeOnChange(tab)
-        } else if !model.hasLoaded || model.isBusy {
-          AIMCard(title: "Account") { AIMLoadingRows(count: 2) }
-        } else {
-          EmptyAccountView(model: model)
-        }
+        // The list gives way to the dock, so nothing is covered.
+        AccountsDock(
+          account: accounts.first { $0.id == model.inspectedAccountID }, model: model, showsUsed: showsUsed,
+          pageHeight: geometry.size.height, order: listOrder, step: step,
+          close: { model.inspectedAccountID = nil }, delete: { prepareDeletion(of: $0) })
       }
     }
+    // The same open page as Home: the header sits on the page's own color, so no seam shows.
+    .environment(\.aimPageHeader, AnyView(
+      header.frame(maxWidth: .infinity)
+        .background { OverviewOpen.page.padding(.horizontal, -AIMTheme.pageMargin) }))
+    .background(OverviewOpen.page)
     .environment(\.aimPageFadeKey, query)
     .accountDeletionAlert(model: model, pending: $pendingDeletion)
     .accountRenameAlert(model: model)
@@ -88,25 +66,85 @@ struct AccountsPage: View {
       guard loaded, !AIMPlace.accountsFocusRestored else { return }
       AIMPlace.accountsFocusRestored = true
       let ids = model.status?.accounts.map(\.id) ?? []
-      if let saved = AIMPlace.accountsFocus(in: ids) { model.selectedAccountID = saved }
-      selectFirstMatch()
+      if let saved = AIMPlace.accountsFocus(in: ids), saved != model.selectedAccountID {
+        restoredID = saved
+        model.selectedAccountID = saved
+      }
     }
-    .onChange(of: accounts.map(\.id), initial: true) { selectFirstMatch() }
-    .onChange(of: model.selectedAccountID) { _, id in
+    // A search that filters the open account out, or its deletion, closes the dock.
+    .onChange(of: accounts.map(\.id)) { _, ids in
+      if let open = model.inspectedAccountID, !ids.contains(open) { model.inspectedAccountID = nil }
+    }
+    // Before the selection below: one update can change both.
+    .onChange(of: defaultIDs) { old, new in switchedID = old.isEmpty ? nil : new.subtracting(old).first }
+    .onChange(of: model.selectedAccountID) { old, id in
       if AIMPlace.accountsFocusRestored { AIMPlace.saveAccountsFocus(id) }
+      followSelection(from: old, to: id)
     }
   }
 
-  /// The Accounts card's title row above its rows, so the whole card stays within half the page.
-  static let tableTitleHeight: CGFloat = 44
+  private var defaultIDs: Set<UUID> {
+    guard let status = model.status else { return [] }
+    return Set(status.accounts.filter(status.isDefault).map(\.id))
+  }
 
-  /// A search that filters the selected account out moves the detail cards to the first match.
-  /// A cleared query or an empty result leaves the selection alone.
-  private func selectFirstMatch() {
-    guard model.hasLoaded, !AppSearch.isBlank(query), let first = accounts.first,
-      !accounts.contains(where: { $0.id == model.selectedAccountID })
-    else { return }
-    model.selectedAccountID = first.id
+  @ViewBuilder private func list(_ accounts: [AccountRecord]) -> some View {
+    if !accounts.isEmpty {
+      TimelineView(.periodic(from: .now, by: 60)) { context in
+        AccountsList(
+          accounts: accounts, model: model, openID: model.inspectedAccountID, now: context.date,
+          hideEmails: hideEmails, showsUsed: showsUsed, canReorder: query.isEmpty,
+          inspect: toggle,
+          onMove: query.isEmpty
+            ? { id, target in Task { await model.moveAccount(id, to: target) } } : nil,
+          contextMenu: { AnyView(accountContextMenu(for: $0)) })
+      }
+    } else if loading {
+      AIMLoadingRows(count: 3)
+    } else if !query.isEmpty, model.status?.accounts.isEmpty == false {
+      Text("No accounts match “\(query)”.").aimText(.body).foregroundStyle(.secondary)
+        .padding(.horizontal, OverviewOpen.innerInset).padding(.vertical, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      EmptyAccountView(model: model)
+    }
+  }
+
+  /// The accounts from top to bottom, as the list shows them.
+  private func listOrder() -> [UUID] {
+    AccountsRowLayout.grouped(accounts, serviceOrder: MenuBarServicePreferences.order())
+      .flatMap(\.accounts).map(\.id)
+  }
+
+  /// A click on the open account closes the dock; a click on another one shows it there.
+  private func toggle(_ id: UUID) {
+    if model.inspectedAccountID == id { model.inspectedAccountID = nil } else { inspect(id) }
+  }
+
+  private func inspect(_ id: UUID) {
+    switchedID = nil
+    model.inspectedAccountID = id
+    model.selectedAccountID = id
+  }
+
+  /// Up and Down walk the list with the dock open.
+  private func step(_ offset: Int) {
+    let ids = listOrder()
+    guard let open = model.inspectedAccountID, let index = ids.firstIndex(of: open),
+      ids.indices.contains(index + offset) else { return }
+    inspect(ids[index + offset])
+  }
+
+  /// A selection made elsewhere (an added or a checked account) shows its details. Switching the account
+  /// in use, a deletion, and the restored selection move the selection too, and leave the dock alone.
+  private func followSelection(from old: UUID?, to id: UUID?) {
+    let restored = restoredID, switched = switchedID
+    restoredID = nil
+    switchedID = nil
+    guard let old, let id, id != restored, id != switched, id != model.inspectedAccountID,
+      let accounts = model.status?.accounts, accounts.contains(where: { $0.id == old }),
+      accounts.contains(where: { $0.id == id }) else { return }
+    model.inspectedAccountID = id
   }
 
   @ViewBuilder
@@ -230,7 +268,7 @@ private struct EmptyAccountView: View {
   }
 }
 
-private struct AccountDetail: View {
+struct AccountDetail: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
   let tab: AccountTab
@@ -583,25 +621,15 @@ struct AccountMoreMenu: View {
   }
 }
 
-/// Delete confirmation shared by the Overview and the Accounts page. The message names the
-/// replacement default when the deleted account is one.
+/// All account deletion entry points use the same confirmation and delay.
 struct AccountDeletionAlert: ViewModifier {
   @ObservedObject var model: AccountViewModel
   @Binding var pending: AccountRecord?
 
   func body(content: Content) -> some View {
     content.sheet(item: $pending) { account in
-      AIMAppSheet(
-        icon: .provider(account.identity.providerID), title: "Delete \(account.identity.accountLabel)?",
-        subtitle: account.identity.providerID.guiName, actionTitle: "Delete account", tone: .danger,
-        action: {
-          pending = nil
-          Task { await model.deleteAccount(account.id) }
-        },
-        cancel: { pending = nil }
-      ) {
-        AIMSheetMessage(text: Self.message(for: account, model: model))
-      }
+      AccountDeletionConfirmation(model: model, account: account, pending: $pending)
+        .id(account.id)
     }
   }
 
@@ -609,7 +637,7 @@ struct AccountDeletionAlert: ViewModifier {
     let removal = "Remove this account's saved sign-in from Switch. Conversations, settings, and usage stats stay."
     if model.status?.isDefault(account) == true,
        let replacement = model.deletionReplacement(for: account.id) {
-      return "\(removal) \(replacement.identity.accountLabel) will become the default for new \(account.identity.providerID.guiName) sessions."
+      return "\(removal) \(replacement.identity.loginLabel) will become the default for new \(account.identity.providerID.guiName) sessions."
     }
     return removal
   }

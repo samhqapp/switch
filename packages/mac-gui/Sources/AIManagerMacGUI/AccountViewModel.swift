@@ -150,6 +150,8 @@ final class AccountViewModel: ObservableObject {
     let paths: ManagerPaths
     /// Maintenance: the chosen source, backup sets, schedule, and recent snapshots.
     lazy var maintenance = MaintenanceStore(model: self)
+    /// The refresh the user started: usage and the chat file index.
+    lazy var manualRefresh = ManualRefreshStore(paths: paths, hasManager: manager != nil)
     let manager: AccountManager?
     var usageCache: CodexUsageStatisticsCache?
     let usageDatabaseURL: URL?
@@ -203,6 +205,8 @@ final class AccountViewModel: ObservableObject {
 
     /// The account whose Rename dialog is open.
     @Published var renamingAccountID: UUID?
+    /// The account whose details the Accounts page shows in its dock. Nil keeps the dock closed.
+    @Published var inspectedAccountID: UUID?
     /// The Compare Resets sheet is open.
     @Published var comparingResets = false
 

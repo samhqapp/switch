@@ -3,6 +3,21 @@ import AIManagerCore
 @testable import AIManagerMacGUI
 
 final class OverviewProgressTests: XCTestCase {
+    func testResetAxisPreservesTodaysDetailAcrossLongWindows() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func hours(_ n: Double) -> Date { now.addingTimeInterval(n * 3600) }
+        for end in [hours(1), hours(48), hours(24 * 30)] {
+            let axis = OverviewResetAxis(now: now, end: end)
+            XCTAssertEqual(axis.position(hours(-1), now: now), 0)
+            XCTAssertEqual(axis.position(hours(12), now: now), 0.25)
+            XCTAssertEqual(axis.position(hours(24), now: now), 0.5)
+            XCTAssertEqual(axis.position(hours(Double(axis.days + 1) * 12), now: now), 0.75)
+            XCTAssertEqual(axis.position(hours(Double(axis.days) * 24), now: now), 1)
+            XCTAssertGreaterThanOrEqual(hours(Double(axis.days) * 24), end)
+            XCTAssertEqual(axis.labels.count, 5)
+        }
+    }
+
     func testReopenReadsOnlyPrivateCurrentCompactSnapshots() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

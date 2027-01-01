@@ -80,12 +80,12 @@ struct SavedChatsCard: View {
   private var reads: Bool { open && !preparingPage && model.isMainWindowOpen }
 
   var body: some View {
-    AIMCard(bottomInset: 0) {
-      VStack(spacing: 0) {
-        header
-        if open { content.transition(.opacity) }
-      }
+    VStack(spacing: 0) {
+      header
+      if open { content.transition(.opacity) }
     }
+    // No card: the line sits on the open page, and its text starts where the account list's does.
+    .padding(.horizontal, OverviewOpen.innerInset - AIMTheme.cardInset)
     .task(id: reads) {
       if reads { await load() }
     }

@@ -70,6 +70,7 @@ enum AppSearch {
 
   @MainActor static func open(_ account: AccountRecord, in model: AccountViewModel) {
     model.selectedAccountID = account.id
+    model.inspectedAccountID = account.id
     open(.accounts)
   }
 
