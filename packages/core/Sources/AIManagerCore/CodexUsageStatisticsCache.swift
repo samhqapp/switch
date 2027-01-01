@@ -344,6 +344,7 @@ public actor CodexUsageStatisticsCache {
                         """)
                 } }
                 try Self.installDaySummaries(database)
+                try Self.installUsageProjects(database)
             }
             // Seed the ledger once from already retained quota samples. No source transcript
             // or authentication content is copied into the durable activity database.
@@ -659,10 +660,10 @@ public actor CodexUsageStatisticsCache {
         guard Self.validDay(day), let activityDatabaseURL else { return [] }
         return try Self.withDatabase(at: activityDatabaseURL) { database in
             let statement = try Self.prepare(database, """
-                SELECT t.project, SUM(d.total), MIN(t.complete)
-                FROM token_usage d JOIN activity_threads t ON t.thread_id=d.session
+                SELECT d.resolved_project, SUM(d.total), MIN(t.complete)
+                FROM usage_with_projects d JOIN activity_threads t ON t.thread_id=d.session
                 WHERE d.provider='codex' AND d.lane='native' AND d.quarter=-1 AND d.day=?1
-                GROUP BY t.project ORDER BY SUM(d.total) DESC
+                GROUP BY d.resolved_project ORDER BY SUM(d.total) DESC
                 """)
             defer { sqlite3_finalize(statement) }
             Self.bind(day, to: statement, at: 1)
@@ -738,10 +739,10 @@ public actor CodexUsageStatisticsCache {
             let q = try Self.prepare(
                 db,
                 """
-                SELECT day,project,model,SUM(total),SUM(input+COALESCE(cache_read,0)+COALESCE(cache_write,0)),
+                SELECT day,resolved_project,model,SUM(total),SUM(input+COALESCE(cache_read,0)+COALESCE(cache_write,0)),
                        SUM(cache_read),SUM(output),SUM(billed_input),SUM(billed_cached),SUM(billed_output)
-                FROM token_usage WHERE provider='codex' AND lane='native' AND quarter=-1 AND day BETWEEN ? AND ?
-                GROUP BY day,project,model ORDER BY day,project,model
+                FROM usage_with_projects WHERE provider='codex' AND lane='native' AND quarter=-1 AND day BETWEEN ? AND ?
+                GROUP BY day,resolved_project,model ORDER BY day,resolved_project,model
                 """)
             defer { sqlite3_finalize(q) }
             Self.bind(startDay, to: q, at: 1)
@@ -766,10 +767,10 @@ public actor CodexUsageStatisticsCache {
             let q = try Self.prepare(
                 db,
                 """
-                SELECT quarter,project,model,SUM(total),SUM(input+COALESCE(cache_read,0)+COALESCE(cache_write,0)),
+                SELECT quarter,resolved_project,model,SUM(total),SUM(input+COALESCE(cache_read,0)+COALESCE(cache_write,0)),
                        SUM(cache_read),SUM(output),SUM(billed_input),SUM(billed_cached),SUM(billed_output)
-                FROM token_usage WHERE provider='codex' AND lane='native' AND quarter>=0 AND quarter BETWEEN ? AND ?
-                GROUP BY quarter,project,model ORDER BY quarter,project,model
+                FROM usage_with_projects WHERE provider='codex' AND lane='native' AND quarter>=0 AND quarter BETWEEN ? AND ?
+                GROUP BY quarter,resolved_project,model ORDER BY quarter,resolved_project,model
                 """)
             defer { sqlite3_finalize(q) }
             sqlite3_bind_int64(q, 1, first)

@@ -8,6 +8,8 @@ struct StoredTokenUsage {
     let session: String?
     let start: Date?
     let billed: (input: Double, cached: Double, output: Double)?
+    // Keep the original key (including the empty string) for legacy aggregate subtraction.
+    var sourceProject: String? = nil
 
     var shared: Bool { point.accountID.map(UsageHistory.isShared) ?? false }
     var local: Bool { lane == "native" || lane == "legacy" }
@@ -49,10 +51,11 @@ extension CodexUsageStatisticsCache {
         let q = try prepare(
             db,
             """
-            SELECT u.provider,u.account,u.day,u.model,u.project,u.input,u.output,u.cache_read,u.cache_write,
+            SELECT u.provider,u.account,u.day,u.model,u.resolved_project,u.input,u.output,u.cache_read,u.cache_write,
                    u.total,u.cost,u.coverage,u.lane,u.quarter,u.session,u.started,u.billed_input,u.billed_cached,
-                   u.billed_output,t.first_event,u.reported_input
-            FROM token_usage u LEFT JOIN activity_threads t ON u.provider='codex' AND u.session=t.thread_id
+                   u.billed_output,t.first_event,u.reported_input,
+                   CASE WHEN u.project!=u.resolved_project THEN u.project END
+            FROM usage_with_projects u LEFT JOIN activity_threads t ON u.provider='codex' AND u.session=t.thread_id
             WHERE u.day BETWEEN ?1 AND ?2 AND \(grain) \(sessions)
               AND (u.provider NOT IN ('grok-build','pi','antigravity-cli') OR u.event='' OR NOT EXISTS(
                   SELECT 1 FROM token_usage d WHERE d.provider=u.provider AND d.event=u.event AND d.event!='' AND d.lane=u.lane
@@ -89,7 +92,7 @@ extension CodexUsageStatisticsCache {
             rows.append(
                 .init(
                     point: point, lane: text(q, column: 12)!, quarter: quarter >= 0 ? quarter : nil,
-                    session: optionalText(q, 14), start: began, billed: billed))
+                    session: optionalText(q, 14), start: began, billed: billed, sourceProject: text(q, column: 21)))
         }
         return rows
     }
@@ -107,12 +110,14 @@ extension UsageHistory {
         let model: String?
         let project: String?
 
-        init(_ p: UsageHistoryPoint) {
+        init(_ row: StoredTokenUsage) {
+            let p = row.point
             // Droid's migrated totals combine all sessions in a project. Assigning a
             // session to a known organization must still offset that shared total.
             account = p.service == "droid" ? nil : p.accountID
             model = p.model
-            project = p.project
+            let original = row.sourceProject ?? p.project
+            project = original == "" ? nil : original
         }
     }
 
@@ -128,7 +133,7 @@ extension UsageHistory {
             let apiModels = Set(
                 members.filter { $0.lane == "api" && $0.point.model != nil }.compactMap { $0.point.accountID })
             let native = members.filter { $0.lane == "native" }
-            let nativeTotals = Dictionary(grouping: native) { Detail($0.point) }.mapValues { matches in
+            let nativeTotals = Dictionary(grouping: native) { Detail($0) }.mapValues { matches in
                 (
                     all: matches.reduce(Int64(0)) { $0 + $1.point.tokens },
                     priced: matches.reduce(Int64(0)) { $0 + ($1.point.costUSD != nil ? $1.point.tokens : 0) },
@@ -145,7 +150,7 @@ extension UsageHistory {
                 let local = row.local
                 if row.lane == "chart" && api.contains(account) { continue }
                 if row.lane == "cost" && costAccounts.contains(account) { continue }
-                if row.lane == "legacy", let observed = nativeTotals[Detail(row.point)] {
+                if row.lane == "legacy", let observed = nativeTotals[Detail(row)] {
                     // The old store aggregated whole projects and cannot tell which archived file
                     // contributed. Preserve its uncovered balance while live files enrich the split.
                     let old = row.point.tokens

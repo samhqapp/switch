@@ -3,6 +3,15 @@ import Foundation
 import SwitchAppModel
 
 struct StatsCommand {
+    enum Period: String, Encodable {
+        case today, week, month, year, all
+
+        func start(through end: Date, format: ISO8601DateFormatter) -> String {
+            guard let span = UsagePeriod(rawValue: rawValue) else { return "1970-01-01" }
+            return format.string(from: end.addingTimeInterval(-86_400 * Double(span.days - 1)))
+        }
+    }
+
     struct Report: Encodable {
         struct Coverage: Encodable {
             let from: String
@@ -11,7 +20,7 @@ struct StatsCommand {
             let timeZone = "UTC"
         }
 
-        let period: UsagePeriod
+        let period: Period
         let coverage: Coverage
         let scanCompletedAt: Date?
         let stale: Bool
@@ -27,7 +36,7 @@ struct StatsCommand {
     }
 
     let paths: ManagerPaths
-    let period: UsagePeriod
+    let period: Period
     let provider: String?
     let indexed: Bool
     let live: Bool
@@ -56,8 +65,8 @@ struct StatsCommand {
         guard let age = Int(options["--max-age"] ?? "300"), age >= 0 else {
             throw CLIError.exit(2, "--max-age must be a nonnegative integer in seconds.")
         }
-        guard let period = UsagePeriod(rawValue: options["--period"] ?? "week") else {
-            throw CLIError.exit(2, "Period must be today, week, month, or year.")
+        guard let period = Period(rawValue: options["--period"] ?? "week") else {
+            throw CLIError.exit(2, "Period must be today, week, month, year, or all.")
         }
         paths = input.paths
         self.period = period
@@ -67,11 +76,32 @@ struct StatsCommand {
         maxAge = age
     }
 
-    func report() async throws -> Report {
-        // AccountManager sets up provider stores. Keep even its initializer off the indexed path.
-        let ledger = try CodexUsageStatisticsCache(
+    static func importAnalysis(_ input: CommandLineInput) async throws {
+        guard input.values.count == (input.json ? 3 : 2), input.values.first == "import",
+              !input.values[1].isEmpty, !input.values[1].hasPrefix("-"),
+              !input.json || input.values.last == "--json" else {
+            throw CLIError.exit(2, "Run switch stats import <usage_analysis.sqlite> [--json].")
+        }
+        let result = try await ledger(at: input.paths).importUsageAnalysis(
+            from: URL(fileURLWithPath: input.values[1]), home: input.paths.userHome)
+        if input.json {
+            print(String(decoding: try JSONEncoder().encode(result), as: UTF8.self))
+        } else {
+            print("Matched \\(result.projectMappings) project mappings. Added \\(result.zcodeRequests) ZCode requests "
+                + "and \\(result.continueEvents) Continue events. Skipped \\(result.duplicates) duplicates "
+                + "and \\(result.skipped) invalid or empty events.")
+        }
+    }
+
+    // AccountManager sets up provider stores. Neither indexed reads nor imports need them.
+    private static func ledger(at paths: ManagerPaths) throws -> CodexUsageStatisticsCache {
+        try CodexUsageStatisticsCache(
             databaseURL: paths.applicationSupport.appending(path: "cache/account-usage.sqlite"),
             activityDatabaseURL: paths.applicationSupport.appending(path: "activity/daily.sqlite"))
+    }
+
+    func report() async throws -> Report {
+        let ledger = try Self.ledger(at: paths)
         return try await report(ledger: ledger) {
             let manager = try AccountManager(paths: paths)
             let sources = UsageHistorySourceList.make(
@@ -98,7 +128,7 @@ struct StatsCommand {
         let format = ISO8601DateFormatter()
         format.formatOptions = [.withFullDate]
         format.timeZone = TimeZone(secondsFromGMT: 0)
-        let from = format.string(from: end.addingTimeInterval(-86_400 * Double(period.days - 1)))
+        let from = period.start(through: end, format: format)
         let through = format.string(from: end)
         let records = try await ledger.usageRecords(from: from, through: through, provider: provider)
         return Report(period: period, coverage: .init(from: from, through: through, provider: provider),

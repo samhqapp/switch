@@ -21,6 +21,15 @@ final class StatsCommandTests: XCTestCase {
                   activityDatabaseURL: root.appending(path: "activity/daily.sqlite"))
     }
 
+    func testAllIncludesOlderYearsWithoutScanning() async throws {
+        let cache = try ledger()
+        let result = try await command(["--json", "--period", "all", "--indexed"])
+            .report(ledger: cache, now: { self.midnight }) { XCTFail("Unexpected scan") }
+        XCTAssertEqual(result.coverage.from, "1970-01-01")
+        XCTAssertEqual(result.coverage.through, "2025-01-01")
+        XCTAssertEqual(result.period, .all)
+    }
+
     func testInvalidOptions() {
         XCTAssertThrowsError(try command([]))
         for args in [["--indexed", "--live"], ["--live", "--max-age", "1"], ["--indexed", "--max-age", "1"],
