@@ -108,7 +108,9 @@ extension UsageHistory {
         let project: String?
 
         init(_ p: UsageHistoryPoint) {
-            account = p.accountID
+            // Droid's migrated totals combine all sessions in a project. Assigning a
+            // session to a known organization must still offset that shared total.
+            account = p.service == "droid" ? nil : p.accountID
             model = p.model
             project = p.project
         }

@@ -145,6 +145,10 @@ struct AIManagerCLI {
                 FileHandle.standardOutput.write(try JSONEncoder().encode(failures))
                 return
             }
+            if command.command == "stats" {
+                print(try await StatsCommand(command).report().json())
+                return
+            }
             let log = EventLog.shared(directory: command.paths.applicationSupport.appending(path: "logs", directoryHint: .isDirectory))
             if command.command == "logs" {
                 print(try logs(command, log: log))
@@ -1357,6 +1361,9 @@ struct AIManagerCLI {
       switch providers [--json]
       switch history [--json] [--period today|week|month|year] [--group account|model|project]
                                                             Token and cost history behind the Overview
+      switch stats --json [--indexed | --live | --max-age SECONDS] [--period today|week|month|year] [--provider id]
+                                                            UTC usage records (default week). Refresh after 300 seconds.
+                                                            --indexed skips scans. --live always scans.
       switch guard --provider <id> [--account <uuid>] --min-remaining <0-100> [--window <id>] [--json] [--fail-open]
                                                             Exit 0 allow, 1 block, 64 bad arguments, 69 unknown
       switch refresh [--yes] [--json]
@@ -2210,7 +2217,7 @@ struct CommandLineInput {
         // Logs validates every argument itself, including global flags and the separator.
         let ownArguments = arguments.first == "logs" ? ["logs"] : Array(arguments.prefix(while: { $0 != "--" }))
         command = ownArguments.first ?? "interactive"
-        values = Array((command == "logs" ? arguments : ownArguments).dropFirst())
+        values = Array((command == "logs" || command == "stats" ? arguments : ownArguments).dropFirst())
         json = ownArguments.contains("--json")
         confirmed = ownArguments.contains("--yes")
         let modeValue = Self.option("--mode", in: ownArguments)

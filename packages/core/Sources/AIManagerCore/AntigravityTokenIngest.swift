@@ -24,13 +24,8 @@ public enum AntigravityTokenIngest {
     }
 
     static func calls(in database: URL) throws -> [Call] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            throw CocoaError(.fileReadUnknown)
-        }
+        let db = try UsageDatabase.open(database)
         defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 2_000)
 
         var models: [UInt64: String] = [:]
         try? blobs(db, "SELECT data FROM gen_metadata") { data in
