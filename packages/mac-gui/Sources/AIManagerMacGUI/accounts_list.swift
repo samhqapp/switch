@@ -187,6 +187,10 @@ struct AccountRowAction: View {
 
 enum AccountsListLayout {
   static let inset: CGFloat = 12
+  /// Room for the grip before the tool icon. Rows reach this far into the page margin, so the icon
+  /// and the text stay on the page's text line.
+  static let gripRoom: CGFloat = 8
+  static let leadingInset = inset + gripRoom
   static let gap: CGFloat = 12
   static let tool: CGFloat = 116
   static let limits: [CGFloat] = [134, 134, 126]
@@ -280,6 +284,7 @@ struct AccountsList: View {
     .onChange(of: serviceReorder.order) { _, order in serviceOrder = order }
     // Keyboard focus follows the dock while the arrow keys walk the list.
     .onChange(of: openID) { _, id in if focusedRow != nil, let id { focusedRow = id } }
+    .padding(.leading, -AccountsListLayout.gripRoom)
   }
 
   private func section(
@@ -363,7 +368,7 @@ private struct AccountsToolLabel: View {
         canReorder: canReorder, reorder: reorder)
     }
     .modifier(ServiceHeaderDrag(provider: provider, providers: providers, enabled: canReorder))
-    .padding(.leading, AccountsListLayout.inset)
+    .padding(.leading, AccountsListLayout.leadingInset)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(provider.guiName)
     .accessibilityIdentifier("service-header-\(provider.rawValue)")
@@ -402,7 +407,7 @@ private struct AccountsListRow: View {
       Group {
         if let missing {
           HStack(spacing: 5) {
-            Text(missing.text).aimText(.body).foregroundStyle(.secondary).lineLimit(1)
+            Text(missing.text).aimText(.body).foregroundStyle(AIMTheme.secondaryInk).lineLimit(1)
               .help(missing.help ?? missing.detail)
             if let help = missing.help { HelpMark(text: help) }
           }
@@ -424,16 +429,17 @@ private struct AccountsListRow: View {
         .frame(height: Layout.textLine)
     }
     .padding(.top, Layout.top)
-    .padding(.horizontal, Layout.inset)
+    .padding(.leading, Layout.leadingInset)
+    .padding(.trailing, Layout.inset)
     .frame(height: AIMTheme.rowHeight, alignment: .top)
     .background { AccountsListRowFill(id: account.id) }
     .aimKeyboardTint(focusedRow.wrappedValue == account.id, radius: Layout.radius)
     // Inside the row's tap area: a drag from the grip moves the account, a plain click on it opens the row.
     .overlay(alignment: .leading) {
-      if canMove { AccountRowGrip(account: account, name: name, leading: -3) }
+      if canMove { AccountRowGrip(account: account, name: name, leading: -1) }
     }
     .overlay {
-      if canMove { AccountRowInsertion(id: account.id, leading: Layout.inset, trailing: Layout.inset) }
+      if canMove { AccountRowInsertion(id: account.id, leading: Layout.leadingInset, trailing: Layout.inset) }
     }
     #if AI_MANAGER_PREVIEW
     .background {
@@ -530,14 +536,14 @@ private struct AccountsListRow: View {
           .fontWeight(inUse || limit.isLow ? .semibold : .medium)
           .monospacedDigit().fixedSize().aimRolling(percent)
           .frame(minWidth: 34, alignment: .leading)
-        Text(limit.word).aimText(.body).foregroundStyle(.secondary).lineLimit(1)
+        Text(limit.word).aimText(.body).foregroundStyle(AIMTheme.secondaryInk).lineLimit(1)
         Spacer(minLength: 0)
         if let time = limit.shortReset(now: now) {
           HStack(spacing: 3) {
             Image(systemName: "arrow.counterclockwise").aimFont(.caption).imageScale(.small)
             Text(time).aimText(.body).monospacedDigit()
           }
-          .foregroundStyle(.secondary)
+          .foregroundStyle(AIMTheme.secondaryInk)
           .fixedSize()
         }
       }

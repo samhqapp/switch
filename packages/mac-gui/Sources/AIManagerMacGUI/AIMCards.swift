@@ -67,13 +67,22 @@ extension AIMTheme {
   /// The light grey content background (dark grey in Dark Mode).
   /// A system catalog color (underPageBackgroundColor) resolves by window context: in the installed
   /// app's window it drew a mid grey, and again under the page header a darker top band. The light
-  /// page is one opaque #F6F6F6. The dark cards use underPageBackgroundColor over the dark window background.
+  /// page is one opaque #F6F6F6, and the dark page, cards and sidebar are opaque near-blacks.
+  static let darkPageColor = NSColor(hex: 0x1A1A1C)
   static let pageColor = dynamicColor(
-    light: NSColor(srgbRed: 246 / 255, green: 246 / 255, blue: 246 / 255, alpha: 1), dark: .windowBackgroundColor)
+    light: NSColor(srgbRed: 246 / 255, green: 246 / 255, blue: 246 / 255, alpha: 1), dark: darkPageColor)
   static let page = Color(nsColor: pageColor)
+  /// A main sheet: the system window color in light, the page's own color in dark.
+  static let sheetColor = dynamicColor(light: .windowBackgroundColor, dark: darkPageColor)
+  /// Drawn over the sidebar material: nothing in light, a solid color darker than the page in dark.
+  static let sidebarCover = dynamic(light: .clear, dark: NSColor(hex: 0x131315))
+  /// Secondary text: the system color in light, stronger than it in dark.
+  static let secondaryInk = dynamic(light: .secondaryLabelColor, dark: NSColor(white: 1, alpha: 0.72))
+  /// The date labels under a chart: the system tertiary color in light, readable in dark.
+  static let axisInk = dynamic(light: .tertiaryLabelColor, dark: NSColor(white: 1, alpha: 0.62))
   static let linkColor = Color(nsColor: .linkColor)
   /// White cards in light; a little lighter than the page in dark.
-  static let cardColor = dynamicColor(light: .white, dark: .underPageBackgroundColor)
+  static let cardColor = dynamicColor(light: .white, dark: NSColor(hex: 0x232326))
   static let card = Color(nsColor: cardColor)
   /// One device pixel (see `aimPixel`). Dark is half the alpha of light: it keeps the look of the old half-point stroke.
   static let cardBorder = dynamic(light: NSColor(white: 0, alpha: 0.10), dark: NSColor(white: 1, alpha: 0.05))

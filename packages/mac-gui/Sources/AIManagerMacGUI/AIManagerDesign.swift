@@ -111,11 +111,14 @@ private struct AIMTextModifier: ViewModifier {
   let role: AIMTextRole
   let monospaced: Bool
   let tint: Color?
+  @Environment(\.colorScheme) private var scheme
 
   func body(content: Content) -> some View {
     if role == .secondary {
       content.font(monospaced ? role.font.monospaced() : role.font)
-        .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+        .foregroundStyle(
+          tint.map(AnyShapeStyle.init)
+            ?? (scheme == .dark ? AnyShapeStyle(AIMTheme.secondaryInk) : AnyShapeStyle(.secondary)))
     } else if role == .help {
       content.font(role.font).foregroundStyle(tint ?? AIMTextRole.helpInk)
     } else {

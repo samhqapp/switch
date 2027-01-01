@@ -91,6 +91,15 @@ final class StorageHistoryTests: XCTestCase {
     XCTAssertEqual(store.days, [])
   }
 
+  func testIllustrationStartsAtZeroAndOnlyReportsTheCurrentSize() {
+    let layout = StorageChartLayout(days: [], now: StorageDay(day: "", bytes: ["codex": 3, "claude": 1]))
+    XCTAssertNil(layout.spot(x: 0, height: 0))
+    XCTAssertEqual(layout.edges(of: .claude).last?.top, 1)
+    XCTAssertEqual(layout.spot(x: 1, height: 0.75)?.tool, .claude)
+    XCTAssertNil(layout.spot(x: 1, height: 0.75)?.day)
+    XCTAssertNil(layout.spot(x: 0.05, height: 0.5))
+  }
+
   func testChartShowsThePresentUntilTheSecondDay() {
     let now = StorageDay(day: "", bytes: ["codex": 30, "claude": 10])
     let first = StorageDay(day: "2026-01-01", bytes: ["codex": 99])

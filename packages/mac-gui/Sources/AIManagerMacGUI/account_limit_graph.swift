@@ -129,41 +129,51 @@ struct AccountLimitGraph: View {
   let limit: AccountLimit
   let now: Date
 
-  @State private var samples: [AccountLimitSample]?
+  @State private var plot: LimitPlot?
+  @State private var loadedSeries: String?
 
   private struct RefreshKey: Equatable {
     let id: UUID
     let hasCache: Bool
     let checkedAt: Date?
-    let windows: [UsageWindow]
+    let window: UsageWindow
+    let minute: Int
+    let fetchedAt: Date?
   }
 
   private var refreshKey: RefreshKey {
     RefreshKey(
       id: account.id, hasCache: model.usageCache != nil, checkedAt: model.providerUsage[account.id]?.checkedAt,
-      windows: AccountUsageSummary.windows(for: account, model: model))
+      window: limit.window, minute: Int(now.timeIntervalSince1970 / 60),
+      fetchedAt: model.providerUsage[account.id]?.codexSnapshot?.fetchedAt)
   }
 
   var body: some View {
-    let minutes = AccountLimitHistory.duration(limit.window)
-    let plot = LimitPlot(readings: readings(minutes: minutes), minutes: minutes, now: now)
+    let series = AccountLimitHistory.seriesID(limit.window)
+    let ready = loadedSeries == series
     LimitPlotView(
-      plot: plot, isLoading: samples == nil, limit: limit, now: now,
+      plot: ready ? plot : nil, isLoading: !ready, limit: limit, now: now,
       color: UsageBarColor.color(usedPercent: 0, providerID: account.identity.providerID) ?? UsageBarColor.neutral)
       .task(id: refreshKey) {
-        let loaded = await AccountLimitHistory.load(accountID: account.id, cache: model.usageCache)
-        if !Task.isCancelled { samples = loaded }
+        let next = await Self.prepare(account.id, cache: model.usageCache, window: limit.window, now: now)
+        guard !Task.isCancelled else { return }
+        plot = next
+        loadedSeries = series
       }
   }
 
   /// Only the chosen limit: its own series, never another model's or another window length.
-  private func readings(minutes: Int) -> [LimitPlot.Reading] {
-    let series = AccountLimitHistory.seriesID(limit.window)
-    return (samples ?? []).filter {
-      $0.seriesID == series && AccountLimitHistory.duration($0.window) == minutes
-    }.map {
-      LimitPlot.Reading(date: $0.date, left: min(max($0.remaining, 0), 100), reset: $0.window.resetsAt)
+  nonisolated private static func prepare(
+    _ id: UUID, cache: CodexUsageStatisticsCache?, window: UsageWindow, now: Date
+  ) async -> LimitPlot? {
+    let samples = await AccountLimitHistory.load(accountID: id, cache: cache)
+    guard !Task.isCancelled else { return nil }
+    let series = AccountLimitHistory.seriesID(window)
+    let readings = samples.compactMap { sample -> LimitPlot.Reading? in
+      guard sample.seriesID == series else { return nil }
+      return LimitPlot.Reading(date: sample.date, left: sample.remaining, reset: sample.window.resetsAt)
     }
+    return LimitPlot(readings: readings, minutes: AccountLimitHistory.duration(window), now: now)
   }
 }
 

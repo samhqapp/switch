@@ -21,6 +21,7 @@ struct MaintenancePage: View {
   @State private var readsRunning = 0
   /// Tools picked while the cleanup sheet was open: only these are read again when it closes.
   @State private var touched: Set<String> = []
+  @State private var filesChanged = false
   @State private var hovered: String?
   @State private var free: Int64?
 
@@ -153,10 +154,14 @@ struct MaintenancePage: View {
       StorageSheetPanel(
         title: kind.rawValue, scrollName: nil, close: close
       ) {
-        // Names the tool this sheet acts on, and still reaches the others and "All tools".
-        if Self.showsSourcePicker(.cleanup) { MaintenanceSourcePicker(store: store) }
+        if Self.showsSourcePicker(.cleanup), touched.contains(MaintenanceStore.allSourcesID) {
+          MaintenanceSourcePicker(store: store)
+        }
       } content: {
-        CleanupPage(model: model, store: store)
+        CleanupPage(model: model, store: store, changed: {
+          if shown == .cleanup { filesChanged = true }
+          else { Task { await read(store.cleanupSources) } }
+        })
           #if AI_MANAGER_PREVIEW
           .onAppear { Self.fileBrowserVisible = true }
           .onDisappear { Self.fileBrowserVisible = false }
@@ -182,6 +187,7 @@ struct MaintenancePage: View {
   /// `id` is a tool, or `MaintenanceStore.allSourcesID` for every tool at once.
   private func openTool(_ id: String) {
     touched = [id]
+    filesChanged = false
     store.sourceID = id
     opened = .cleanup
   }
@@ -218,6 +224,8 @@ struct MaintenancePage: View {
   private func readTouched() {
     let ids = touched
     touched = []
+    guard filesChanged else { return }
+    filesChanged = false
     let all = ids.contains(MaintenanceStore.allSourcesID)
     let sources = store.cleanupSources.filter { all || ids.contains($0.id) }
     Task { await read(sources) }

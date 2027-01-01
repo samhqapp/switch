@@ -1011,6 +1011,7 @@ struct AIMSidebar: View {
       ZStack {
         AIMTheme.page
         AIMVisualEffect(material: .sidebar)
+        AIMTheme.sidebarCover
       }
     }
     .overlay(alignment: .trailing) {
@@ -1057,7 +1058,7 @@ struct AIMSidebar: View {
     return Button { select(page) } label: {
       HStack(spacing: 10) {
         Image(systemName: page.icon.symbol).aimFont(.body)
-          .foregroundStyle(selected ? AnyShapeStyle(AIMTheme.passiveIcon) : AnyShapeStyle(.secondary))
+          .foregroundStyle(selected ? AnyShapeStyle(AIMTheme.passiveIcon) : AnyShapeStyle(AIMTheme.secondaryInk))
           .frame(width: 20)
         Text(page.title).aimText(.body)
         Spacer(minLength: 0)
@@ -1084,7 +1085,7 @@ private struct AIMSidebarRowFace: View {
   @Environment(\.isFocused) private var focused
   @State private var hovering = false
 
-  private static let card = AIMTheme.dynamic(light: .white, dark: NSColor(hex: 0x3A3A3D))
+  private static let card = AIMTheme.dynamic(light: .white, dark: NSColor(hex: 0x2C2C2F))
   private static let cardEdge = AIMTheme.dynamic(
     light: NSColor(white: 0, alpha: 0.07), dark: NSColor(white: 1, alpha: 0.09))
 
