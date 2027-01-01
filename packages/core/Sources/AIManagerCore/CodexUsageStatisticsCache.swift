@@ -219,7 +219,7 @@ public actor CodexUsageStatisticsCache {
     var historyRowsRead = 0
     var summaryDaysRebuilt = 0
     var backfillPasses = 0
-    private let databaseURL: URL
+    let databaseURL: URL
     let activityDatabaseURL: URL?
     private let policy: CodexUsageStatisticsCachePolicy
     private let now: @Sendable () -> Date
@@ -261,6 +261,7 @@ public actor CodexUsageStatisticsCache {
             try Self.configure(database)
             try Self.checkIntegrity(database)
             try Self.migrate(database)
+            try Self.installLimitHistory(database)
         }
         try Self.secureDatabaseFiles(databaseURL)
         if let activityDatabaseURL {
@@ -528,6 +529,8 @@ public actor CodexUsageStatisticsCache {
                 guard sqlite3_step(insert) == SQLITE_DONE else {
                     throw Self.databaseError(database, "Could not save usage snapshot")
                 }
+                try Self.saveLimits(database, id: accountID.uuidString.lowercased(), at: snapshot.fetchedAt,
+                                    windows: snapshot.rateLimits?.historyWindows ?? [])
                 try Self.prune(database, accountID: accountID, policy: policy, now: recordedAt)
             }
         }
@@ -565,7 +568,7 @@ public actor CodexUsageStatisticsCache {
     public func purge(accountID: UUID) throws {
         try Self.withDatabase(at: databaseURL) { database in
             try Self.transaction(database) {
-                for table in ["usage_samples", "usage_accounts"] {
+                for table in ["usage_samples", "usage_accounts", "limit_history"] {
                     let statement = try Self.prepare(database, "DELETE FROM \(table) WHERE account_id = ?1")
                     defer { sqlite3_finalize(statement) }
                     Self.bind(accountID.uuidString.lowercased(), to: statement, at: 1)
@@ -582,6 +585,7 @@ public actor CodexUsageStatisticsCache {
             try Self.transaction(database) {
                 try Self.execute(database, "DELETE FROM usage_samples")
                 try Self.execute(database, "DELETE FROM usage_accounts")
+                try Self.execute(database, "DELETE FROM limit_history")
             }
         }
     }
@@ -1300,7 +1304,7 @@ public actor CodexUsageStatisticsCache {
             ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, column))
     }
 
-    private static func decodeSnapshot(
+    static func decodeSnapshot(
         _ statement: OpaquePointer,
         column: Int32,
         decoder: JSONDecoder

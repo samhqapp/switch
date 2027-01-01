@@ -21,6 +21,42 @@ final class CodexUsageStatisticsCacheTests: XCTestCase {
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
+    func testQuotaHistoryImportsThenSurvivesRefreshPruning() async throws {
+        let id = UUID(), start = Date()
+        let cache = try CodexUsageStatisticsCache(databaseURL: database, now: { start })
+        try await cache.upsertSuccess(accountID: id, snapshot: snapshot(at: start, used: 0))
+        try CodexUsageStatisticsCache.withDatabase(at: database) {
+            try CodexUsageStatisticsCache.execute($0, "DROP TABLE limit_history")
+        }
+        let reopened = try CodexUsageStatisticsCache(databaseURL: database, now: { start })
+        for (index, used) in ([70, 0, 1, 75, 0] + Array(repeating: 10, count: 98)).enumerated() {
+            try await reopened.upsertSuccess(accountID: id, snapshot: snapshot(at: start.addingTimeInterval(Double(index + 1)), used: used))
+        }
+        try await reopened.recordFailure(accountID: id, failure: .timedOut)
+        let samples = try await reopened.limitHistory(accountID: id)
+        XCTAssertEqual(samples.count, 104)
+        XCTAssertEqual(samples.prefix(6).map(\.remaining), [100, 30, 100, 99, 25, 100])
+        let other = UUID()
+        let windows = [UsageWindow(id: "a", title: "Weekly", usedPercent: 12),
+                       UsageWindow(id: "b", title: "Monthly", usedPercent: 140),
+                       UsageWindow(id: "unknown", title: "Session", usedPercent: nil)]
+        for _ in 0..<2 { try await reopened.recordLimits(accountID: other, at: start, windows: windows) }
+        let separate = try await reopened.limitHistory(accountID: other)
+        XCTAssertEqual(separate.map(\.remaining).sorted(), [0, 88])
+        XCTAssertEqual(Set(separate.map(\.seriesID)).count, 2)
+        XCTAssertGreaterThan(AccountLimitHistory.duration(windows[1]), AccountLimitHistory.duration(windows[0]))
+        try await reopened.purge(accountID: id)
+        let cleared = try await reopened.limitHistory(accountID: id)
+        XCTAssertTrue(cleared.isEmpty)
+        try await reopened.recordLimits(accountID: other, at: start.addingTimeInterval(370 * 86400), windows: windows)
+        let aged = try await reopened.limitHistory(accountID: other)
+        XCTAssertEqual(aged.count, 2)
+        try CodexUsageStatisticsCache.withDatabase(at: database) {
+            try CodexUsageStatisticsCache.trimLimitBytes($0, budget: 1)
+            XCTAssertEqual(try CodexUsageStatisticsCache.scalarInt($0, "SELECT bytes FROM limit_storage"), 0)
+        }
+    }
+
     func testStoresLatestHistoryAndFailureAcrossReopen() async throws {
         let accountID = UUID()
         let firstTime = Date(timeIntervalSince1970: 1_800_000_000)

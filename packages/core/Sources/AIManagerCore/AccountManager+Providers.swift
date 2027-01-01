@@ -347,6 +347,9 @@ extension AccountManager {
                                 accountID: account.id.uuidString.lowercased(), chart: $0)
         }
         let points = UsageHistory.retainedChartPoints(charts, fetchedAt: usage.fetchedAt)
+        if usage.windows.contains(where: { $0.usedPercent?.isFinite == true }) {
+            try await usageHistoryCache().recordLimits(accountID: account.id, at: usage.fetchedAt, windows: usage.windows)
+        }
         guard !points.isEmpty || !usage.tokenRows.isEmpty else { return }
         let cache = try usageHistoryCache()
         try await cache.retainUsageAccounts([account])

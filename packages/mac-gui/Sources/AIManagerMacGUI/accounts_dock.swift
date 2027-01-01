@@ -69,13 +69,17 @@ struct AccountsDock: View {
   @State private var reel = AccountsReel()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  static let paneHeight: CGFloat = 290
-  static let radius: CGFloat = 10
+  /// The pane in a short window, and above the full details. Otherwise the graph takes the room up to `tallPane`.
+  static let paneHeight: CGFloat = 300
+  static let tallPane: CGFloat = 420
+  static let radius: CGFloat = 5
   static let fill = AIMTheme.dynamic(light: .white, dark: NSColor(hex: 0x29292B))
 
-  /// The full details leave at least 200 pt for the page header and the list.
+  /// Leaves at least 200 pt for the page header and the list, unless the window is too short for that.
   static func height(expanded: Bool, pageHeight: CGFloat) -> CGFloat {
-    paneHeight + (expanded ? min(max(pageHeight - paneHeight - 200, 160), 420) : 0)
+    expanded
+      ? paneHeight + min(max(pageHeight - paneHeight - 200, 160), 420)
+      : min(max(pageHeight - 200, paneHeight), tallPane)
   }
 
   var body: some View {
@@ -95,7 +99,7 @@ struct AccountsDock: View {
     .onChange(of: isOpen) { _, open in if !open { expanded = false } }
     .allowsHitTesting(isOpen)
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("Account details")
+    .accessibilityLabel(account.map { "Account details, \($0.identity.loginLabel)" } ?? "Account details")
     .accessibilityHidden(!isOpen)
   }
 
@@ -105,9 +109,9 @@ struct AccountsDock: View {
     return ZStack(alignment: .top) {
       VStack(spacing: 0) {
         AccountsDockPane(
-          account: account, model: model, showsUsed: showsUsed, startShares: reel.startShares,
-          expanded: expanded, toggleDetails: { expanded.toggle() }, delete: { delete(account) })
-          .frame(height: Self.paneHeight)
+          account: account, model: model, expanded: expanded, toggleDetails: { expanded.toggle() },
+          delete: { delete(account) })
+          .frame(height: expanded ? Self.paneHeight : height)
         if expanded {
           AccountsDockDetails(account: account, model: model, delete: { delete(account) })
             .frame(height: height - Self.paneHeight)
@@ -124,7 +128,12 @@ struct AccountsDock: View {
     .overlay(alignment: .top) { StorageCloseButton(action: close).accessibilityLabel("Close details") }
     .background(Self.fill)
     .clipShape(shape)
-    .aimBorder(AIMTheme.cardBorder, in: shape)
+    // Only the top edge and its two corners: the sides and the bottom run into the window.
+    .overlay {
+      Color.clear.aimBorder(AIMTheme.cardBorder, in: shape)
+        .mask(alignment: .top) { Rectangle().frame(height: Self.radius) }
+        .allowsHitTesting(false)
+    }
     .background(shape.fill(Self.fill).shadow(color: .black.opacity(0.14), radius: 14, y: -4))
     .animation(reduceMotion ? nil : motion(AccountsDockMotion.open), value: height)
   }
@@ -140,61 +149,26 @@ struct AccountsDock: View {
   }
 }
 
-/// One limit as a ring. It runs from the value the account before it had, as the list's bars do for their own.
-private struct AccountLimitRing: View {
-  let share: Double
-  let color: Color
-  @State private var drawn: Double
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+// MARK: - The pane
 
-  static let size: CGFloat = 52
-  private static let line: CGFloat = 4.5
-
-  init(share: Double, color: Color, from start: Double?) {
-    self.share = share
-    self.color = color
-    _drawn = State(initialValue: AIMMotion.isLive ? start ?? share : share)
-  }
-
-  var body: some View {
-    let circle = Circle().inset(by: 4)
-    ZStack {
-      circle.stroke(AIMTheme.track.opacity(0.5), lineWidth: Self.line)
-      circle.trim(from: 0, to: drawn).stroke(color, lineWidth: Self.line).rotationEffect(.degrees(-90))
-    }
-    .frame(width: Self.size, height: Self.size)
-    .accessibilityHidden(true)
-    .onAppear { settle() }
-    .onChange(of: share) { settle() }
-  }
-
-  private func settle() {
-    guard drawn != share else { return }
-    withAnimation(reduceMotion || !AIMMotion.isLive ? nil : AccountsDockMotion.curve(0.32)) { drawn = share }
-  }
-}
-
-// MARK: - The 290 pt pane
-
+/// The chosen limit over time, then the facts and the actions. The list behind it already names the account.
 private struct AccountsDockPane: View {
   let account: AccountRecord
   @ObservedObject var model: AccountViewModel
-  let showsUsed: Bool
-  let startShares: [Double]
   let expanded: Bool
   let toggleDetails: () -> Void
   let delete: () -> Void
   @Environment(\.aimCopyPath) private var copyPath
   @State private var showsInTray: Bool
+  /// The limit picked in the menu, nil for the default one.
+  @State private var pickedLimit: String?
 
   init(
-    account: AccountRecord, model: AccountViewModel, showsUsed: Bool, startShares: [Double], expanded: Bool,
+    account: AccountRecord, model: AccountViewModel, expanded: Bool,
     toggleDetails: @escaping () -> Void, delete: @escaping () -> Void
   ) {
     self.account = account
     self.model = model
-    self.showsUsed = showsUsed
-    self.startShares = startShares
     self.expanded = expanded
     self.toggleDetails = toggleDetails
     self.delete = delete
@@ -202,8 +176,6 @@ private struct AccountsDockPane: View {
   }
 
   private static let inset: CGFloat = 24
-  private static let limitWidth: CGFloat = 224
-  private static let limitGap: CGFloat = 20
 
   private var providerID: ProviderID { account.identity.providerID }
   private var name: String { account.identity.loginLabel }
@@ -216,15 +188,25 @@ private struct AccountsDockPane: View {
   private static func isInTray(_ id: UUID) -> Bool { !MenuBarServicePreferences.hiddenAccounts().contains(id) }
 
   var body: some View {
-    VStack(spacing: 0) {
-      header.frame(height: 58).padding(.top, 4).padding(.horizontal, Self.inset)
+    let limits = AccountLimit.all(for: account, model: model)
+    let limit = limits.first { $0.id == pickedLimit } ?? Self.mainLimit(limits)
+    return VStack(spacing: 0) {
+      controls(limits, shown: limit).frame(height: 44).padding(.top, 4).padding(.horizontal, Self.inset)
       TimelineView(.periodic(from: .now, by: 60)) { context in
-        VStack(spacing: 10) {
-          limits(now: context.date).frame(height: 62)
-          facts(now: context.date).padding(.horizontal, Self.inset)
+        VStack(spacing: 8) {
+          Group {
+            if let limit {
+              AccountLimitGraph(account: account, model: model, limit: limit, now: context.date)
+            } else {
+              missingLimits
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          facts(now: context.date)
         }
+        .padding(.horizontal, Self.inset)
+        .padding(.bottom, 6)
       }
-      Spacer(minLength: 0)
       actions
         .padding(.horizontal, Self.inset - AccountsDockActionStyle.inset)
         .frame(height: 44)
@@ -233,45 +215,39 @@ private struct AccountsDockPane: View {
     .onDefaultsChange(for: MenuBarChanges.serviceKeys) { showsInTray = Self.isInTray(account.id) }
   }
 
-  /// Who it is on the left, the main action on the right. Both stay clear of the grabber between them.
-  private var header: some View {
+  /// Which limit the graph shows on the left, the main action on the right. Both stay clear of the grabber.
+  private func controls(_ limits: [AccountLimit], shown: AccountLimit?) -> some View {
     HStack(spacing: StorageCloseButton.size.width + 16) {
-      HStack(spacing: 11) {
-        ProviderMark(providerID: providerID, size: 30)
-        VStack(alignment: .leading, spacing: 1) {
-          Text(name).aimText(.heading).lineLimit(1).truncationMode(.middle).help(name)
-            .accessibilityLabel("\(name), \(providerID.guiName)")
-            .accessibilityAddTraits(.isHeader)
-          HStack(spacing: 6) {
-            Text(inUse ? "\(providerID.guiName), in use" : providerID.guiName)
-              .aimText(.body).foregroundStyle(.secondary).lineLimit(1)
-            ProviderStatusDot(entry: model.providerStatus[providerID], size: 6)
-            if needsRepair {
-              AIMSmallButton(grow: 3) { if !expanded { toggleDetails() } } label: {
-                Label("Account data needs repair", systemImage: AIMIcon.Name.warning.symbol)
-                  .aimText(.secondary, tint: AIMTheme.amber).lineLimit(1)
-              }
-              .buttonStyle(.plain)
-              .help("Show the files to repair")
-            }
-          }
-        }
+      Group {
+        if let shown { limitMenu(limits, shown: shown) } else { Color.clear.frame(height: 1) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      HStack(spacing: 8) {
-        openAction
-        mainAction
+      ViewThatFits(in: .horizontal) {
+        mainActions(compact: false)
+        mainActions(compact: true)
       }
       .frame(maxWidth: .infinity, alignment: .trailing)
     }
   }
 
-  @ViewBuilder private var openAction: some View {
+  private func mainActions(compact: Bool) -> some View {
+    HStack(spacing: 8) {
+      openAction(compact: compact)
+      mainAction
+    }
+  }
+
+  /// `compact` leaves the app's name to the tooltip and VoiceOver.
+  @ViewBuilder private func openAction(compact: Bool) -> some View {
     if !account.usesGenericDetail {
-      AIMButton(
-        title: inUse ? AccountActionCopy.open(providerID) : AccountActionCopy.useAndOpen(providerID),
-        disabled: model.isBusy || (!inUse && !account.canSwitchDefault)
-      ) { Task { await model.openAccount(account.id) } }
+      let title = inUse ? AccountActionCopy.open(providerID) : AccountActionCopy.useAndOpen(providerID)
+      Button(compact ? (inUse ? "Open" : "Switch & Open") : title) {
+        Task { await model.openAccount(account.id) }
+      }
+      .buttonStyle(AIMPushButtonStyle())
+      .disabled(model.isBusy || (!inUse && !account.canSwitchDefault))
+      .help(title)
+      .accessibilityLabel(title)
     } else if let dashboard = ProviderCatalog.spec(providerID)?.dashboard {
       AIMButton(title: "Open dashboard", disabled: model.isBusy) { model.openDashboard(dashboard) }
     }
@@ -298,56 +274,60 @@ private struct AccountsDockPane: View {
 
   // MARK: Limits
 
-  /// Every limit in one row over the full width. It scrolls sideways when there are more than fit.
-  @ViewBuilder private func limits(now: Date) -> some View {
-    let limits = AccountLimit.all(for: account, model: model)
-    if limits.isEmpty {
-      let missing = AccountLimit.missing(for: account, model: model)
-      VStack(spacing: 2) {
-        HStack(spacing: 5) {
-          Text(missing.text).aimText(.body).foregroundStyle(.secondary).lineLimit(1).help(missing.detail)
-          if let help = missing.help { HelpMark(text: help) }
-        }
-        if missing.detail != missing.text, !signedOut {
-          Text(missing.detail).aimText(.secondary).lineLimit(2).multilineTextAlignment(.center).help(missing.detail)
-        }
-      }
-      .padding(.horizontal, Self.inset)
-      .frame(maxWidth: .infinity)
+  /// The longest limit: monthly, then weekly. A limit for the whole account goes before one for a single model.
+  private static func mainLimit(_ limits: [AccountLimit]) -> AccountLimit? {
+    let longest = limits.map { AccountLimitHistory.duration($0.window) }.max()
+    let candidates = limits.filter { AccountLimitHistory.duration($0.window) == longest }
+    return candidates.first { !$0.isForOneModel } ?? candidates.first
+  }
+
+  /// Every limit of the account. The short ones, such as the 5-hour Session, have their own part below.
+  @ViewBuilder private func limitMenu(_ limits: [AccountLimit], shown: AccountLimit) -> some View {
+    if limits.count == 1 {
+      Text(shown.title).aimText(.heading).lineLimit(1).help(shown.title)
     } else {
-      AIMSideScroll(fill: AccountsDock.fill) { width in
-        let gaps = Self.limitGap * CGFloat(limits.count - 1)
-        let each = max(Self.limitWidth, (width - 2 * Self.inset - gaps) / CGFloat(limits.count))
-        HStack(spacing: Self.limitGap) {
-          ForEach(Array(limits.enumerated()), id: \.element.id) { index, limit in
-            limitItem(limit, index: index, now: now).frame(width: each, alignment: .leading)
-          }
+      let long = limits.filter { !Self.isShort($0) }
+      let short = limits.filter(Self.isShort)
+      Menu {
+        ForEach(long) { limitChoice($0, shown: shown) }
+        if !short.isEmpty {
+          Section("Short limits") { ForEach(short) { limitChoice($0, shown: shown) } }
         }
-        .padding(.horizontal, Self.inset)
+      } label: {
+        HStack(spacing: 6) {
+          Text(shown.title).lineLimit(1)
+          Image(systemName: "chevron.down").aimFont(.secondary).foregroundStyle(.secondary)
+        }
       }
+      .menuStyle(.button)
+      .buttonStyle(AIMPushButtonStyle())
+      .menuIndicator(.hidden)
+      .help("Choose the limit to show")
+      .accessibilityLabel("Limit")
+      .accessibilityValue(shown.title)
     }
   }
 
-  private func limitItem(_ limit: AccountLimit, index: Int, now: Date) -> some View {
-    let percent = limit.percent(showsUsed: showsUsed)
-    return HStack(spacing: 12) {
-      ZStack {
-        AccountLimitRing(
-          share: limit.share(showsUsed: showsUsed),
-          color: AccountLimitBar.color(limit, inUse: inUse, providerID: providerID),
-          from: startShares.indices.contains(index) ? startShares[index] : nil)
-        Text(percent).aimFont(.help).foregroundStyle(limit.isLow ? AIMTheme.red : .primary)
-          .fontWeight(inUse || limit.isLow ? .semibold : .medium)
-          .monospacedDigit().fixedSize()
+  private static func isShort(_ limit: AccountLimit) -> Bool {
+    let minutes = AccountLimitHistory.duration(limit.window)
+    return minutes > 0 && minutes <= 1_440
+  }
+
+  private func limitChoice(_ limit: AccountLimit, shown: AccountLimit) -> some View {
+    Toggle(
+      "\(limit.title), \(limit.percent(showsUsed: false)) left",
+      isOn: Binding(get: { limit.id == shown.id }, set: { _ in pickedLimit = limit.id }))
+  }
+
+  private var missingLimits: some View {
+    let missing = AccountLimit.missing(for: account, model: model)
+    return VStack(spacing: 2) {
+      HStack(spacing: 5) {
+        Text(missing.text).aimText(.body).foregroundStyle(.secondary).lineLimit(1).help(missing.detail)
+        if let help = missing.help { HelpMark(text: help) }
       }
-      .flipsUsedAndLeft(showsUsed)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(limit.sentence(showsUsed: showsUsed, now: now))
-      VStack(alignment: .leading, spacing: 2) {
-        Text(limit.title).aimText(.body).lineLimit(1).help(limit.window.detail ?? limit.title)
-        if let reset = limit.window.resetsAt {
-          ResetTimeText(reset: reset, now: now, usedPercent: limit.window.usedPercent).lineLimit(1)
-        }
+      if missing.detail != missing.text, !signedOut {
+        Text(missing.detail).aimText(.secondary).lineLimit(2).multilineTextAlignment(.center).help(missing.detail)
       }
     }
   }
@@ -355,12 +335,31 @@ private struct AccountsDockPane: View {
   // MARK: Facts
 
   private func facts(now: Date) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      fact("Login") { Text(loginState).aimText(.body).lineLimit(1) }
-      fact("Checked") { Text(checked(now: now)).aimText(.body).lineLimit(1) }
-      fact("Last 7 days") { Text(weekTokens(now: now)).aimText(.body).monospacedDigit().lineLimit(1) }
-      fact("Saved at") { AIMCopyablePath(path: account.credentialFile.path) }
+    HStack(alignment: .top, spacing: 24) {
+      VStack(alignment: .leading, spacing: 0) {
+        fact("Login") {
+          HStack(spacing: 8) {
+            Text(loginState).aimText(.body).lineLimit(1)
+            if needsRepair { repairButton }
+          }
+        }
+        fact("Checked") { Text(checked(now: now)).aimText(.body).lineLimit(1) }
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        fact("Last 7 days") { Text(weekTokens(now: now)).aimText(.body).monospacedDigit().lineLimit(1) }
+        fact("Saved at") { AIMCopyablePath(path: account.credentialFile.path) }
+      }
     }
+  }
+
+  private var repairButton: some View {
+    AIMSmallButton(grow: 3) { if !expanded { toggleDetails() } } label: {
+      Label("Needs repair", systemImage: AIMIcon.Name.warning.symbol)
+        .aimText(.secondary, tint: AIMTheme.amber).lineLimit(1)
+    }
+    .buttonStyle(.plain)
+    .help("Account data needs repair. Show the files to repair")
+    .accessibilityLabel("Account data needs repair")
   }
 
   private func fact<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
@@ -411,31 +410,42 @@ private struct AccountsDockPane: View {
 
   // MARK: Actions
 
-  /// The less common actions in one quiet row. More holds the rest.
+  /// The less common actions in one quiet row. More holds the rest. A narrow dock shows only their icons.
   private var actions: some View {
+    ViewThatFits(in: .horizontal) {
+      actionRow(compact: false)
+      actionRow(compact: true)
+    }
+  }
+
+  private func actionRow(compact: Bool) -> some View {
     HStack(spacing: 4) {
       // A signed-out account has Sign in at the top.
       if !signedOut, ProviderChoices.canSignInAgain(providerID) {
-        action("Sign in again", "arrow.right.to.line") { Task { await model.beginSignIn(for: account.id) } }
-          .disabled(model.isBusy)
+        action("Sign in again", "arrow.right.to.line", compact: compact) {
+          Task { await model.beginSignIn(for: account.id) }
+        }
+        .disabled(model.isBusy)
       }
-      action("Refresh limits", AIMIcon.Name.refresh.symbol) {
+      action("Refresh limits", AIMIcon.Name.refresh.symbol, compact: compact) {
         Task { await model.refreshAnyUsage(accountID: account.id) }
       }
       .disabled(model.isBusy || model.providerUsage[account.id]?.isRefreshing == true)
-      action(account.identity.copyLoginTitle, AIMIcon.Name.copy.symbol) {
+      action(account.identity.copyLoginTitle, AIMIcon.Name.copy.symbol, compact: compact) {
         _ = copyPath(account.identity.copiedLogin)
       }
-      action("Rename", "pencil") { model.renamingAccountID = account.id }
+      action("Rename", "pencil", compact: compact) { model.renamingAccountID = account.id }
         .disabled(model.isBusy || !model.canRename(account))
       action(
         showsInTray ? "Hide from menu bar" : "Show in menu bar", showsInTray ? "eye.slash" : "eye",
-        widest: "Hide from menu bar"
+        widest: "Hide from menu bar", compact: compact
       ) {
         MenuBarServicePreferences.toggleAccountVisibility(account.id)
         showsInTray = Self.isInTray(account.id)
       }
-      action(expanded ? "Hide details" : "Details", AIMIcon.Name.chart.symbol, widest: "Hide details", perform: toggleDetails)
+      action(
+        expanded ? "Hide details" : "Details", AIMIcon.Name.chart.symbol, widest: "Hide details",
+        compact: compact, perform: toggleDetails)
       AccountMoreMenu(account: account, model: model, delete: delete)
         .environment(\.aimControlHeight, 24)
       Spacer(minLength: 12)
@@ -444,24 +454,32 @@ private struct AccountsDockPane: View {
       }
       .buttonStyle(AccountsDockActionStyle(danger: true))
       .disabled(model.isBusy || !model.canDeleteAccount(account.id))
+      .help(AccountActionCopy.delete)
     }
   }
 
   /// `widest` holds the place of the longer of two titles, so the row stands still when the title changes.
+  /// `compact` shows the icon alone; the title stays as the tooltip and for VoiceOver.
   private func action(
-    _ title: String, _ symbol: String, widest: String? = nil, perform: @escaping () -> Void
+    _ title: String, _ symbol: String, widest: String? = nil, compact: Bool, perform: @escaping () -> Void
   ) -> some View {
-    Button(action: perform) {
-      Label {
-        ZStack(alignment: .leading) {
-          if let widest { Text(widest).hidden() }
-          Text(title)
+    let icon = AIMSwapIcon(symbol: symbol).foregroundStyle(.secondary).frame(width: 15)
+    return Button(action: perform) {
+      if compact {
+        icon
+      } else {
+        Label {
+          ZStack(alignment: .leading) {
+            if let widest { Text(widest).hidden() }
+            Text(title)
+          }
+        } icon: {
+          icon
         }
-      } icon: {
-        AIMSwapIcon(symbol: symbol).foregroundStyle(.secondary).frame(width: 15)
       }
     }
     .buttonStyle(AccountsDockActionStyle())
+    .help(title)
     .accessibilityLabel(title)
   }
 }
