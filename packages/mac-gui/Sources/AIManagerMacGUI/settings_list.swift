@@ -92,7 +92,7 @@ struct SettingsCategoryList: View {
                 }
             }
           }
-          .padding(4)
+          .padding(SettingsCategoryRow.inset)
         }
       }
     }
@@ -100,6 +100,8 @@ struct SettingsCategoryList: View {
 }
 
 private struct SettingsCategoryRow: View {
+  /// From the card's edge to the row's fill.
+  static let inset: CGFloat = 4
   let category: SettingsCategory
   let value: String
   let action: () -> Void
@@ -116,7 +118,8 @@ private struct SettingsCategoryRow: View {
       .padding(.horizontal, 10)
       .frame(maxWidth: .infinity, minHeight: 44)
     }
-    .buttonStyle(SettingsRowButtonStyle())
+    .buttonStyle(SettingsRowButtonStyle(
+      radius: AIMTheme.innerRadius(outer: AIMTheme.radius, gap: Self.inset, standard: AIMTheme.tileRadius)))
     .accessibilityLabel(category.title)
     .accessibilityValue(value)
   }
@@ -152,15 +155,18 @@ struct SettingsCategoryHeader: View {
 
 /// A soft fill for hover, press, and keyboard focus.
 private struct SettingsRowButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+  var radius: CGFloat = 7
+
+  func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, radius: radius) }
 
   private struct Face: View {
     let configuration: ButtonStyleConfiguration
+    let radius: CGFloat
     @Environment(\.isFocused) private var focused
     @State private var hovering = false
 
     var body: some View {
-      let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+      let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
       configuration.label
         .background {
           ZStack {

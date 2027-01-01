@@ -364,7 +364,7 @@ private struct OverviewCopyFolderButton: View {
         .aimFont(.secondary).foregroundStyle(.secondary)
         .frame(width: Self.side - 8, height: Self.side - 8)
     }
-    .buttonStyle(AIMIconButtonStyle())
+    .aimIconButton()
     .frame(width: Self.side, height: Self.side)
     .opacity(shown == nil ? 0.35 : 1)
     .disabled(shown == nil)

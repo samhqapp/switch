@@ -804,7 +804,7 @@ struct AIMIconButton: View {
     Button(role: tone == .danger ? .destructive : nil, action: action) {
       AIMIcon(name: icon).aimText(.body)
     }
-    .buttonStyle(AIMIconButtonStyle())
+    .aimIconButton()
     .foregroundStyle(tone == .danger ? AIMTheme.red : (active ? AIMTheme.blue : Color.secondary))
     .background {
       if icon == .copy { AIMCopyCursor(enabled: isEnabled && !disabled).allowsHitTesting(false) }
