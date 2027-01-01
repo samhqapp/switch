@@ -136,18 +136,15 @@ public actor AccountManager {
         }
         let codexAccounts = registry.accounts.filter { $0.identity.providerID == provider.id }
         let claudeAccounts = try claudeProfiles.accounts()
-        let allAccounts = (registry.accounts + claudeAccounts + (try providerStore.accounts())).map { account in
-            var named = account
-            named.identity.label = labels[account.id.uuidString.lowercased()]
-            return named
-        }
+        let allAccounts = registry.accounts + claudeAccounts + (try providerStore.accounts())
         let savedOrder = try claudeProfiles.accountOrder()
         let positions = Dictionary(uniqueKeysWithValues: savedOrder.enumerated().map { ($0.element, $0.offset) })
         var defaults = registry.defaultAccountIDs
         defaults[ProviderID.claudeCode.rawValue] = try claudeProfiles.defaultID()
         defaults.merge(try providerStore.defaults()) { _, new in new }
+        let visible = Self.listedAccounts(allAccounts, defaults: defaults, labels: labels)
         return .init(
-            accounts: allAccounts.enumerated().sorted { left, right in
+            accounts: visible.enumerated().sorted { left, right in
                 (positions[left.element.id] ?? savedOrder.count + left.offset)
                     < (positions[right.element.id] ?? savedOrder.count + right.offset)
             }.map(\.element),
@@ -159,12 +156,36 @@ public actor AccountManager {
         )
     }
 
+    /// Older builds listed agy's changing file digest as a separate login. Leave those
+    /// snapshots on disk and never hide an active, named or previously chosen account.
+    static func listedAccounts(_ records: [AccountRecord], defaults: [String: UUID],
+                               labels: [String: String]) -> [AccountRecord] {
+        let accounts = records.map { account in
+            var named = account
+            named.identity.label = labels[account.id.uuidString.lowercased()]
+            return named
+        }
+        guard let active = defaults[ProviderID.antigravityCLI.rawValue],
+              accounts.contains(where: { $0.id == active && $0.identity.providerID == .antigravityCLI && $0.identity.email != nil })
+        else { return accounts }
+        return accounts.filter { row in
+            guard row.identity.providerID == .antigravityCLI, row.id != active, row.lastUsedAt == nil,
+                  row.identity.email == nil, row.identity.label == nil, row.identity.accountID == nil,
+                  row.source == row.home || row.autoImported, let key = row.identity.userID else { return true }
+            return key.utf8.count != 64 || !key.allSatisfy(\.isHexDigit)
+        }
+    }
+
     public func reorderAccounts(_ accountIDs: [UUID]) throws -> ManagerStatus {
         let claudeIDs = Set(try claudeProfiles.accounts().map(\.id))
-        let externalIDs = claudeIDs.union(try providerStore.accounts().map(\.id))
+        let external = try providerStore.accounts()
+        let defaults = try providerStore.defaults()
         try lock.withLock {
             try ensureNoRecovery()
             var registry = try loadRegistryLocked()
+            let labels = (try? loadLabelsLocked(registry)) ?? [:]
+            let visible = Self.listedAccounts(external, defaults: defaults, labels: labels)
+            let externalIDs = claudeIDs.union(visible.map(\.id))
             let registryIDs = accountIDs.filter { !externalIDs.contains($0) }
             guard accountIDs.count == registry.accounts.count + externalIDs.count,
                   Set(registryIDs) == Set(registry.accounts.map(\.id)),
