@@ -68,15 +68,15 @@ html { scroll-behavior: smooth; scroll-padding-top: 84px; }
 .dm-i { display: flex; align-items: flex-start; gap: 12px; padding: 9px 10px; border-radius: 10px; color: var(--ink); cursor: pointer; outline: none; transition: background-color .12s; }
 .dm-i:hover, .dm-i:focus { background: rgba(0, 0, 0, .05); }
 .dm-i:focus-visible, .dd > .bk1:focus-visible, .dd-c:focus-visible, .ghn:focus-visible { outline: none; }
-.dm-o { display: grid; place-items: center; flex: none; width: 34px; height: 34px; margin-top: 1px; border-radius: 8px; background: rgba(0, 0, 0, .045); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .06); }
+.dm-o { display: grid; place-items: center; flex: none; width: 34px; height: 34px; margin-top: 1px; border-radius: 5px; background: rgba(0, 0, 0, .045); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .06); }
 .dm-o svg { width: 17px; height: 17px; }
 .dm-o svg:has(use[href="#i-apple"]) { width: 16px; height: 19px; margin-top: -2px; }
 .dm-t { display: grid; flex: 1; min-width: 0; gap: 3px; }
 .dm-t b { font: 600 14.5px/1.25 var(--sans); letter-spacing: -.01em; }
 .dm-t small { color: var(--ink2); font-size: 12.5px; line-height: 1.3; }
-.dm-c { display: flex; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 3px 0 8px; border-radius: 7px; background: rgba(0, 0, 0, .04); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
+.dm-c { display: flex; align-items: center; gap: 4px; min-width: 0; height: 26px; padding: 0 3px 0 8px; border-radius: 5px; background: rgba(0, 0, 0, .04); box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .08); }
 .dm-c code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--mono); }
-.dm-c .k-copy { flex: none; width: 20px; height: 20px; border-radius: 4px; }
+.dm-c .k-copy { flex: none; width: 20px; height: 20px; border-radius: 3px; }
 .dm-c .k-copy svg { width: 13px; height: 13px; }
 .dm-sep { height: 1px; margin: 5px 10px; background: var(--line); }
 @media (prefers-reduced-motion: reduce) { .dmenu { animation: none; } }

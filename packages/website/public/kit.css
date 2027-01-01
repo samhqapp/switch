@@ -136,6 +136,8 @@ details.faq[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .brew .k-copy { flex: none; width: 22px; height: 22px; border-radius: 5px; }
 .brew .k-copy svg { width: 13px; height: 13px; }
 @media (max-width: 420px) { .brew code { font-size: 11px; } }
+/* 44 px for a finger. The layer lies under the text, so a long command still scrolls sideways. */
+@media (max-width: 820px) { .brew { position: relative; isolation: isolate; } .brew::after { content: ""; position: absolute; z-index: -1; inset: -9px 0; } }
 
 @font-face { font-family: "JetBrains Mono"; src: url("assets/fonts/JetBrainsMono.woff2") format("woff2"); font-weight: 100 800; font-display: block; }
 

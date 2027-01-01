@@ -113,6 +113,7 @@
 .cx::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; z-index: 1; width: 56px; background: linear-gradient(90deg, transparent, var(--back)); opacity: 0; transition: opacity .2s; pointer-events: none; } .cx.more::after { opacity: 1; }
 .cx-b { display: flex; flex: none; gap: 8px; padding-bottom: 6px; } .cx-b[hidden] { display: none; }
 .cx-b button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1); transition: background-color .2s, opacity .2s; } .cx-b button:hover, .cx-b button:focus-visible { background: #E9E9EC; border-radius: 12px; } .cx-b button:disabled { opacity: .4; background: transparent; cursor: default; }
+@media (max-width: 820px) { .cx-b button { position: relative; } .cx-b button::after { content: ""; position: absolute; inset: -2px; } } /* 44 px for a finger */
 .cx-b svg { width: 16px; height: 16px; } .cx-b button:first-child svg { rotate: 180deg; }
 .cx-s:focus-visible { background: none; } .cx-s:focus-visible ~ .cx-card { box-shadow: 0 0 0 .5px rgba(0, 0, 0, .2), 0 24px 48px -20px rgba(0, 0, 0, .3); }
 .cx-v { display: block; color: var(--ink); font-size: 24px; font-weight: 600; line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; } .us .cx-v { font-weight: 700; } .cx td small { display: block; margin-top: 4px; font-size: 13px; color: var(--ink2); }
@@ -138,7 +139,7 @@
 .fbar .fmade { display: inline-flex; align-items: center; gap: 8px; margin: -12px 0; padding: 12px 0; color: var(--ink); } .fmade svg { flex: none; } .fmade b { color: #ff5c4d; font-weight: 700; } .fmade:hover span { text-decoration: underline; text-underline-offset: 3px; }
 
 /* Corners inside corners: outer radius minus the gap, and from half the outer radius up when the gap is wider */
-.h-badge img { border-radius: 11px; } .cmd .k-copy { border-radius: 6px; }
+.faqs .faq summary { border-radius: 13px; } .h-badge img { border-radius: 11px; } .cmd .k-copy { border-radius: 6px; }
 @media (max-width: 1100px) { .tmatrix tbody th img { border-radius: 10px; } } @media (max-width: 560px) { .bk-card { border-radius: 12px; } }
 
 @media (max-width: 1240px) { .desk { margin-top: 44px; } }
@@ -191,7 +192,7 @@
   /* One other tool fits beside Switch, whole, on a 390 px phone */
   .cx { --lab: 90px; --us: 122px; --col: 142px; } .cx-v { font-size: 20px; } .cx table { font-size: 13px; } .cx :is(th, td) { padding: 14px 8px 14px 14px; } .cx tr > :first-child { padding-right: 10px; } .cx .us { padding-inline: 14px 10px; } .cx thead b { font-size: 14px; } .cx td > span { gap: 5px; } .mk { width: 14px; height: 18px; } .cx-b { display: none; } .cx tbody th { overflow-wrap: anywhere; hyphens: auto; } .cx::after { width: 12px; }
   .safe svg { margin-bottom: 20px; }
-  .faqs [data-faq] { padding: 4px var(--pad); } .faqs summary { font-size: 16px; } .faqs details p { padding-right: 0; }
+  .faqs [data-faq] { padding: 4px var(--pad); } .faqs summary { font-size: 16px; } .faqs .faq summary { border-radius: 14px; } .faqs details p { padding-right: 0; }
   .tmatrix-foot { padding: 18px var(--pad); }
   .fcols { display: grid; grid-template-columns: repeat(3, auto); gap: 28px 16px; } .f2 .wm { height: 96px; margin-top: 44px; }
 }
