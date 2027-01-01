@@ -514,9 +514,12 @@ private final class WheelSink: NSView {
       func pixel(_ x: CGFloat, _ y: CGFloat) -> NSColor {
         bitmap.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.deviceRGB) ?? .clear
       }
-      return pages.enumerated().filter { index, _ in
-        let y = AIMTheme.topBarHeight + 2 + CGFloat(index) * 34 + 16
-        let row = pixel(AIMTheme.sidebarWidth - 24, y), side = pixel(4, y)
+      return pages.enumerated().filter { index, page in
+        // Brand tile, vertical padding and gap above Home. Settings sits 10 pt above the bottom.
+        let first = AIMTheme.topBarHeight + 36 + 4 + 16 + 10 + 2
+        let y = page == .settings ? hosting.bounds.height - 10 - 16 : first + CGFloat(index) * 34 + 16
+        // The raised white row can share its background with an offscreen window. Sample its rim.
+        let row = pixel(AIMTheme.sidebarWidth - 10 - 1 / scale, y), side = pixel(4, y)
         let gap = abs(row.redComponent - side.redComponent) + abs(row.greenComponent - side.greenComponent)
           + abs(row.blueComponent - side.blueComponent)
         return gap > 0.02
