@@ -714,8 +714,19 @@ private struct AIMPushButtonFace: View {
   }
 }
 
-/// A borderless icon-only button: a faint fill fades in on hover, and a press dims and shrinks it.
-struct AIMIconButtonStyle: ButtonStyle {
+extension View {
+  /// A borderless icon-only button: a faint fill fades in on hover, and a press dims and shrinks it.
+  /// The whole fill takes the click. It reaches past the icon, and the padding that keeps the layout
+  /// comes off outside the button, because a button takes no clicks outside its label's own frame.
+  func aimIconButton() -> some View {
+    buttonStyle(AIMIconButtonStyle()).padding(-AIMIconButtonStyle.reach)
+  }
+}
+
+private struct AIMIconButtonStyle: ButtonStyle {
+  /// How far the fill reaches past the icon on each side.
+  static let reach: CGFloat = 4
+
   func makeBody(configuration: Configuration) -> some View {
     AIMIconButtonFace(configuration: configuration)
   }
@@ -732,9 +743,8 @@ private struct AIMIconButtonFace: View {
     let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
     let pressed = configuration.isPressed
     configuration.label
-      .padding(4)
+      .padding(AIMIconButtonStyle.reach)
       .background(shape.fill(hovering && isEnabled ? AIMTheme.rowHover : (focused && isEnabled ? AIMTheme.focusTint : Color.clear)))
-      .padding(-4)
       .opacity(pressed ? 0.7 : 1)
       .contentShape(shape)
       .onHover { hovering = $0 }

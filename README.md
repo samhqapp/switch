@@ -140,6 +140,7 @@ switch usage --json
 switch guard --provider codex --min-remaining 10
 switch limits
 switch stats --json --indexed
+switch stats --json --indexed --period all
 switch stats --json --max-age 300 --period month
 switch stats --json --live --provider droid --period year
 switch help
@@ -153,6 +154,15 @@ last successful stats scan is at least five minutes old. Set that age in seconds
 `--max-age`, or force a scan with `--live`. These scans read available local history.
 Missing tools can still have saved records. A successful scan does not prove that every
 tool reported usage. Check `scanCompletedAt`, `stale` and `missing` before using cached data.
+
+Use `switch stats import /path/to/usage_analysis.sqlite --json` with a trusted Switch analysis
+snapshot. It matches project paths to existing sessions and adds new Z Code and Continue
+events. Running it twice skips events already counted. Use `--period all` to include earlier years.
+
+In Settings, turn on iCloud Drive to save a summary to the Switch folder in iCloud Drive.
+Switch updates one JSON file per Mac every 15 minutes while running. The file contains daily
+token totals and available cost estimates by tool and model. Local accounts, projects, backups,
+and conversations stay on the Mac. Turning sync off leaves existing files in place.
 
 For totals, add `tokensForTotal` and known `costForTotalUSD` values. Raw session detail may
 overlap provider reports. Records include the UTC day, provider, account, model, project,

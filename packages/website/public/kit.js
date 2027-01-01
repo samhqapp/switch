@@ -152,7 +152,18 @@
       initTip(el);
     });
     // The Homebrew line copies on a click anywhere; its icon sits inside.
-    document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => { const ic = b.querySelector('.k-copy') || b; navigator.clipboard?.writeText(b.dataset.copy).catch(() => {}); ic.classList.add('done'); setTimeout(() => ic.classList.remove('done'), 1500); }));
+    document.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', async () => {
+      const ic = b.querySelector('.k-copy') || b;
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy);
+        ok = true;
+      } catch { /* A browser may deny clipboard access. */ }
+      b.dispatchEvent(new CustomEvent('switch-copy', { bubbles: true, detail: { ok } }));
+      clearTimeout(ic.doneTimer);
+      ic.classList.toggle('done', ok);
+      if (ok) ic.doneTimer = setTimeout(() => ic.classList.remove('done'), 1500);
+    }));
   }
   const FAQ = [
     ['Is Switch free?', 'Yes. Switch is free and open source under the MIT license.'],

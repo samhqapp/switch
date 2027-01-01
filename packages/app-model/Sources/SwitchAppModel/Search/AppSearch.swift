@@ -90,6 +90,8 @@ public enum SettingsSearch {
     ]
     let folder = "folder path vault finder reveal"
     list += [
+      Entry(id: "icloud-stats", section: c.iCloudTitle, title: c.iCloudStats, help: c.iCloudStatsHelp,
+            keywords: "icloud cloud share macs statistics tokens"),
       Entry(id: "data.codex", section: "Data locations", title: "Codex home",
             help: "Settings, plugins, conversations, and databases stay here when accounts change.", keywords: folder),
       Entry(id: "data.codex-vault", section: "Data locations", title: "Codex account vault",
@@ -191,6 +193,11 @@ public enum SettingsCopy {
   public static let onePerServiceHelp =
     "The \(PlatformText.trayName) shows the default account of each service, or its first account with usage."
   public static let showAccountUsageHelp = "Accounts without their own choice show cached usage in the menu bar."
+  public static let iCloudTitle = "iCloud Drive"
+  public static let iCloudStats = "Sync usage stats with iCloud Drive"
+  public static let iCloudStatsHelp =
+    "Saves only daily totals (tokens and estimated cost) for each tool and model. Accounts, project names, and chats are never included. Turning this off leaves existing files in iCloud Drive."
+  public static let iCloudStatsUnavailable = "The last save to iCloud Drive failed. Check that iCloud Drive is on. Switch tries again every 15 minutes."
   public static let resetSettings = "Reset settings"
   public static let resetSettingsHelp =
     "Return every Settings choice, hidden usage row, and the menu shortcut to its default. Accounts stay."

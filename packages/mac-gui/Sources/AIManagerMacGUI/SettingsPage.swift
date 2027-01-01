@@ -29,6 +29,8 @@ struct SettingsPage: View {
   @AppStorage(ResetDisplay.hourFormatKey) private var hourFormat = HourFormat.auto
   @AppStorage(Fmt.numberFormatKey) private var numberFormat = "us"
   @AppStorage(PopoverRefreshPreference.key) private var refreshOnOpen = false
+  @AppStorage(ICloudStatsPreference.key) private var syncStats = false
+  @AppStorage(ICloudStatsPreference.unavailableKey) private var syncStatsFailed = false
   @AppStorage(AutoSwitchPreferences.enabledKey) private var autoSwitch = false
   @AppStorage(AutoSwitchPreferences.thresholdKey) private var autoSwitchThreshold = AutoSwitch.thresholds[0]
   @AppStorage(AutoSwitchPreferences.runningCLIsKey) private var autoSwitchCLIs = AutoSwitchPreferences.RunningCLIs.restart.rawValue
@@ -406,6 +408,20 @@ struct SettingsPage: View {
         SwitchAboutSettings().settingsColumn().transition(push)
       }
       Group {
+      if shows(SettingsCopy.iCloudTitle, .data) {
+        AIMSection(SettingsCopy.iCloudTitle) {
+          Toggle(isOn: $syncStats) {
+            Text(SettingsCopy.iCloudStats)
+            // Shown in full, never cut to one line: it says what leaves this Mac.
+            Text(SettingsCopy.iCloudStatsHelp).aimText(.help).fixedSize(horizontal: false, vertical: true)
+            if syncStats, syncStatsFailed {
+              Text(SettingsCopy.iCloudStatsUnavailable).aimText(.help, tint: AIMTheme.amber)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        .transition(push)
+      }
       if shows("Data locations", .data) {
         AIMSection("Data locations".whenSearching(filter)) {
           if filter.shows("data.codex") {
@@ -612,7 +628,8 @@ private struct ReminderGroupList: View {
   }
 
   private func serviceRow(_ service: ProviderID, _ groups: [String], open: Bool) -> some View {
-    Button {
+    // The label is shorter than its row, so the button also takes the row's own padding.
+    AIMSmallButton(grow: AIMTheme.rowSpacing) {
       withAnimation(reduceMotion ? nil : .easeOut(duration: AIMMotion.hover * 2)) {
         flipped.formSymmetricDifference([service.rawValue])
       }
@@ -625,11 +642,10 @@ private struct ReminderGroupList: View {
         Spacer()
         Text(Self.onText(groups, muted)).aimText(.secondary).monospacedDigit()
       }
-      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .focusEffectDisabled()
-    .background { AIMCopyCursor(enabled: true).allowsHitTesting(false) }
+    .background { AIMCopyCursor(enabled: true).padding(-AIMTheme.rowSpacing).allowsHitTesting(false) }
     .accessibilityValue(open ? "Expanded" : "Collapsed")
   }
 

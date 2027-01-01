@@ -42,6 +42,10 @@
     dtoast.classList.add('show'); clearTimeout(timer); timer = setTimeout(() => dtoast.classList.remove('show'), 4800);
   }
 
+  document.addEventListener('switch-copy', e => {
+    if (!e.detail.ok) say('Copy failed', 'Select the command and copy it manually.');
+    else if (e.target.closest('.dmenu')) say('Command copied', 'Paste it in a terminal.');
+  });
   const menu = document.querySelector('.dmenu');
   if (menu) {
     document.body.appendChild(menu);
@@ -70,7 +74,6 @@
     menu.addEventListener('click', e => {
       const it = e.target.closest('.dm-i');
       if (!it) return;
-      if (it.dataset.copy) say('Command copied', 'Paste it in a terminal.');
       close(true);
     });
     menu.addEventListener('keydown', e => {

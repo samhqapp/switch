@@ -146,6 +146,10 @@ struct AIManagerCLI {
                 return
             }
             if command.command == "stats" {
+                if command.values.first == "import" {
+                    try await StatsCommand.importAnalysis(command)
+                    return
+                }
                 print(try await StatsCommand(command).report().json())
                 return
             }
@@ -1361,9 +1365,10 @@ struct AIManagerCLI {
       switch providers [--json]
       switch history [--json] [--period today|week|month|year] [--group account|model|project]
                                                             Token and cost history behind the Overview
-      switch stats --json [--indexed | --live | --max-age SECONDS] [--period today|week|month|year] [--provider id]
+      switch stats --json [--indexed | --live | --max-age SECONDS] [--period today|week|month|year|all] [--provider id]
                                                             UTC usage records (default week). Refresh after 300 seconds.
                                                             --indexed skips scans. --live always scans.
+      switch stats import <usage_analysis.sqlite> [--json]   Match projects and add unique ZCode and Continue usage locally.
       switch guard --provider <id> [--account <uuid>] --min-remaining <0-100> [--window <id>] [--json] [--fail-open]
                                                             Exit 0 allow, 1 block, 64 bad arguments, 69 unknown
       switch refresh [--yes] [--json]

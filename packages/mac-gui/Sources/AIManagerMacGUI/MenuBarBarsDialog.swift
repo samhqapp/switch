@@ -178,7 +178,7 @@ struct MenuBarBarsSheet: View {
         .frame(width: 24, height: 24)
         .contentShape(Rectangle())
     }
-    .buttonStyle(AIMIconButtonStyle())
+    .aimIconButton()
     .focusEffectDisabled()
     .disabled(disabled != nil)
     .opacity(disabled != nil ? 0.5 : 1)

@@ -461,11 +461,12 @@ private struct SourcePage: View {
                   tint: source.support == .supportedChatGPT ? AIMTheme.green : AIMTheme.amber
                 )
               }
-              .contentShape(Rectangle())
               .opacity(isEnabled && supported ? 1 : 0.58)
+              // Inside the button, so the whole highlighted row takes the click.
+              .padding(8)
+              .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(8)
             .background(selected ? AIMTheme.rowHighlight : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .disabled(!supported)

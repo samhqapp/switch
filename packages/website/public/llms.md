@@ -18,7 +18,7 @@ Native Swift and SwiftUI macOS menu bar app and terminal CLI for viewing AI codi
 
 Install each coding tool separately before adding its login to Switch.
 
-## Supported coding tools and providers (78 total)
+## Supported coding tools and providers (87 total)
 
 ### Account switching and live usage
 
@@ -35,7 +35,7 @@ Install each coding tool separately before adding its login to Switch.
 
 ### Usage checks (API-key and session providers)
 
-Supports live usage and spend checks across 78 total tools and providers, including OpenRouter, DeepSeek, AWS Bedrock, Azure OpenAI, xAI, Windsurf, Amp, JetBrains AI, Warp, Vercel AI Gateway, Groq, Hugging Face, MiniMax, z.ai / GLM, Fireworks, DeepInfra, Poe, LiteLLM, ElevenLabs, Tavily, Exa, Deepgram, and more.
+Supports live usage and spend checks across 87 total tools and providers, including OpenRouter, DeepSeek, AWS Bedrock, Azure OpenAI, xAI, Windsurf, Amp, JetBrains AI, Warp, Vercel AI Gateway, Groq, Hugging Face, MiniMax, z.ai / GLM, Fireworks, DeepInfra, Poe, LiteLLM, ElevenLabs, Tavily, Exa, Deepgram, and more.
 
 ## Local-first privacy and security
 

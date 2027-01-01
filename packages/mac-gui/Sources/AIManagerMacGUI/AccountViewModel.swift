@@ -111,6 +111,8 @@ final class AccountViewModel: ObservableObject {
     @Published var accountHistory: [UUID: HistorySummary] = [:]
     @Published var apiPrice: CodexAPIPrice?
     @Published var usageRefreshAccountID: UUID?
+    /// Reserved batch slots prevent overlapping ticks from enqueueing the same account twice.
+    var queuedUsageIDs = Set<UUID>()
     @Published var usageError: String?
     @Published var providerUsage: [UUID: ProviderUsageState] = [:] {
         // One account's refresh rebuilds only that account's windows, not every account's.
@@ -331,7 +333,7 @@ final class AccountViewModel: ObservableObject {
         await loadProviderUsageCache()
         await loadClaudeShellIntegration()
         Task { await self.loadAPIPricing() }
-        Task { await self.refreshAutomaticUsage() }
+        Task { await self.refreshAutomaticUsage(onCadence: true) }
     }
 
     func reloadAfterActivation() async {

@@ -9,6 +9,7 @@ struct RefreshSplitButton: View {
   let disabled: Bool
   /// The page that draws this row. A cached page keeps its own name, whatever page the window shows.
   @Environment(\.aimPageName) private var pageName
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private static let pages = [AIManagerPage.overview.rawValue, AIManagerPage.accounts.rawValue]
   private static let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -20,9 +21,11 @@ struct RefreshSplitButton: View {
           // Both keep their place, so the button never changes its size.
           ZStack {
             AIMIcon(name: .refresh).aimFont(.body).opacity(store.isRunning ? 0 : 1)
-            if store.isRunning { ProgressView().controlSize(.small) }
+              .blur(radius: store.isRunning && !reduceMotion ? 3 : 0)
+            if store.isRunning { ProgressView().controlSize(.small).transition(.opacity) }
           }
           .frame(width: 16, height: 16)
+          .animation(AIMMotion.isLive ? AIMMotion.fade(0.18) : nil, value: store.isRunning)
         }
         .buttonStyle(RefreshSegmentStyle(width: 34))
         .disabled(disabled || store.isRefreshingUsage)

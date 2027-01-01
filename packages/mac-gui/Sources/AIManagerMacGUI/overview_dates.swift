@@ -338,7 +338,7 @@ struct OverviewCalendar: View {
       AIMIcon(name: .chevron).aimFont(.body).rotationEffect(.degrees(by < 0 ? 180 : 0))
         .frame(width: 20, height: 20)
     }
-    .buttonStyle(AIMIconButtonStyle())
+    .aimIconButton()
     .padding(.horizontal, 4)
     .opacity(enabled ? 1 : 0.35)
     .disabled(!enabled)

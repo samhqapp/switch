@@ -84,7 +84,8 @@ extension AccountViewModel {
     }
 
     private func shouldRefreshCodexUsage(accountID: UUID, onCadence: Bool) -> Bool {
-        guard paths.isolationRoot == nil, !UsageRefreshPause.isPaused(accountID) else { return false }
+        guard paths.isolationRoot == nil, !UsageRefreshPause.isPaused(accountID),
+              providerUsage[accountID]?.pace.allows(.codex) != false else { return false }
         guard let cached = cachedUsage(for: accountID) else { return true }
         return Self.automaticUsageRefreshIsDue(
             fetchedAt: cached.snapshot == nil ? nil : cached.fetchedAt,
@@ -117,14 +118,11 @@ extension AccountViewModel {
         // Each Codex read starts a 71 MB app-server, so with no usage surface open only accounts whose
         // popover row, alerts or auto-switch need usage refresh.
         let background = onCadence && !usageSurfacesVisible()
-        let due = usageAccountIDs(for: .codex).filter {
-            (!background || Self.usageDrivesBackgroundWork($0))
-                && shouldRefreshCodexUsage(accountID: $0, onCadence: onCadence) && paceIsDue($0)
-        }
-        // Accounts are read one by one; each is paced from this pass, so the later ones do not slip a tick.
-        let pass = Date()
-        for id in due where !UsageRefreshPause.isPaused(id) {
-            await refreshCodexUsage(accountID: id, pacedFrom: pass)
+        // Check each deadline at launch. Later accounts can become due while an earlier one runs.
+        for id in usageAccountIDs(for: .codex) {
+            guard !background || Self.usageDrivesBackgroundWork(id),
+                  shouldRefreshCodexUsage(accountID: id, onCadence: onCadence), paceIsDue(id) else { continue }
+            await refreshCodexUsage(accountID: id)
         }
     }
 
@@ -135,14 +133,14 @@ extension AccountViewModel {
         return pace.isDue(provider)
     }
 
-    private func refreshCodexUsage(accountID: UUID, pacedFrom: Date = Date()) async {
+    private func refreshCodexUsage(accountID: UUID) async {
         guard paths.isolationRoot == nil,
               usageRefreshAccountID == nil,
               let manager,
               usageAccountIDs(for: .codex).contains(accountID) else { return }
         usageRefreshAccountID = accountID
         providerUsage[accountID, default: ProviderUsageState()].isRefreshing = true
-        providerUsage[accountID]?.pace.started(at: pacedFrom)
+        providerUsage[accountID]?.pace.started()
         usageError = nil
         usageErrorAccountID = nil
         defer {
@@ -207,7 +205,12 @@ extension AccountViewModel {
         let known = Set(usageAccountIDs(for: .provider))
         var merged = providerUsage
         for (id, usage) in cached where known.contains(id) && merged[id] == nil {
-            merged[id] = ProviderUsageState(usage: usage, checkedAt: usage.fetchedAt)
+            var state = ProviderUsageState(usage: usage, checkedAt: usage.fetchedAt)
+            // A restart must not bypass the provider floor. The cache only stores completion time.
+            let fetched = min(usage.fetchedAt, Date())
+            state.pace.started(at: fetched)
+            state.pace.record(usage.windows, cost: usage.cost, at: fetched)
+            merged[id] = state
         }
         if merged != providerUsage { providerUsage = merged }
     }
@@ -755,26 +758,26 @@ extension AccountViewModel {
     private func runProviderUsage(_ requested: [UUID], automatic: Bool = false, interactive: Bool = false) async {
         let requested = Set(requested)
         let ids = usageAccountIDs(for: .provider).filter {
-            requested.contains($0) && providerUsage[$0]?.isRefreshing != true
+            requested.contains($0) && !queuedUsageIDs.contains($0) && providerUsage[$0]?.isRefreshing != true
                 && (!automatic || allowsAutomaticRead($0))
         }
         guard !ids.isEmpty, paths.isolationRoot == nil, let manager else { return }
         let claudeIDs = Set(status?.accounts.filter { $0.identity.providerID == .claudeCode }.map(\.id) ?? [])
-        for id in ids {
-            var state = providerUsage[id] ?? ProviderUsageState()
-            state.isRefreshing = true
-            state.pace.started()
-            setProviderUsage(id, state)
-        }
+        queuedUsageIDs.formUnion(ids)
         await withTaskGroup(of: (UUID, Result<ProviderUsage, Error>).self) { group in
             var pending = ids[...]
             @MainActor func launchNext() {
                 // A queued account may have been paused while another read was in flight.
-                while automatic, let id = pending.first, UsageRefreshPause.isPaused(id) {
-                    pending.removeFirst()
-                    providerUsage[id]?.isRefreshing = false
+                while let id = pending.first, (automatic && UsageRefreshPause.isPaused(id))
+                    || status?.accounts.contains(where: { $0.id == id }) != true {
+                    queuedUsageIDs.remove(pending.removeFirst())
                 }
                 guard let id = pending.popFirst() else { return }
+                queuedUsageIDs.remove(id)
+                var state = providerUsage[id] ?? ProviderUsageState()
+                state.isRefreshing = true
+                state.pace.started()
+                setProviderUsage(id, state)
                 let claudeRefresh: ClaudeUsageRefresh? = claudeIDs.contains(id)
                     ? (automatic ? .automatic(cached: providerUsage[id]?.usage, surfacesVisible: usageSurfacesVisible)
                                  : .manual)
@@ -862,6 +865,9 @@ extension AccountViewModel {
                 var state = merged[id] ?? ProviderUsageState()
                 state.codexCache = entries[id]
                 state.codexSnapshot = entries[id]?.snapshot
+                if state.pace.startedAt == nil, let fetched = entries[id]?.fetchedAt {
+                    state.pace.started(at: min(fetched, Date()))
+                }
                 state.retainedDaily = daily[id]
                 state.menuTotals = [:]
                 if !isMainWindowOpen { state.releaseHistory() }
