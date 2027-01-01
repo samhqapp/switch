@@ -37,9 +37,11 @@ struct AccountsPage: View {
     let accounts = self.accounts
     let open = accounts.first { $0.id == model.inspectedAccountID }
     GeometryReader { geometry in
-      let dockHeight = AccountsDock.height(expanded: showsFullDetails, pageHeight: geometry.size.height)
+      let dockHeight = AccountsDock.height(
+        expanded: showsFullDetails, pageHeight: geometry.size.height,
+        showsDisk: open.map { AccountDisk.isKnown($0.identity.providerID) } ?? true)
       ZStack(alignment: .bottom) {
-        // The list keeps its layout under the dock, and scrolls until its last row clears it.
+        // The dock floats over the list: the list keeps its layout and its place.
         AIMScrollPage(cover: open == nil ? 0 : dockHeight) {
           list(accounts)
           VStack(spacing: 0) {

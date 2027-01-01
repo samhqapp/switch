@@ -61,6 +61,8 @@ struct StorageCloseButton: View {
   static let size = CGSize(width: 160, height: 44)
   @MainActor private static var hasNudged = false
 
+  /// Narrower where other controls share the row.
+  var width = StorageCloseButton.size.width
   let action: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var nudge = 0
@@ -82,7 +84,7 @@ struct StorageCloseButton: View {
           }
         }
     }
-    .buttonStyle(StorageCloseStyle())
+    .buttonStyle(StorageCloseStyle(width: width))
     .keyboardShortcut(.cancelAction)
     .help("Close")
     .accessibilityLabel("Close")
@@ -95,10 +97,13 @@ struct StorageCloseButton: View {
 }
 
 private struct StorageCloseStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+  let width: CGFloat
+
+  func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, width: width) }
 
   private struct Face: View {
     let configuration: ButtonStyleConfiguration
+    let width: CGFloat
     @Environment(\.isFocused) private var focused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
@@ -109,7 +114,7 @@ private struct StorageCloseStyle: ButtonStyle {
         .foregroundStyle(Color.secondary)
         .opacity(active ? 1 : 0.55)
         .offset(y: reduceMotion || !active ? 0 : (configuration.isPressed ? 5 : 3))
-        .frame(width: StorageCloseButton.size.width, height: StorageCloseButton.size.height)
+        .frame(width: width, height: StorageCloseButton.size.height)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(AIMMotion.fade(AIMMotion.hover), value: active)
