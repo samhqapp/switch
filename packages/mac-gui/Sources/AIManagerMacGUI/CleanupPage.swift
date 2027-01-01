@@ -66,6 +66,7 @@ struct CleanupPage: View {
   @Environment(\.preparingPage) private var preparingPage
   @ObservedObject var model: AccountViewModel
   @ObservedObject var store: MaintenanceStore
+  var changed: () -> Void = {}
   @AppStorage(MaintenancePlace.rangeKey) private var rangeRaw = CleanupDateRange.olderMonth.rawValue
   @AppStorage(MaintenancePlace.fromKey) private var fromTime = Date().addingTimeInterval(-30 * 86_400).timeIntervalSince1970
   @AppStorage(MaintenancePlace.throughKey) private var throughTime = Date().timeIntervalSince1970
@@ -539,7 +540,9 @@ struct CleanupPage: View {
         let scan = try await model.cleanupScan(source, includeImages: false)
         let batches = try await model.cleanupTrash(source)
         scanned += 1
-        nextGroups += scan.categories.map { CleanupGroup(source: source, category: $0, labeled: labeled) }
+        nextGroups += await Task.detached(priority: .userInitiated) {
+          scan.categories.map { CleanupGroup(source: source, category: $0, labeled: labeled) }
+        }.value
         nextTrash += batches.map { CleanupTrashEntry(source: source, batch: $0) }
         total += scan.totalBytes
         if let text = scan.untouchedText { notes.append(labeled ? "\(source.title): \(text)" : text) }
@@ -637,6 +640,7 @@ struct CleanupPage: View {
       sources.append(codex)
     }
     do {
+      defer { changed() }
       for source in sources {
         try await model.applyCleanup(source, plan: review.plans.first { $0.source == source }?.plan,
                                      samples: source.tool == .codex ? review.samples : [])
@@ -658,13 +662,13 @@ struct CleanupPage: View {
   }
 
   private func restore(_ entry: CleanupTrashEntry) async {
-    do { try await model.restoreCleanup(entry.source, entry.batch.id); await reload() }
+    do { try await model.restoreCleanup(entry.source, entry.batch.id); changed(); await reload() }
     catch { self.error = error.localizedDescription }
   }
 
   private func remove(_ entry: CleanupTrashEntry) async {
     removingBatch = nil
-    do { try await model.emptyCleanup(entry.source, entry.batch.id); await reload() }
+    do { try await model.emptyCleanup(entry.source, entry.batch.id); changed(); await reload() }
     catch { self.error = error.localizedDescription }
   }
 }

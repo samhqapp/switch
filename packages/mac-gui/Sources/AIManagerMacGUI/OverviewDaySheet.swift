@@ -264,7 +264,7 @@ struct OverviewDaySheet: View {
       }
     }
     .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
-    .background(Color(nsColor: .windowBackgroundColor))
+    .background(Color(nsColor: AIMTheme.sheetColor))
     .focusEffectDisabled(!AIMFocus.showsSystemRings)
     .onExitCommand(perform: close)
     .onAppear(perform: start)
@@ -412,7 +412,7 @@ struct OverviewDaySheet: View {
   // MARK: Lists
 
   private func lists(_ detail: OverviewDayDetail, _ result: OverviewDayDetail.Result) -> some View {
-    AIMScrollView(edgeFade: .windowBackgroundColor) {
+    AIMScrollView(edgeFade: AIMTheme.sheetColor) {
       HStack(alignment: .top, spacing: 24) {
         folders(result).frame(maxWidth: .infinity, alignment: .topLeading)
         groups(detail, result).frame(width: Self.listWidth, alignment: .topLeading)

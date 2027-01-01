@@ -18,15 +18,14 @@ struct StorageSheetPanel<Accessory: View, Content: View>: View {
   @ViewBuilder var accessory: Accessory
   @ViewBuilder var content: Content
 
-  private static var radius: CGFloat { 14 }
+  /// Cleanup names its tool in its own header, so a second title above it would only repeat.
+  private var showsTitle: Bool { title != StorageSheet.cleanup.rawValue }
 
   var body: some View {
-    let shape = UnevenRoundedRectangle(
-      topLeadingRadius: Self.radius, topTrailingRadius: Self.radius, style: .continuous)
     VStack(spacing: 0) {
       ZStack {
         HStack {
-          Text(title).aimText(.section)
+          if showsTitle { Text(title).aimText(.section) }
           Spacer(minLength: StorageCloseButton.size.width)
           accessory
         }
@@ -47,9 +46,10 @@ struct StorageSheetPanel<Accessory: View, Content: View>: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(AIMTheme.page)
-    .clipShape(shape)
-    .aimBorder(AIMTheme.cardBorder, in: shape)
-    .background(shape.fill(AIMTheme.page).shadow(color: .black.opacity(0.14), radius: 14, y: -4))
+    .clipped()
+    // Square and edge to edge: only the top needs a line, the other sides run into the window.
+    .overlay(alignment: .top) { AIMHairline().allowsHitTesting(false) }
+    .background(Rectangle().fill(AIMTheme.page).shadow(color: .black.opacity(0.14), radius: 14, y: -4))
     .accessibilityElement(children: .contain)
     .accessibilityLabel(title)
   }

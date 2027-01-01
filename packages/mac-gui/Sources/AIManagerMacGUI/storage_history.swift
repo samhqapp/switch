@@ -128,9 +128,12 @@ struct StorageChartLayout: Equatable {
   /// Places from 0 (left) to 1 (right), one for each sample.
   let positions: [Double]
   private let samples: [StorageDay]
+  /// How much of each sample is drawn, from 0 to 1. Real days are always drawn in full.
+  private let growth: [Double]
   private let peak: Double
 
-  /// `now` is drawn as level bands until there are two real days to draw between.
+  /// Until there are two real days to draw between, `now` is drawn as an illustration that rises from
+  /// zero on the left to the real sizes on the right. It lives here only and is never stored.
   init(days: [StorageDay], now: StorageDay) {
     let dated = days.compactMap { day in day.date.map { (day, $0.timeIntervalSinceReferenceDate) } }
     let drawn: [StorageDay]
@@ -138,22 +141,32 @@ struct StorageChartLayout: Equatable {
       showsTime = true
       drawn = dated.map(\.0)
       positions = dated.map { ($0.1 - start) / (end - start) }
+      growth = dated.map { _ in 1 }
     } else {
       showsTime = false
-      drawn = [now, now]
-      positions = [0, 1]
+      let steps = 64
+      positions = (0...steps).map { Double($0) / Double(steps) }
+      growth = positions.map(Self.rise)
+      drawn = positions.map { _ in now }
     }
     samples = drawn
     tools = CleanupTool.allCases.filter { tool in drawn.contains { $0.bytes(of: tool) > 0 } }
     peak = drawn.map { day in CleanupTool.allCases.reduce(0.0) { $0 + Double(day.bytes(of: $1)) } }.max() ?? 0
   }
 
+  /// An S-curve from 0 to 1 that is level at both ends and near the top by the middle.
+  private static func rise(_ x: Double) -> Double {
+    let eased = 1 - pow(1 - x, 3)
+    return eased * eased * (3 - 2 * eased)
+  }
+
   /// The top and bottom of a band at every sample, as shares of the height measured from the bottom.
   func edges(of tool: CleanupTool) -> [(bottom: Double, top: Double)] {
     guard peak > 0, let index = tools.firstIndex(of: tool) else { return [] }
-    return samples.map { day in
+    return zip(samples, growth).map { day, growth in
       let bottom = tools[..<index].reduce(0.0) { $0 + Double(day.bytes(of: $1)) }
-      return (bottom / peak, (bottom + Double(day.bytes(of: tool))) / peak)
+      let top = bottom + Double(day.bytes(of: tool))
+      return (bottom / peak * growth, top / peak * growth)
     }
   }
 
@@ -162,14 +175,19 @@ struct StorageChartLayout: Equatable {
     guard let next = positions.firstIndex(where: { $0 >= x }) ?? positions.indices.last else { return nil }
     let last = max(0, next - 1), span = positions[next] - positions[last]
     let share = span > 0 ? min(max((x - positions[last]) / span, 0), 1) : 0
-    let tool = tools.first { tool in
-      let edges = edges(of: tool)
-      guard !edges.isEmpty else { return false }
-      let bottom = edges[last].bottom + (edges[next].bottom - edges[last].bottom) * share
-      let top = edges[last].top + (edges[next].top - edges[last].top) * share
-      return height >= bottom && height < top
+    // A hover needs only the two neighboring columns, not every point of every band.
+    guard peak > 0, height >= 0 else { return nil }
+    var left = 0.0, right = 0.0
+    for tool in tools {
+      left += Double(samples[last].bytes(of: tool))
+      right += Double(samples[next].bytes(of: tool))
+      let start = left / peak * growth[last]
+      let end = right / peak * growth[next]
+      if height < start + (end - start) * share {
+        return Spot(tool: tool, day: showsTime ? samples[share < 0.5 ? last : next] : nil)
+      }
     }
-    return tool.map { Spot(tool: $0, day: showsTime ? samples[share < 0.5 ? last : next] : nil) }
+    return nil
   }
 
   /// The first and the last day, with up to three days between them once there is room for them in time.

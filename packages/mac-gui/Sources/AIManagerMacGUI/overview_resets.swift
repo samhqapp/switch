@@ -8,8 +8,8 @@ import SwitchAppModel
 // MARK: - Open page
 
 enum OverviewOpen {
-  /// White in light, the window's own dark grey in dark. The page header takes it too.
-  static let page = AIMTheme.dynamic(light: .white, dark: .windowBackgroundColor)
+  /// White in light, the shared dark page color in dark. The page header takes it too.
+  static let page = AIMTheme.dynamic(light: .white, dark: AIMTheme.darkPageColor)
   /// Text and controls start this far from the page's edge; charts that bleed ignore it.
   static let inset: CGFloat = 32
   /// `inset`, seen from inside the scroll page's own margin.
@@ -115,7 +115,7 @@ struct OverviewResets: View {
         }
         Spacer(minLength: 0)
         if !lines.isEmpty {
-          AIMIcon(name: .chevron).aimFont(.secondary).foregroundStyle(.secondary)
+          AIMIcon(name: .chevron).aimFont(.secondary).foregroundStyle(AIMTheme.secondaryInk)
             .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
         }
       }
@@ -280,7 +280,7 @@ private struct OverviewResetTimeline: View {
   private func axisLabels(_ axis: OverviewResetAxis) -> some View {
     Canvas { context, size in
       for (index, label) in axis.labels.enumerated() {
-        let text = Text(label).font(AIMTextRole.secondary.font).foregroundStyle(.secondary)
+        let text = Text(label).font(AIMTextRole.secondary.font).foregroundStyle(AIMTheme.secondaryInk)
         let anchor: UnitPoint = index == 0 ? .topLeading : (index == axis.labels.count - 1 ? .topTrailing : .top)
         context.draw(text, at: CGPoint(x: size.width * CGFloat(index) / CGFloat(axis.labels.count - 1), y: 2), anchor: anchor)
       }

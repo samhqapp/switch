@@ -17,7 +17,11 @@ struct StorageUsage {
       for place in source.cleanupLocations {
         let scan = try await model.cleanupScan(place, includeImages: false)
         usage.bytes += scan.totalBytes
-        usage.safeBytes += scan.categories.filter { $0.risk == .safe }.flatMap(\.selectable).reduce(0) { $0 + $1.bytes }
+        usage.safeBytes += await Task.detached(priority: .utility) {
+          scan.categories.lazy.filter { $0.risk == .safe }.reduce(Int64(0)) { total, category in
+            category.items.lazy.filter { $0.protectedReason == nil }.reduce(total) { $0 + $1.bytes }
+          }
+        }.value
         usage.trash += try await model.cleanupTrash(place).map { CleanupTrashEntry(source: place, batch: $0) }
       }
     } catch is CancellationError {
@@ -68,7 +72,7 @@ extension CleanupSource {
 }
 
 /// The fixed top of Utilities: the total, the two actions, and each tool's share of it over time.
-/// The chart shows the present only until the history has two days.
+/// Until the history has two days, the chart illustrates the present only.
 struct StorageReportTop: View {
   /// Changes on every finished read, also when a reload finds the same sizes.
   private struct ReadState: Equatable {
@@ -88,6 +92,7 @@ struct StorageReportTop: View {
   let openBackup: () -> Void
 
   private var focused: CleanupSource? { store.cleanupSources.first { $0.id == hovered } }
+  private var caption: String { focused?.title ?? "Used by your AI tools" }
   private var total: Int64? {
     let sources = focused.map { [$0] } ?? store.cleanupSources
     let sizes = sources.compactMap { source -> Int64? in
@@ -106,22 +111,30 @@ struct StorageReportTop: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      HStack(alignment: .bottom, spacing: AIMTheme.rowSpacing) {
-        VStack(alignment: .leading, spacing: 4) {
-          Text(focused?.title ?? "Used by your AI tools").aimText(.secondary).lineLimit(1)
-          if let total {
-            Text(MaintenanceStore.size(total)).aimText(.title).monospacedDigit().aimRolling(total)
-          } else {
-            Text(reading ? "Reading…" : "—").aimText(.title)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(caption).aimText(.secondary).lineLimit(1).accessibilityHidden(true)
+        // The total, the spinner and the buttons share one center line.
+        HStack(alignment: .center, spacing: AIMTheme.rowSpacing) {
+          Group {
+            if let total {
+              Text(MaintenanceStore.size(total)).aimText(.title).monospacedDigit().aimRolling(total)
+            } else {
+              Text(reading ? "Reading…" : "—").aimText(.title)
+            }
           }
+          .lineLimit(1)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(caption)
+          .accessibilityValue(total.map { MaintenanceStore.size($0) } ?? (reading ? "Reading" : "Unknown"))
+          Spacer(minLength: AIMTheme.sectionSpacing)
+          if reading {
+            ProgressView().controlSize(.small).frame(width: 16, height: 16).accessibilityLabel("Reading storage")
+          }
+          AIMButton(title: "Reload", icon: .refresh, disabled: reading || store.cleanupSources.isEmpty, action: reload)
+          backupButton
+          AIMButton(title: "Clean up all tools", icon: .cleanup, tone: .primary,
+                    disabled: store.cleanupSources.isEmpty) { openTool(MaintenanceStore.allSourcesID) }
         }
-        .accessibilityElement(children: .combine)
-        Spacer(minLength: AIMTheme.sectionSpacing)
-        if reading { ProgressView().controlSize(.small).accessibilityLabel("Reading storage") }
-        AIMButton(title: "Reload", icon: .refresh, disabled: reading || store.cleanupSources.isEmpty, action: reload)
-        backupButton
-        AIMButton(title: "Clean up all tools", icon: .cleanup, tone: .primary,
-                  disabled: store.cleanupSources.isEmpty) { openTool(MaintenanceStore.allSourcesID) }
       }
       .padding(.horizontal, AIMTheme.pageMargin)
       .frame(height: 64)
@@ -154,7 +167,8 @@ struct StorageReportTop: View {
     let failed = store.cleanupSources.filter { usage[$0.id]?.error != nil }.count
     if failed == count { return "Storage could not be read. Try Reload." }
     if failed > 0 { return "Showing storage for \(count - failed) of \(count) tools." }
-    return history.days.count > 1 ? "Each color is one tool's share over time." : "Each color is one tool's share right now."
+    return history.days.count > 1 ? "Each color is one tool's share over time."
+      : "The curve is an illustration. Only the sizes at Now are measured. History starts on the second day."
   }
 
   @ViewBuilder private var backupButton: some View {
@@ -170,7 +184,8 @@ struct StorageReportTop: View {
 }
 
 /// One stacked area from edge to edge: each tool is a band, over the days that were really read.
-/// Before the second day the same bands are level and show the present only, without dates.
+/// Before the second day the bands rise from zero to the present sizes: paler, under a dashed line and
+/// without dates, so nobody takes the curve for measured history.
 struct StorageChart: View {
   let sources: [CleanupSource]
   let usage: [String: StorageUsage]
@@ -200,9 +215,14 @@ struct StorageChart: View {
           if layout.tools.isEmpty { Rectangle().fill(AIMTheme.tileFill) }
           ForEach(layout.tools, id: \.self) { tool in
             StorageBand(layout: layout, tool: tool).fill(tool.storageColor)
-              .opacity(active == nil || active == tool ? 0.86 : 0.2)
+              .opacity(active == nil || active == tool ? (layout.showsTime ? 0.86 : 0.6) : 0.2)
+          }
+          if !layout.showsTime, let top = layout.tools.last {
+            StorageBand(layout: layout, tool: top, topLineOnly: true)
+              .stroke(Color.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
           }
         }
+        .clipped()
         .animation(AIMMotion.fade(AIMMotion.hover), value: active)
         .contentShape(Rectangle())
         .onContinuousHover { phase in
@@ -217,7 +237,8 @@ struct StorageChart: View {
           open(source.id)
         }
       }
-      if layout.showsTime { axis(layout.labels) }
+      axis(layout.showsTime ? layout.labels.map { $0.formatted(Self.dayStyle) }
+        : layout.tools.isEmpty ? [] : ["Illustration from zero", "Now"])
     }
     .frame(height: Self.height)
     // A sheet or a row took over: the chart's own pick must not stay lit.
@@ -243,13 +264,14 @@ struct StorageChart: View {
     }
   }
 
-  private func axis(_ labels: [Date]) -> some View {
+  private func axis(_ labels: [String]) -> some View {
     HStack(spacing: 0) {
-      ForEach(Array(labels.enumerated()), id: \.offset) { index, date in
+      ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
         if index > 0 { Spacer(minLength: 8) }
-        Text(date.formatted(Self.dayStyle)).aimText(.secondary).monospacedDigit().lineLimit(1)
+        Text(label).aimText(.secondary).monospacedDigit().lineLimit(1)
       }
     }
+    .frame(maxWidth: .infinity)
     .padding(.horizontal, AIMTheme.pageMargin)
     .frame(height: Self.axisHeight, alignment: .bottom)
   }
@@ -277,9 +299,12 @@ extension StorageChartLayout {
 }
 
 /// One tool's band, with straight lines between the real days: a curve would show sizes nobody measured.
+/// The first illustration has enough samples to look like a smooth curve.
 private struct StorageBand: Shape {
   let layout: StorageChartLayout
   let tool: CleanupTool
+  /// Only the band's upper edge, for a stroke.
+  var topLineOnly = false
 
   func path(in rect: CGRect) -> Path {
     let edges = layout.edges(of: tool)
@@ -288,6 +313,10 @@ private struct StorageBand: Shape {
       CGPoint(x: rect.minX + rect.width * layout.positions[index], y: rect.maxY - rect.height * height)
     }
     var path = Path()
+    if topLineOnly {
+      path.addLines(edges.indices.map { point($0, edges[$0].top) })
+      return path
+    }
     path.addLines(edges.indices.map { point($0, edges[$0].top) } + edges.indices.reversed().map { point($0, edges[$0].bottom) })
     path.closeSubpath()
     return path

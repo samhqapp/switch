@@ -356,6 +356,8 @@ struct OverviewDateAxis: View {
   static let height: CGFloat = 16
   let days: [String]
   var inset: CGFloat = 0
+  /// The last label's own inset, when the plot ends before the page's edge.
+  var trailingInset: CGFloat? = nil
   /// A range from the calendar: its labels are dates even for a few days, with years when it has two.
   var dated = false
 
@@ -390,10 +392,12 @@ struct OverviewDateAxis: View {
     Canvas { context, size in
       let labels = Self.labels(days, dated: dated)
       for (index, label) in labels.enumerated() {
-        let text = Text(label.text).font(AIMTextRole.caption.font).foregroundStyle(Color(nsColor: .tertiaryLabelColor))
+        let text = Text(label.text).font(AIMTextRole.caption.font).foregroundStyle(AIMTheme.axisInk)
         let (first, last) = (index == 0, index == labels.count - 1)
         let anchor: UnitPoint = first ? .topLeading : (last ? .topTrailing : .top)
-        let x = Self.labelX(fraction: label.fraction, first: first, last: last, width: size.width, inset: inset)
+        let x = Self.labelX(
+          fraction: label.fraction, first: first, last: last, width: size.width,
+          inset: first ? inset : trailingInset ?? inset)
         context.draw(text, at: CGPoint(x: x, y: 2), anchor: anchor)
       }
     }
@@ -492,8 +496,12 @@ struct OverviewStreamChart: View {
   var body: some View {
     VStack(spacing: 0) {
       // Above the axis, so a tooltip over the plot's bottom edge never draws under the labels.
-      plot.frame(height: Self.plotHeight).zIndex(1)
-      OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset, dated: dataset.range.isDated)
+      // The last day ends before the page's scroll bar strip, which would take its clicks.
+      plot.frame(height: Self.plotHeight).padding(.trailing, AIMTheme.pageMargin).zIndex(1)
+      OverviewDateAxis(
+        days: dataset.days, inset: OverviewOpen.inset, trailingInset: OverviewOpen.innerInset,
+        dated: dataset.range.isDated)
+        .padding(.trailing, AIMTheme.pageMargin)
         .padding(.top, Self.axisGap)
       OverviewLegend(series: dataset.series, active: active, onHover: name, onSelect: open)
         .padding(.horizontal, OverviewOpen.inset)
@@ -697,11 +705,11 @@ private struct OverviewHeatCanvas: View, Animatable, Equatable {
       let column = (layout.offset + index) / 7
       guard column >= lastColumn + 3 else { continue }
       lastColumn = column
-      let text = Text(OverviewDay.month(day)).font(AIMTextRole.caption.font).foregroundStyle(.secondary)
+      let text = Text(OverviewDay.month(day)).font(AIMTextRole.caption.font).foregroundStyle(AIMTheme.secondaryInk)
       context.draw(text, at: CGPoint(x: layout.rect(index: index).minX, y: 0), anchor: .topLeading)
     }
     for (row, name) in [(1, "Mon"), (3, "Wed"), (5, "Fri")] {
-      let text = Text(name).font(AIMTextRole.caption.font).foregroundStyle(.secondary)
+      let text = Text(name).font(AIMTextRole.caption.font).foregroundStyle(AIMTheme.secondaryInk)
       context.draw(text, at: CGPoint(x: 0, y: layout.rect(column: 0, row: row).midY), anchor: .leading)
     }
   }
@@ -1002,7 +1010,9 @@ struct OverviewRidgeline: View {
             end()
             onSelect(day, dataset.focus(hit.key))
           })
-          OverviewDateAxis(days: dataset.days, inset: OverviewOpen.inset, dated: dataset.range.isDated)
+          OverviewDateAxis(
+            days: dataset.days, inset: OverviewOpen.inset, trailingInset: OverviewOpen.innerInset,
+            dated: dataset.range.isDated)
             .frame(width: layout.plot.width)
             .position(x: layout.plot.midX, y: proxy.size.height - OverviewDateAxis.height / 2)
             .allowsHitTesting(false)
@@ -1012,6 +1022,8 @@ struct OverviewRidgeline: View {
           if let point = OverviewMotion.previewHover("ridge", in: proxy.size) { track(info(at: point, layout: layout)) }
         }
       }
+      // Clear of the page's scroll bar strip, like the main chart.
+      .padding(.trailing, AIMTheme.pageMargin)
       .zIndex(1)
       OverviewLegend(series: dataset.series, active: active, onHover: name, onSelect: open)
         .padding(.horizontal, OverviewOpen.inset)
