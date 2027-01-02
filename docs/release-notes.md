@@ -1,6 +1,19 @@
 Switch is a native macOS app for keeping multiple AI coding-tool accounts ready
 and switching the account used by new sessions.
 
+Switch 3.16.0 brings your usage history and upcoming resets together on Home.
+
+- Pick a date range on Home and search a day's activity by account, model, or project.
+  The reset timeline stays in place as you move through it.
+- Open an account to compare its recent limits across reset periods. Each provider's
+  menu bar icon shows when its usage is refreshing. You can pause checks for one account.
+- Review disk space by tool in Utilities and choose files to move to Trash.
+  Switch keeps the usage it has already recorded when you remove a conversation.
+- In Settings, open Data folders to save daily token totals and estimated costs by
+  tool and model to iCloud Drive. This is off by default. Chats and logins stay local.
+- Run `switch stats --json --indexed --period all` to read saved usage without a scan.
+  Use `--live` instead of `--indexed` to update the records first.
+
 Switch 3.15.2 opens the Accounts page faster.
 
 - The first switch to the Accounts page takes about 102 ms, down from 138 ms (median of
