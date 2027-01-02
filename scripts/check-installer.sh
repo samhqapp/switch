@@ -9,14 +9,14 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/mock" "$work/assets" "$work/cli" "$work/app/Switch.app/Contents"
 cat > "$work/cli/ai-manager" <<'SH'
 #!/bin/sh
-echo "Switch ${FIXTURE_VERSION:-3.9.1}"
+echo "Switch ${FIXTURE_VERSION:-3.16.0}"
 SH
 chmod +x "$work/cli/ai-manager"
 printf 'license\n' > "$work/cli/LICENSE"
-tar -czf "$work/assets/Switch-cli-v3.9.1-darwin-arm64.tar.gz" -C "$work/cli" ai-manager LICENSE
+tar -czf "$work/assets/Switch-cli-v3.16.0-darwin-arm64.tar.gz" -C "$work/cli" ai-manager LICENSE
 printf 'fixture app\n' > "$work/app/Switch.app/Contents/Info.plist"
-(cd "$work/app" && zip -qr "$work/assets/Switch-v3.15.2-mac-arm64.zip" Switch.app)
-(cd "$work/assets" && shasum -a 256 Switch-cli-*.tar.gz > checksums.txt && shasum -a 256 Switch-v3.15.2-mac-arm64.zip > checksums-v3.15.2.txt)
+(cd "$work/app" && zip -qr "$work/assets/Switch-v3.16.0-mac-arm64.zip" Switch.app)
+(cd "$work/assets" && shasum -a 256 Switch-cli-*.tar.gz > checksums.txt && shasum -a 256 Switch-v3.16.0-mac-arm64.zip > checksums-v3.16.0.txt)
 cat > "$work/mock/curl" <<'SH'
 #!/bin/sh
 retry=0 retry_all=0 retry_limit=0
@@ -76,7 +76,7 @@ run() { sh "$root/install.sh" > "$work/output" 2>&1; }
 reject() { if run; then printf 'Unexpected installer success\n' >&2; exit 1; fi; }
 
 run
-test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
+test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.16.0'
 printf '#!/bin/sh\necho stale\n' > "$work/mock/switch"
 chmod +x "$work/mock/switch"
 export PATH="$PATH:$HOME/.local/bin"
@@ -87,7 +87,7 @@ printf 'keep\n' > "$HOME/.local/bin/unrelated"
 export BAD_CHECKSUM=1
 reject
 test "$(cat "$HOME/.local/bin/unrelated")" = keep
-test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
+test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.16.0'
 unset BAD_CHECKSUM
 export FIXTURE_VERSION=0.0.0
 reject
@@ -119,7 +119,7 @@ export HOME="$work/mac-home" OS=Darwin ARCH=arm64
 mkdir -p "$HOME"
 run
 test -f "$HOME/Applications/Switch.app/Contents/Info.plist"
-test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
+test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.16.0'
 run
 export APP_RUNNING=1
 reject
@@ -128,6 +128,6 @@ export BAD_SIGNATURE=1
 reject
 unset BAD_SIGNATURE
 test "$(cat "$HOME/Applications/Switch.app/Contents/Info.plist")" = 'fixture app'
-test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.9.1'
+test "$("$HOME/.local/bin/switch" --version)" = 'Switch 3.16.0'
 printf 'INSTALLER_FIXTURES_PASS: Mac install, repeat, checksum, wrong version, download, unrelated command, running app, signature, Linux rejection\n'
 gate_pass

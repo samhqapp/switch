@@ -19,9 +19,9 @@ const APPS = [
   ['status.svg', 'Status commands', 'Built into each tool'],
 ];
 const ROWS = [
-  // Release files in decimal MB: Switch .zip 26,431,057 bytes, CodexBar .zip 89,724,896, CCSwitcher.dmg 7,902,234, claude_swap wheel 546,283,
+  // Release files in decimal MB: Switch .zip 28,776,272 bytes, CodexBar .zip 89,724,896, CCSwitcher.dmg 7,902,234, claude_swap wheel 546,283,
   // ccusage npm tarballs 36,971 + 3,423,935.
-  ['Download size', size(26.4, 'Version 3.15.2'), size(89.7, 'Version 0.88.3, 3.4 times the size of Switch'), size(0.5, 'Also needs Python 3.12 or later'), size(7.9, 'Version 2.3.1, for Claude Code only'), size(3.5, 'npm package for Apple silicon'), ['', 'Nothing to download'], ['', 'Included in each tool']],
+  ['Download size', size(28.8, 'Version 3.16.0'), size(89.7, 'Version 0.88.3, 3.1 times the size of Switch'), size(0.5, 'Also needs Python 3.12 or later'), size(7.9, 'Version 2.3.1, for Claude Code only'), size(3.5, 'npm package for Apple silicon'), ['', 'Nothing to download'], ['', 'Included in each tool']],
   // #5795 is CodexBar's own before and after test of the change that shipped in 0.88.2. #5582 was reported on 0.86.0 and 0.87.0; 0.88.0 changed the web view
   // cleanup, and its developer could not repeat the spike. #5907 (open) measures the Antigravity command that CodexBar starts. CCSwitcher #59 was fixed in 2.1.5.
   ['Memory and CPU', ['', 'About 68 MB when idle, 0.6% CPU over a day'], rep('46 to 142 MB', 'high CPU reports', 'codexbar'), NL, rep('5 GB at launch', '1 fixed report', 'ccswitcher'), ['', 'Used only while a command runs'], ['', 'Depends on the browser'], ['', 'Used only while a command runs']],

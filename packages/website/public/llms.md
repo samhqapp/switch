@@ -11,8 +11,8 @@ Native Swift and SwiftUI macOS menu bar app and terminal CLI for viewing AI codi
 ## Install on macOS
 
 - Homebrew cask: `brew install --cask samhqapp/tap/switch`
-- Direct DMG download: https://github.com/samhqapp/switch/releases/download/v3.15.2/Switch-v3.15.2-mac-arm64.dmg
-- Direct ZIP download: https://github.com/samhqapp/switch/releases/download/v3.15.2/Switch-v3.15.2-mac-arm64.zip
+- Direct DMG download: https://github.com/samhqapp/switch/releases/download/v3.16.0/Switch-v3.16.0-mac-arm64.dmg
+- Direct ZIP download: https://github.com/samhqapp/switch/releases/download/v3.16.0/Switch-v3.16.0-mac-arm64.zip
 - Terminal installer (app + CLI): `curl -fsSL https://raw.githubusercontent.com/samhqapp/switch/master/install.sh | sh`
 - Terminal CLI via npm: `npx --yes @samhq/switch` or `npm install --global @samhq/switch@latest`
 
