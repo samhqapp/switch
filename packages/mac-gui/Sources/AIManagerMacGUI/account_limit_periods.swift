@@ -181,7 +181,9 @@ struct LimitPeriodsCanvas: View, Equatable {
   private func drawUsed(_ section: LimitPeriods.Section, _ floor: CGFloat, in context: GraphicsContext) {
     guard let used = plot.used(in: section.cycle) else { return }
     let number = "\(used.percent)%"
-    func large(_ text: String) -> Text { Text(text).font(.title2.weight(.medium).monospacedDigit()) }
+    func large(_ text: String) -> Text {
+      Text(text).font(AIMTextRole.title.font.weight(.medium).monospacedDigit())
+    }
     func small(_ text: String) -> Text { Text(text).font(AIMTextRole.caption.font) }
     let choices = [
       used.isExact ? large(number) + small(" used") : small("At least ") + large(number) + small(" used"),

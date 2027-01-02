@@ -103,7 +103,7 @@ struct BackupPage: View {
   private var checklistCard: some View {
     let supported = store.checklistSources.filter { $0.backupService != nil }
     let checked = supported.filter { store.isChecked($0) }.count
-    return AIMSection("What to back up", accessory: {
+    return AIMSection("What to back up", bottomInset: 6, accessory: {
       Text("\(checked.grouped) of \(supported.count.grouped) checked").aimText(.secondary).monospacedDigit()
         .aimRolling(checked)
     }) {
