@@ -54,14 +54,27 @@ struct AccountDisk: Equatable {
     return home.hasPrefix(user) ? String(home.dropFirst(user.count)) : nil
   }
 
+  /// Discover the tool without constructing the backup store on the main thread.
+  @MainActor private static func source(for provider: ProviderID, model: AccountViewModel) async -> CleanupSource? {
+    #if AI_MANAGER_PREVIEW
+    // Preview files belong to the sample drive, never to the Mac's installed tools.
+    if model.isDemo { return model.maintenance.cleanupSources.first { $0.providerID == provider } }
+    #endif
+    let paths = model.paths, accounts = model.status?.accounts ?? []
+    return await Task.detached(priority: .utility) {
+      CleanupSources.make(paths: paths, accounts: accounts).first {
+        !$0.isClaudeProfile && $0.providerID == provider
+      }
+    }.value
+  }
+
   /// Nil when the tool has no folder on this Mac. The scan runs off the main thread.
   @MainActor static func read(_ account: AccountRecord, model: AccountViewModel) async throws -> AccountDisk? {
-    let store = model.maintenance
-    if store.cleanupSources.isEmpty { store.refreshSources() }
     let provider = account.identity.providerID
-    guard let source = store.cleanupSources.first(where: { $0.providerID == provider }) else { return nil }
+    guard let source = await source(for: provider, model: model) else { return nil }
     var categories: [CleanupCategory] = []
     for place in source.cleanupLocations {
+      try Task.checkCancellation()
       categories += try await model.cleanupScan(place, includeImages: false).categories
     }
     let accounts = model.status?.accounts.filter { $0.identity.providerID == provider }.count ?? 1
@@ -123,6 +136,8 @@ struct AccountDiskSection: View {
       return
     }
     do {
+      // Let the selection draw and cancel transient keyboard selections before touching disk.
+      try await Task.sleep(for: .milliseconds(80))
       let disk = try await AccountDisk.read(account, model: model)
       guard !Task.isCancelled else { return }
       Self.kept[account.id] = (Date(), disk)
