@@ -60,7 +60,13 @@ async function main() {
     parent.children.push(wrapper);
     // Geometry probes let one native view belong to several groups without moving its surface or controls.
     for (const node of new Set(group.members)) {
-      wrapper.children.push({ frame: node.frame, tags: [], children: [], parent: wrapper,
+      // Settings centers its 720 pt column inside the page. Compare its outer
+      // margin with the toolbar's 20 pt margin, as in AcceptanceApp.
+      const centered = doc.page === 'settings' && name === 'cards-end' &&
+        node.tags.some(tag => tag.name === 'card');
+      const extra = centered ? Math.max(0, (doc.window.width - 220 - 720) / 2 - 20) : 0;
+      const frame = extra ? { ...node.frame, x: node.frame.x + extra } : node.frame;
+      wrapper.children.push({ frame, tags: [], children: [], parent: wrapper,
         alignItem: true, source: node.source });
     }
   }
